@@ -15,7 +15,7 @@
   <script type="module">
     import { preloadProductionArt, getProductionArt } from '../js/gfx/art-assets.js';
     import {
-      setBuildingRefs, drawBuilding, drawCompleteBuilding, drawFoundation, bdResetCaches,
+      setBuildingRefs, drawBuilding, drawRampartCover, drawCompleteBuilding, drawFoundation, bdResetCaches,
       getFortificationRenderProfile,
     } from '../js/gfx/buildings.js';
     import { createBuilding } from '../js/economy.js';
@@ -144,16 +144,39 @@
         }
       }
     }
+    let coverChecks = 0;
+    for (const rotation of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+      const orientation = -rotation;
+      const axis = { x: Math.cos(orientation), y: Math.sin(orientation) };
+      const wall = createBuilding(0, 'wall', 0, 0, true, { orientation });
+      const town = createBuilding(0, 'town_center', axis.y * 250, -axis.x * 250, true);
+      const battle = { buildings: [wall, town], time: 1, sides: [{ nation: 'england' }] };
+      setBuildingRefs({ ctx: pg, camera: { zoom: 1, rotation } });
+      pg.resetTransform();
+      pg.clearRect(0, 0, probe.width, probe.height);
+      pg.translate(180, 110); pg.rotate(rotation);
+      drawBuilding(wall, battle);
+      for (const along of [-33, -22, -11, 0, 11, 22, 33]) {
+        const x = axis.x * along, y = axis.y * along;
+        const unit = { x, y, px: x, py: y, wallElevation: 40 };
+        pg.save(); pg.rotate(-rotation);
+        pg.fillStyle = '#ff00ff'; pg.fillRect(along - 1, -56, 2, 19); pg.restore();
+        drawRampartCover(unit, wall, 1);
+        const visible = pg.getImageData(180 + along, 65, 1, 1).data[1] === 0;
+        if (visible !== (along % 22 === 0)) errors.push('Defender cover ' + JSON.stringify({ rotation, along }));
+        coverChecks++;
+      }
+    }
     setBuildingRefs({ ctx, camera: { zoom: 1, rotation: 0 } });
     const masonry = getProductionArt('englishFortificationMasonry');
     status.textContent = JSON.stringify({
       preload,
-      painted, pixelChecks,
+      painted, pixelChecks, coverChecks,
       errors,
       masonry: masonry ? { w: masonry.naturalWidth, h: masonry.naturalHeight } : null,
       profiles: walls.map(b => getFortificationRenderProfile(b, world)),
     }, null, 2);
-    window.__wallHarness = { painted, pixelChecks, errors };
+    window.__wallHarness = { painted, pixelChecks, coverChecks, errors };
   </script>
 </body>
 </html>

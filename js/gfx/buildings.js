@@ -4,6 +4,7 @@
 // blitted, so the runtime cost is one drawImage per building. Foundations
 // stay immediate-mode because construction progress is continuous and
 // baking would quantise the one value the art exists to show.
+import { gatehouseDrums } from './gatehouse-geometry.js';
 import { BUILDING_TYPES, NATIONS } from '../config.js';
 import {
   fortificationAxis, fortificationInteriorSide,
@@ -4341,6 +4342,7 @@ function bdFortTexturedStoneFace(
   seed,
   worldUvAlong = null,
   outSign = 1,
+  topAcross = across,
 ) {
   const out = outSign === -1 ? -1 : 1;
   const image = getProductionArt(bdFortificationMaterialKey)
@@ -4372,8 +4374,8 @@ function bdFortTexturedStoneFace(
   function blitStrip(srcX, srcW, destLeft, destRight) {
     const safeW = Math.min(srcW, imgW - srcX);
     if (!(safeW >= 2) || !(destRight > destLeft) || !(sourceHeight >= 2)) return;
-    const dLeft = bdFortPoint(axis, normal, destLeft, across + 0.18 * out, baseElevation + height);
-    const dRight = bdFortPoint(axis, normal, destRight, across + 0.18 * out, baseElevation + height);
+    const dLeft = bdFortPoint(axis, normal, destLeft, topAcross + 0.18 * out, baseElevation + height);
+    const dRight = bdFortPoint(axis, normal, destRight, topAcross + 0.18 * out, baseElevation + height);
     const dBottomLeft = bdFortPoint(axis, normal, destLeft, across + 0.18 * out, baseElevation);
     g.save();
     g.beginPath();
@@ -4397,8 +4399,15 @@ function bdFortTexturedStoneFace(
     try {
       // The scan already contains directional stone relief. A nearly opaque
       // albedo coat prevents the fallback mortar pattern doubling every joint.
-      g.globalAlpha = 0.95;
+      g.globalAlpha = 1;
       g.drawImage(image, srcX, sourceY, safeW, sourceHeight, 0, 0, safeW, sourceHeight);
+      // The scanned stone supplies local relief. Light the whole plane as it
+      // turns away from the screen's upper-left sunlight at corners.
+      const sideShade = Math.max(0, normal.x * out) * 0.30;
+      if (sideShade > 0.01) {
+        g.fillStyle = bdRgba('#272b32', sideShade);
+        g.fillRect(0, 0, safeW, sourceHeight);
+      }
       const shade = g.createLinearGradient(0, 0, 0, sourceHeight);
       shade.addColorStop(0, 'rgba(34,30,23,0.16)');
       shade.addColorStop(0.13, 'rgba(34,30,23,0)');
@@ -4525,20 +4534,85 @@ function bdFortMasonryRelief(g, axis, normal, halfLength, halfThickness, height,
   }
 }
 
-function bdFortBatteredPlinth(g, axis, normal, halfLength, halfThickness, height, seed, outSign = 1) {
-  if (height <= 5 || halfLength <= 3) return;
-  const out = outSign === -1 ? -1 : 1;
-  const plinth = bdRamp('#4A4A43');
-  const lip = bdRamp('#6E6C62');
-  const plinthHeight = Math.min(6.6, height * 0.30);
-  bdFortBlock(g, axis, normal, 0, (halfThickness + 0.95) * out,
-    Math.max(0.8, halfLength - 0.7), 2.25, plinthHeight, 0, plinth,
-    { lineW: 0.5, litW: 0.34, endPlane: false, topMaterial: bdRamp('#5A594F') });
-  bdFortStoneFace(g, axis, normal, 0, (halfThickness + 3.12) * out,
-    Math.max(0.8, halfLength - 1.2), 0, plinthHeight, seed ^ 0x4219, true, { outSign: out });
-  bdFortBlock(g, axis, normal, 0, (halfThickness + 1.1) * out,
-    Math.max(0.8, halfLength - 0.2), 0.72, 0.9, plinthHeight - 0.1, lip,
-    { lineW: 0.35, litW: 0.36, endPlane: false, topMaterial: bdRamp('#8A867A') });
+// Cut stone at the foot flares out into the turf. Project the same masonry
+// onto that incline so it reads as a foundation, including on oblique runs.
+function bdFortBatteredPlinth(g, axis, normal, halfLength, halfThickness, height,
+  seed, out, worldUvAlong, nominalHalfLength) {
+  const foot = (halfThickness + 3.0) * out;
+  const shoulder = (halfThickness - 1.5) * out;
+  const rise = Math.min(9.4, height * 0.32);
+  const left = -halfLength, right = halfLength;
+  function point(u, v, z) { return bdFortPoint(axis, normal, u, v, z); }
+  const footprint = [point(left, foot, 0), point(right, foot, 0),
+    point(right, shoulder, rise), point(left, shoulder, rise)];
+  g.fillStyle = '#655f51';
+  g.beginPath();
+  footprint.forEach((p, i) => i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y));
+  g.closePath(); g.fill();
+  bdFortTexturedStoneFace(g, axis, normal, 0, foot, halfLength, nominalHalfLength,
+    0, rise, seed, worldUvAlong, out, shoulder);
+}
+
+// Each buttress is bonded in courses and stepped back under a sloping
+// weathering stone. Give the returning face its own light and stone joints.
+function bdFortCurtainButtress(g, axis, normal, along, halfThickness, height, out, seed, inner) {
+  const rr = bdRnd(seed);
+  const wall = halfThickness - 1.65;
+  const deep = inner ? 5.5 : 8.8;
+  const maxZ = height * (inner ? 0.66 : 0.88);
+  function point(u, depth, z) {
+    return bdFortPoint(axis, normal, along + u, out * (wall + depth), z);
+  }
+  function face(points, color, grain = 0.50) {
+    bdCrownPlane(g, points, color, grain, Math.floor(rr(1, 65535)));
+  }
+  const returnSide = axis.y >= 0 ? 1 : -1;
+  const faceLight = Math.round(-normal.x * out * 13);
+  const returnLight = Math.round(-axis.x * returnSide * 22);
+  function stone(tone) {
+    return 'rgb(' + (tone + 10) + ',' + (tone + 6) + ',' + (tone - 4) + ')';
+  }
+  const shoulder = maxZ * 0.54;
+  // The shallow diagonal umbra behind the pier is clipped to the wall face.
+  if (Math.abs(axis.x) > 0.22) {
+    const shift = 5.5 * Math.sign(axis.x);
+    face([point(-4, 0, 0), point(4, 0, 0), point(4 + shift, 0, 2),
+      point(4 + shift, 0, shoulder - 3), point(3 + shift, 0, maxZ - 3),
+      point(3, 0, maxZ), point(-3, 0, maxZ)], 'rgba(40,36,36,0.19)', 0);
+  }
+  function course(z, top, w0, w1, d0, d1, divided) {
+    const s = returnSide;
+    const tone = Math.round(rr(123, 140));
+    const a = point(-w0, d0, z), b = point(w0, d0, z);
+    const c = point(w1, d1, top), d = point(-w1, d1, top);
+    face([point(s*w0, 0, z), point(s*w0, d0, z), point(s*w1, d1, top),
+      point(s*w1, 0, top)], stone(tone - 13 + returnLight));
+    face([a,b,c,d], stone(tone + faceLight));
+    if (divided) {
+      const split = rr(-1.5,1.5);
+      face([point(split, d0, z), b, c, point(split + 0.1, d1, top)],
+        stone(tone + faceLight - 8));
+    }
+    g.strokeStyle = 'rgba(57,51,42,0.39)'; g.lineWidth = 0.48;
+    g.beginPath(); g.moveTo(a.x,a.y); g.lineTo(b.x,b.y);
+    const e = point(s*w0, 0, z), v = s > 0 ? b : a;
+    g.moveTo(v.x,v.y); g.lineTo(e.x,e.y); g.stroke();
+  }
+  const lowerWidth = inner ? 4.1 : 5.6;
+  const upperWidth = lowerWidth - 1.1;
+  for (let i = 0; i < 3; i++) {
+    course(shoulder*i/3, shoulder*(i+1)/3, lowerWidth, lowerWidth,
+      deep, deep, i % 2 === 0);
+  }
+  course(shoulder, shoulder+3, lowerWidth, upperWidth, deep, deep*0.61, false);
+  for (let i = 0; i < 2; i++) {
+    const step = (maxZ - shoulder - 5)/2;
+    course(shoulder+3+i*step, shoulder+3+(i+1)*step, upperWidth, upperWidth,
+      deep*0.61, deep*0.61, i === 1);
+  }
+  course(maxZ-2,maxZ,upperWidth+0.4,upperWidth+0.4,deep*0.67,deep*0.67,false);
+  face([point(-upperWidth-0.4, deep*0.67, maxZ),point(upperWidth+0.4, deep*0.67, maxZ),
+    point(upperWidth, 0, maxZ+2.7),point(-upperWidth, 0, maxZ+2.7)],stone(157+faceLight));
 }
 
 function bdFortFacePatina(
@@ -4723,170 +4797,262 @@ function bdFortTexturedTopSurface(
   g.restore();
 }
 
-function bdFortCrenels(g, axis, normal, centers, across, halfThickness, elevation) {
-  const stone = bdRamp('#777465');
-  const coping = bdRamp('#918e7d');
-  for (const along of centers) {
-    bdFortBlock(g, axis, normal, along, across, 3.35, halfThickness,
-      4.9, elevation, stone, { lineW: 0.35, litW: 0.38, topMaterial: coping });
-    bdFortBlock(g, axis, normal, along, across, 3.6, halfThickness + 0.25,
-      0.75, elevation + 4.8, coping, { lineW: 0.32, litW: 0.28 });
+// Camera-facing parapet polygons are recorded in the baked canvas's pixel space.
+// A defender can then be occluded by the exact stones at their feet, including
+// the changing outline across an embrasure or around a bend.
+const bdCrownMasks = new WeakMap();
+const bdGateTowerMasks = new WeakMap();
+
+function bdRegisterGateTowerCover(g, foot, radius, outline) {
+  if (typeof Path2D !== 'function' || !g.getTransform || outline.length < 3) return;
+  const local = new Path2D(), mask = new Path2D();
+  bdCrownTrace(local, outline);
+  const transform = g.getTransform();
+  mask.addPath(local, transform);
+  const covers = bdGateTowerMasks.get(g.canvas) || [];
+  covers.push({ mask, x: transform.a * foot.x + transform.c * foot.y + transform.e,
+    y: transform.b * foot.x + transform.d * foot.y + transform.f,
+    radius: radius * Math.hypot(transform.a, transform.b) });
+  bdGateTowerMasks.set(g.canvas, covers);
+}
+
+const bdCrownStone = {
+  english: { shaded: '#53554d', lit: '#918e80', top: '#aaa696', coping: '#b5afa0', bed: '#66695d' },
+  ottoman: { shaded: '#675d4f', lit: '#a59982', top: '#b9ac91', coping: '#c3b79f', bed: '#726a59' },
+};
+
+function bdCrownPalette() {
+  return bdFortificationMaterialKey === 'ottomanFortificationMasonry'
+    ? bdCrownStone.ottoman : bdCrownStone.english;
+}
+
+function bdCrownTrace(path, points) {
+  path.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) path.lineTo(points[i].x, points[i].y);
+  path.closePath();
+}
+
+function bdCrownMaskPlane(g, points) {
+  if (typeof Path2D !== 'function' || !g.getTransform) return;
+  let mask = bdCrownMasks.get(g.canvas);
+  if (!mask) { mask = new Path2D(); bdCrownMasks.set(g.canvas, mask); }
+  const path = new Path2D();
+  // Give every face the same winding. Overlapping faces then form a union.
+  let area = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i], b = points[(i + 1) % points.length];
+    area += a.x * b.y - a.y * b.x;
+  }
+  bdCrownTrace(path, area < 0 ? points.slice().reverse() : points);
+  mask.addPath(path, g.getTransform());
+}
+
+function bdCrownPlane(g, points, color, grain, seed) {
+  g.fillStyle = color;
+  g.beginPath(); bdCrownTrace(g, points); g.fill();
+  const image = grain && getProductionArt(bdFortificationMaterialKey);
+  if (!image) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of points) {
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  }
+  if (x1 - x0 < 0.35 || y1 - y0 < 0.35) return;
+  // A small crop of the actual stone scan supplies mineral grain at this
+  // scale. The silhouette, sill and joints are independently authored geometry.
+  const w = image.naturalWidth || image.width, h = image.naturalHeight || image.height;
+  const size = Math.min(w, h) * 0.085;
+  const sx = ((Math.imul(seed | 0, 97) >>> 0) % 557) / 557 * (w - size);
+  const sy = ((Math.imul(seed | 0, 113) >>> 0) % 577) / 577 * (h - size);
+  g.save(); g.clip(); g.globalAlpha *= grain;
+  g.drawImage(image, sx, sy, size, size, x0, y0, x1 - x0, y1 - y0);
+  g.restore();
+}
+
+function bdCrownLine(g, a, b, colour, width) {
+  g.strokeStyle = colour; g.lineWidth = width;
+  g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+}
+
+// Map the scan in the masonry plane. A long breastwork must show a full run
+// of blocks; stretching a single patch of grain over its length flattens it.
+function bdCrownFaceMaterial(g, face, length, rise, seed, opacity) {
+  const image = getProductionArt(bdFortificationMaterialKey);
+  if (!image || opacity < 0.04 || rise < 0.6) return;
+  const w = image.naturalWidth || image.width, h = image.naturalHeight || image.height;
+  const [bottomLeft, , topRight, topLeft] = face;
+  const dw = length * w / 88, dh = Math.min(h, rise * h / 88);
+  const sx = (Math.imul(seed | 0, 29) >>> 0) % w;
+  const sy = ((Math.imul(seed | 0, 41) >>> 0) % 8 + 0.15) / 9 * (h - dh);
+  g.save();
+  g.beginPath(); bdCrownTrace(g, face); g.clip();
+  g.transform((topRight.x - topLeft.x) / dw, (topRight.y - topLeft.y) / dw,
+    (bottomLeft.x - topLeft.x) / dh, (bottomLeft.y - topLeft.y) / dh, topLeft.x, topLeft.y);
+  g.globalAlpha *= opacity;
+  // Rounded caps and angled shots can span part of a second tile.
+  for (let offset = 0; offset < dw - 0.001;) {
+    const sourceX = offset === 0 ? sx : 0;
+    const strip = Math.min(w - sourceX, dw - offset);
+    g.drawImage(image, sourceX, sy, strip, dh, offset, 0, strip, dh);
+    offset += strip;
+  }
+  g.restore();
+}
+
+function bdCrownPrism(g, axis, normal, base, lid, z0, z1, palette, options) {
+  const toScreen = ([x, y], z) => bdFortPoint(axis, normal, x, y, z);
+  const bottom = base.map(v => toScreen(v, z0)), top = lid.map(v => toScreen(v, z1));
+  for (let i = 0; i < base.length; i++) {
+    const j = (i + 1) % base.length;
+    const edgeX = bottom[j].x - bottom[i].x, edgeY = bottom[j].y - bottom[i].y;
+    const length = Math.hypot(edgeX, edgeY);
+    if (edgeX >= -0.001 || length < 0.02) continue;
+    const face = [bottom[i], bottom[j], top[j], top[i]];
+    // The same upper-left light falls on the exterior, battery cheeks and
+    // terminal returns. The return planes stay darker than their coping tops.
+    const tone = bdMix(palette.shaded, palette.lit, 0.51 - 0.34 * edgeY / length);
+    bdCrownPlane(g, face, tone, 0, options.seed + i);
+    bdCrownFaceMaterial(g, face, length, z1 - z0, options.seed + i,
+      Math.min(0.87, options.grain * (options.joints ? 1.10 : 1.28)));
+    // A shadow under each overhanging cap and a shaded return separate the
+    // stone planes at playing distance without a bright perimeter stroke.
+    if (z1 - z0 > 2.2) {
+      bdCrownLine(g, top[i], top[j], 'rgba(40,40,34,.48)', 0.8);
+      bdCrownLine(g, bottom[i], bottom[j], 'rgba(47,45,38,.40)', 0.57);
+    }
+    if (edgeY / length > 0.64) {
+      bdCrownPlane(g, face, 'rgba(35,36,31,.21)', 0, 0);
+    }
+    if (options.cover) bdCrownMaskPlane(g, face);
+    if (options.joints && length > 5.2) {
+      const at = (t, z) => ({
+        x: bottom[i].x + t * edgeX + z * ((1 - t) * (top[i].x - bottom[i].x) + t * (top[j].x - bottom[j].x)),
+        y: bottom[i].y + t * edgeY + z * ((1 - t) * (top[i].y - bottom[i].y) + t * (top[j].y - bottom[j].y)),
+      });
+      bdCrownLine(g, at(0, 0.46), at(1, 0.46), 'rgba(49,48,40,.50)', 0.47);
+      bdCrownLine(g, at(0.58, 0.47), at(0.56, 1), 'rgba(49,48,40,.40)', 0.42);
+      bdCrownLine(g, at(0.26, 0), at(0.28, 0.46), 'rgba(54,54,44,.28)', 0.39);
+    }
+  }
+  bdCrownPlane(g, top, options.top, options.grain * 0.72, options.seed);
+  if (options.cover) bdCrownMaskPlane(g, top);
+}
+
+function bdCrownRect(left, right, back, front) {
+  return [[left, back], [right, back], [right, front], [left, front]];
+}
+
+// Cross-section of a gun embrasure. The splay widens the opening on the
+// settlement side. The broad merlon shoulders are undercut by a drip course.
+function bdFortCrenels(g, axis, normal, centers, edge, thickness, sill, palette, cover, seed) {
+  const outer = edge * (thickness - 0.35), inner = edge * (thickness - 5.15);
+  const outline = (x, inset, spread) => {
+    const a = 7.45 + spread, b = 5.15 + spread;
+    const o = outer - edge * inset, n = inner + edge * inset;
+    const points = [[x - a + 0.62, o], [x + a - 0.62, o], [x + a, o - edge * 0.7],
+      [x + b, n], [x - b, n], [x - a, o - edge * 0.7]];
+    return edge > 0 ? points.reverse() : points;
+  };
+  for (const center of centers) {
+    const at = seed + Math.round(center * 11);
+    const base = outline(center, 0, 0), shoulder = outline(center, 0.22, -0.25);
+    bdCrownPrism(g, axis, normal, base, shoulder, sill - 0.15, sill + 15.25, palette,
+      { top: palette.top, grain: 0.69, seed: at, joints: true, cover });
+    const overhang = outline(center, -0.28, 0.25), bevel = outline(center, 0.12, -0.30);
+    bdCrownPrism(g, axis, normal, overhang, bevel, sill + 15.2, sill + 16.7, palette,
+      { top: palette.coping, grain: 0.5, seed: at + 23, cover });
   }
 }
 
-function bdFortWallCrown(
-  g,
-  axis,
-  normal,
-  halfLength,
-  halfThickness,
-  elevation,
-  completion,
-  side,
-  seed,
-  interiorSide = 1,
-  worldUvAlong = 0,
-  options = null,
-) {
+function bdFortWallCrown(g, axis, normal, halfLength, halfThickness, elevation, completion,
+  side, seed, interiorSide = 1, worldUvAlong = 0, options = null) {
   const built = bdClamp(completion, 0, 1);
   if (built <= 0) return;
-  const lite = Boolean(options?.lite);
-  const crownHalfLength = Math.max(3, halfLength * built);
-  const dressed = bdRamp('#5C5B52');
-  const capStone = bdRamp('#817E70');
-  const walkway = bdRamp('#625e50');
-  const rr = bdRnd(seed ^ 0x0c071);
-  // Which across side faces the camera in this view. The crown paints its
-  // parapets far-to-near so the walk floor and both parapet faces stack the
-  // way a real terreplein does from every camera direction.
+  const extent = Math.max(1.5, halfLength * built), deck = elevation + 1.1;
   const facing = normal.y >= 0 ? 1 : -1;
-  // Coping joint stride — must be defined; an undefined step threw once the
-  // crown stage began and froze the battle after the wall finished rising.
-  const capWidth = 8.5;
+  const palette = bdCrownPalette();
+  const grain = options?.lite ? 0 : 0.6;
+  const nominal = options?.nominalHalfLength ?? halfLength;
+  const centerOffset = options?.crownCenter ?? 0;
+  const toScreen = (x, y, z) => bdFortPoint(axis, normal, x, y, z);
+  const capWidth = 11;
+  const foot = options?.exposedEnds || [false, false];
+  const leftEdge = -extent, rightEdge = extent;
 
   function paintParapet(edge) {
-    const across = edge * (halfThickness - 2.15);
-    const isInterior = edge === interiorSide;
-    const parapetHeight = isInterior ? 2.35 : 5.5;
-    const parapetHalfThickness = isInterior ? 1.4 : 2.2;
-    bdFortBlock(g, axis, normal, 0, across, crownHalfLength, 1.85,
-      parapetHeight, elevation, dressed, {
-        lineW: 0.52, litW: 0.40, endPlane: false, topMaterial: capStone,
-      });
-    // Dress whichever plane of this parapet the camera can see: the outer
-    // face of the near parapet, the walk-side face of the far one.
-    bdFortStoneFace(g, axis, normal, 0,
-      across + facing * 1.82, crownHalfLength - 0.2,
-      elevation, parapetHeight, seed ^ (edge > 0 ? 0x2711 : 0x1187), false, {
-        lite, outSign: facing,
-      });
-    if (!lite) {
-      bdFortTexturedStoneFace(g, axis, normal, 0,
-        across + facing * 1.82, Math.max(0.8, crownHalfLength - 0.2),
-        Math.max(0.8, crownHalfLength), elevation, parapetHeight,
-        seed ^ (edge > 0 ? 0x25a1 : 0x6c13), worldUvAlong, facing);
-      bdFortFacePatina(g, axis, normal, Math.max(0.8, crownHalfLength - 0.35),
-        across + facing * 1.9, elevation, parapetHeight,
-        seed ^ (edge > 0 ? 0x12d7 : 0x73b9), isInterior ? 1.25 : 0.9, facing);
+    const outer = edge !== interiorSide;
+    const acrossOut = edge * (halfThickness + 0.15);
+    const acrossIn = edge * (halfThickness - (outer ? 5.3 : 2.25));
+    const height = outer ? 5.15 : 2.55;
+    const mask = !options?.lite && (edge === facing || Math.abs(normal.y) < 0.04);
+    const back = Math.min(acrossOut, acrossIn), front = Math.max(acrossOut, acrossIn);
+    const body = bdCrownRect(leftEdge, rightEdge, back, front);
+    const shoulder = bdCrownRect(leftEdge, rightEdge, back + 0.22, front - 0.22);
+    bdCrownPrism(g, axis, normal, body, shoulder, deck - 1.35, deck + height - 0.65,
+      palette, { top: palette.top, grain, seed, cover: mask });
+    const plate = bdCrownRect(leftEdge, rightEdge, back - 0.18, front + 0.18);
+    bdCrownPrism(g, axis, normal, plate, shoulder, deck + height - 0.7, deck + height + 0.5,
+      palette, { top: palette.coping, grain, seed: seed + 5, cover: mask });
+    for (let joint = leftEdge + capWidth * 0.5; joint < rightEdge - 0.7; joint += capWidth) {
+      bdCrownLine(g, toScreen(joint, back + 0.16, deck + height + 0.54),
+        toScreen(joint + 0.2, front - 0.16, deck + height + 0.54), 'rgba(55,53,45,.47)', 0.52);
     }
-
-    let cursor = -crownHalfLength + rr(0.4, 1.2);
-    while (cursor < crownHalfLength - 0.4) {
-      const capW = rr(5.5, 11.5);
-      const segmentHalfLength = Math.min(capW * 0.5, crownHalfLength - Math.abs(cursor));
-      if (segmentHalfLength <= 0.35) break;
-      const center = cursor + segmentHalfLength;
-      bdFortBlock(g, axis, normal, center, across, segmentHalfLength * rr(0.88, 1.0),
-        parapetHalfThickness * rr(0.9, 1.05), rr(0.7, 1.15),
-        elevation + parapetHeight - 0.15, capStone, {
-          lineW: 0.42, litW: 0.32, endPlane: false, topMaterial: bdRamp('#94978E'),
-        });
-      cursor += capW + rr(0.35, 1.1);
+    if (mask) {
+      // Stone below the near sill hides the parts of a boot that project
+      // below the walking surface. The floor behind it remains visible.
+      bdCrownMaskPlane(g, [toScreen(leftEdge, acrossOut, 0), toScreen(rightEdge, acrossOut, 0),
+        toScreen(rightEdge, acrossOut, deck), toScreen(leftEdge, acrossOut, deck)]);
     }
-    if (!lite) {
-      bdFortTexturedTopSurface(g, axis, normal, 0, across,
-        crownHalfLength - 0.2, parapetHalfThickness - 0.08,
-        elevation + parapetHeight + 0.72,
-        edge > 0 ? 0.02 : 0.74, 0.22);
+    if (!outer || built < 0.82) return;
+    // Four complete bays in an 88-unit curtain, two in a 44-unit filler.
+    // Centring in each nominal module keeps reversed sockets equally spaced.
+    const count = Math.max(1, Math.round(nominal * 2 / 22)), stride = nominal * 2 / count;
+    const centers = [];
+    for (let n = 0; n < count; n++) {
+      const x = -nominal + stride * (n + 0.5) - centerOffset;
+      if (x - 7.55 >= leftEdge && x + 7.55 <= rightEdge) centers.push(x);
     }
-    for (let joint = -crownHalfLength + capWidth;
-      joint < crownHalfLength; joint += capWidth) {
-      const back = bdFortPoint(axis, normal, joint, across - parapetHalfThickness,
-        elevation + parapetHeight + 0.78);
-      const front = bdFortPoint(axis, normal, joint, across + parapetHalfThickness,
-        elevation + parapetHeight + 0.78);
-      g.strokeStyle = bdRgba('#292C29', 0.76);
-      g.lineWidth = 0.52;
-      g.beginPath(); g.moveTo(back.x, back.y); g.lineTo(front.x, front.y); g.stroke();
-    }
-    if (!isInterior && built > 0.85) {
-      const merlons = [];
-      const pitch = 14;
-      // The run's world position sets the pitch, including half-length fillers.
-      const start = Math.ceil((worldUvAlong + 3.6) / pitch) * pitch - worldUvAlong;
-      for (let x = start; x < 2 * crownHalfLength - 3.6; x += pitch) {
-        merlons.push(x - crownHalfLength);
-      }
-      merlons.sort((a, b) => (a - b) * axis.y);
-      bdFortCrenels(g, axis, normal, merlons, across, parapetHalfThickness, elevation + parapetHeight);
-    }
+    if (axis.y < 0) centers.reverse();
+    bdFortCrenels(g, axis, normal, centers, edge, halfThickness,
+      deck + height + 0.5, palette, mask, seed);
   }
 
-  // Far parapet first, then the recessed terreplein walk, then the near
-  // parapet, so each plane occludes the one behind it.
+  function paintTerminal(which) {
+    const pos = which * (extent - 1.1);
+    const plan = bdCrownRect(pos - 1.15, pos + 1.15, -halfThickness + 1.9, halfThickness - 1.9);
+    bdCrownPrism(g, axis, normal, plan, plan, deck - 0.3, deck + 2.65, palette,
+      { top: palette.coping, grain, seed: seed + which * 3, cover: !options?.lite && which * axis.y > 0 });
+  }
+
+  // The interior walk stays a single plane. Staggered flagstone beds, a worn
+  // light tread and a narrow shaded channel give it depth without black outlines.
   paintParapet(-facing);
-
-  bdFortBlock(g, axis, normal, 0, 0, crownHalfLength, halfThickness - 3.2,
-    1.25, elevation - 0.15, walkway, {
-      lineW: 0.42, litW: 0.32, endPlane: false, topMaterial: bdRamp('#827e6e'),
-    });
-  if (!lite) {
-    bdFortTexturedTopSurface(g, axis, normal, 0, 0,
-      crownHalfLength - 0.25, halfThickness - 3.4, elevation + 1.05,
-      0.34, 0.28);
-  }
-  // Transverse flagstones keep the width of the walking surface legible at normal zoom.
-  for (let joint = -crownHalfLength + 5; joint < crownHalfLength; joint += 8.8) {
-    const across = halfThickness - 3.5;
-    const a = bdFortPoint(axis, normal, joint, -across, elevation + 1.15);
-    const b = bdFortPoint(axis, normal, joint + 0.35, across, elevation + 1.15);
-    g.strokeStyle = 'rgba(44,40,31,0.42)';
-    g.lineWidth = 0.55;
-    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
-  }
-  // Gentle camber highlight down the walk centre.
-  const camberA = bdFortPoint(axis, normal, -crownHalfLength + 1, 0, elevation + 1.15);
-  const camberB = bdFortPoint(axis, normal, crownHalfLength - 1, 0, elevation + 1.15);
-  g.strokeStyle = bdRgba('#9A9C93', 0.18);
-  g.lineWidth = 1.4;
-  g.beginPath(); g.moveTo(camberA.x, camberA.y); g.lineTo(camberB.x, camberB.y); g.stroke();
-
-  paintParapet(facing);
-
-  // A projecting corbel table throws many small individual shadows below the
-  // wall walk on the camera-facing plane, translating the Town Center's deep
-  // cornice work into military masonry without oversized cartoon battlements.
-  if (built > 0.88) {
-    const corbel = bdRamp('#66655D');
-    const corbelSpacing = 12.5;
-    for (let center = -crownHalfLength + corbelSpacing * 0.5;
-      center < crownHalfLength; center += corbelSpacing) {
-      const segmentHalfLength = Math.min(2.35,
-        crownHalfLength - Math.abs(center));
-      if (segmentHalfLength <= 0.35) continue;
-      bdFortBlock(g, axis, normal, center, facing * (halfThickness - 0.7),
-        segmentHalfLength, 2.0, 1.8, elevation - 2.1, corbel, {
-          lineW: 0.42, litW: 0.38, endPlane: false,
-          topMaterial: bdRamp('#898B82'),
-        });
+  if (foot[axis.y >= 0 ? 0 : 1]) paintTerminal(axis.y >= 0 ? -1 : 1);
+  const walk = halfThickness - 1.8;
+  bdCrownPlane(g, bdCrownRect(leftEdge, rightEdge, -walk, walk).map(([x, y]) => toScreen(x, y, deck)),
+    palette.bed, grain * 0.4, seed);
+  const laneWidth = walk * 2 / 3;
+  for (let lane = 0; lane < 3; lane++) {
+    const back = -walk + lane * laneWidth, front = back + laneWidth;
+    const stride = 12.6, offset = ((worldUvAlong + lane * 4.2) % stride + stride) % stride;
+    for (let x = leftEdge - offset; x < rightEdge; x += stride) {
+      const l = Math.max(leftEdge, x + 0.14), r = Math.min(rightEdge, x + stride - 0.14);
+      if (r - l < 0.25) continue;
+      const hash = Math.imul(Math.round(worldUvAlong + x + extent) + lane * 23 + 11, 18949) >>> 0;
+      const amount = 0.27 + (hash % 31) / 160 + (lane === 1 ? 0.12 : 0);
+      const tone = bdMix(palette.bed, palette.top, amount);
+      bdCrownPlane(g, bdCrownRect(l, r, back + 0.12, front - 0.12).map(([a, b]) => toScreen(a, b, deck)),
+        tone, grain * 0.64, hash);
     }
   }
-
-  if (built < 0.72 && crownHalfLength <= 20) {
-    const pennant = bdFortPoint(axis, normal, -crownHalfLength, -halfThickness, elevation + 7);
-    bdBanner(g, pennant.x, pennant.y + 2, 14, side,
-      { w: 9, h: 6.5, dir: side === 0 ? 1 : -1 });
+  for (const edge of [-1, 1]) {
+    const across = edge * (halfThickness - (edge === interiorSide ? 2.25 : 5.3));
+    const shade = bdCrownRect(leftEdge, rightEdge, Math.min(across, across - edge * 1.3),
+      Math.max(across, across - edge * 1.3));
+    bdCrownPlane(g, shade.map(([a,b]) => toScreen(a,b,deck)), 'rgba(57,55,44,.19)', 0, seed);
   }
+  if (foot[axis.y >= 0 ? 1 : 0]) paintTerminal(axis.y >= 0 ? 1 : -1);
+  paintParapet(facing);
 }
 
 export function getFortificationConstructionStage(progress) {
@@ -4950,9 +5116,88 @@ function bdFortGateLeaf(g, axis, normal, sign, hingeAcross, open, inward) {
       g.beginPath(); g.arc(stud.x, stud.y - 0.14, 0.36, 0, BD_TAU); g.fill();
     }
   }
+  for (const z of [5.3, 18.6]) {
+    const strap = [leaf(0.4, z - 0.73), leaf(clear * 0.70, z - 0.48),
+      leaf(clear * 0.84, z), leaf(clear * 0.70, z + 0.52), leaf(0.4, z + 0.88)];
+    bdPoly(g, bdFortFlat(strap), iron, { lineW: 0.35, litW: 0.25 });
+  }
   const ring = leaf(clear - 2.7, 12.8);
   g.strokeStyle = '#393126'; g.lineWidth = 0.68;
   g.beginPath(); g.ellipse(ring.x, ring.y, 0.7, 1.1, 0, 0, BD_TAU); g.stroke();
+}
+
+// Round guard towers project beyond the exterior face, leaving the same open
+// wall walk between the gate sockets. Their centres turn with the masonry.
+// The circular artwork keeps a consistent sun direction at every camera angle.
+function bdGateDrums(axis, normal, halfLength, depth, interiorSide) {
+  return gatehouseDrums(halfLength, depth, interiorSide).map(drum => ({
+    ...drum, ...bdFortPoint(axis, normal, drum.along, drum.across, 0),
+  })).sort((a, b) => a.y - b.y);
+}
+
+// Half-widths traced at the roof, eaves, courses and battered foot of the
+// source. The same two cuts as the sprite fit keep the occlusion in register.
+const BD_GATE_DRUM_OUTLINE = [
+  [0.007, 0.005], [0.055, 0.018], [0.088, 0.063], [0.25, 0.344],
+  [0.312, 0.458], [0.327, 0.456], [0.377, 0.406], [0.405, 0.389],
+  [0.550, 0.394], [0.566, 0.409], [0.61, 0.391], [0.75, 0.399],
+  [0.80, 0.429], [0.90, 0.492], [0.94, 0.471], [0.975, 0.363],
+  [0.992, 0.177], [0.998, 0.075],
+];
+
+function bdDrawGateDrum(g, drum, image, completion = 1) {
+  const { width, naturalHeight, height } = drum;
+  const foot = drum.y + drum.footOffset;
+  const top = foot - height;
+  const left = drum.x - width / 2;
+  g.save();
+  if (completion < 1) {
+    g.beginPath(); g.rect(left - 1, foot - height * completion, width + 2, height * completion + 1);
+    g.clip();
+  }
+  if (image) {
+    // Retain the cone pitch and battered plinth while fitting the two window
+    // storeys to the raised gateway. Cuts follow horizontal limestone bands.
+    const sourceW = image.naturalWidth, sourceH = image.naturalHeight;
+    const eaves = Math.round(sourceH * drum.eaves), plinth = Math.round(sourceH * drum.plinth);
+    const roofH = naturalHeight * eaves / sourceH;
+    const baseH = naturalHeight * (sourceH - plinth) / sourceH;
+    g.drawImage(image, 0, 0, sourceW, eaves, left, top, width, roofH + 0.12);
+    g.drawImage(image, 0, eaves, sourceW, plinth - eaves, left, top + roofH,
+      width, height - roofH - baseH + 0.12);
+    g.drawImage(image, 0, plinth, sourceW, sourceH - plinth,
+      left, foot - baseH, width, baseH);
+  } else {
+    // The roof and drum remain legible while a browser is still decoding art.
+    const roofH = drum.roofHeight, eave = top + roofH;
+    const stone = g.createLinearGradient(left, 0, left + width, 0);
+    stone.addColorStop(0, '#7b7465'); stone.addColorStop(0.27, '#b1a693');
+    stone.addColorStop(0.66, '#928978'); stone.addColorStop(1, '#58584f');
+    g.fillStyle = stone;
+    g.beginPath(); g.moveTo(left + width * 0.08, eave);
+    g.lineTo(left + width * 0.92, eave); g.lineTo(left + width, foot - 2);
+    g.quadraticCurveTo(drum.x, foot + 3, left, foot - 2); g.closePath(); g.fill();
+    const slate = g.createLinearGradient(left, 0, left + width, 0);
+    slate.addColorStop(0, '#39444b'); slate.addColorStop(0.36, '#697078'); slate.addColorStop(1, '#293038');
+    g.fillStyle = slate;
+    g.beginPath(); g.moveTo(drum.x, top); g.lineTo(left + width, eave);
+    g.quadraticCurveTo(drum.x, eave + 5, left, eave); g.closePath(); g.fill();
+    for (const y of [eave + 5, eave + 18, foot - 10]) {
+      g.strokeStyle = '#6c665b'; g.lineWidth = 1.4;
+      g.beginPath(); g.moveTo(left + 2, y); g.quadraticCurveTo(drum.x, y + 4, left + width - 2, y); g.stroke();
+    }
+    for (const z of [eave + 9, foot - 23]) {
+      g.fillStyle = '#3e3b35'; g.fillRect(drum.x - 2, z, 2.6, 5.1);
+    }
+  }
+  if (completion === 1) {
+    const edge = sign => BD_GATE_DRUM_OUTLINE.map(([t, radius]) => ({
+      x: drum.x + sign * radius * width,
+      y: top + t * naturalHeight + drum.extraHeight * bdClamp((t - drum.eaves) / (drum.plinth - drum.eaves), 0, 1),
+    }));
+    bdRegisterGateTowerCover(g, drum, width / 2, [...edge(-1), ...edge(1).reverse()]);
+  }
+  g.restore();
 }
 
 function bdFortGatePassage(g, axis, normal, depth, facing, open, stone) {
@@ -5021,6 +5266,24 @@ function bdFortArch(g, axis, normal, front, seed, outSign = 1) {
       ? bdRamp(BMAT.LIMESTONE) : stone, {
       litW: 0.42, edge: true, edgeW: 0.25, lineW: 0.58,
     });
+  }
+  // Recessed archivolt and springer imposts. The opening below the soffit is
+  // transparent even where the limestone bands project toward the viewer.
+  for (const [offset, tint, weight] of [[0.6, '#685d4e', 1.3], [1.5, '#b3a891', 1.15]]) {
+    g.strokeStyle = tint;
+    g.lineWidth = weight;
+    g.beginPath();
+    for (let i = 0; i <= 24; i++) {
+      const a = i * Math.PI / 24;
+      const p = bdFortPoint(axis, normal, (outerX + offset) * Math.cos(a),
+        front + out * (0.7 + offset * 0.3), spring + (outerY + offset) * Math.sin(a));
+      if (i) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y);
+    }
+    g.stroke();
+  }
+  for (const sign of [-1, 1]) {
+    bdFortBlock(g, axis, normal, sign * 19.5, front + out * 0.4, 3.1, 1.50,
+      2.1, spring - 1.1, stone, { lineW: 0.32, litW: 0.25 });
   }
   const inner = [];
   for (let index = 0; index <= 20; index++) {
@@ -5176,151 +5439,170 @@ function bdPaintWallStairs(g, building, progress, construction) {
   const steps = 9;
   const tread = run / steps;
   const rise = WALL_WALK_ELEVATION / steps;
-  const stone = bdRamp('#5B5E58');
-  const rough = bdRamp('#424541');
-  const limestone = bdRamp('#7A7C73');
-  const timber = bdRamp(BMAT.TIMBER);
-  const rr = bdRnd((building.id * 2654435761) | 0);
-
-  const footprint = [
-    bdFortPoint(axis, normal, -halfWidth - 5, -run * 0.5 - 3, 0),
-    bdFortPoint(axis, normal, halfWidth + 5, -run * 0.5 - 3, 0),
-    bdFortPoint(axis, normal, halfWidth + 5, run * 0.5 + 4, 0),
-    bdFortPoint(axis, normal, -halfWidth - 5, run * 0.5 + 4, 0),
+  // Facing the flight, the eye sees the pale top of each slab, its short
+  // dressed riser, and two continuous masonry cheeks enclosing the ascent.
+  const point = (x, depth, z) => bdFortPoint(axis, normal, x, depth, z);
+  const wallMap = getProductionArt(
+    building.nation === 'ottoman' ? 'ottomanFortificationMasonry' : 'englishFortificationMasonry',
+  );
+  const pavingMap = getProductionArt('fortificationWalkway');
+  const footprintShadow = [
+    point(-halfWidth - 3, -run * 0.52, 0), point(halfWidth + 3, -run * 0.52, 0),
+    point(halfWidth + 3, run * 0.54, 0), point(-halfWidth - 3, run * 0.54, 0),
   ];
-  g.save();
-  g.globalCompositeOperation = 'destination-over';
-  bdCastShadow(g, function (c) {
-    c.moveTo(footprint[0].x, footprint[0].y);
-    for (let i = 1; i < footprint.length; i++) c.lineTo(footprint[i].x, footprint[i].y);
-    c.closePath();
-  }, WALL_WALK_ELEVATION);
-  bdContactShadow(g, normal.x * 5, normal.y * 5,
-    Math.abs(axis.x) * halfWidth * 1.3 + Math.abs(normal.x) * run * 0.66,
-    WALL_WALK_ELEVATION, 0.86);
-  g.restore();
 
-  bdCobblePatch(g, 0, 5 * normal.y,
-    Math.abs(axis.x) * halfWidth * 1.45 + Math.abs(normal.x) * run * 0.5,
-    Math.abs(axis.y) * halfWidth * 0.9 + Math.abs(normal.y) * run * 0.42,
-    building.id ^ 0x4c21, construction);
-
-  // A broad dressed landing receives troops before they step onto the firing
-  // walk. It appears late, after the stair barrel can carry its weight, and
-  // paints before or after the steps depending on which is nearer the camera.
-  const paintLanding = () => {
-    if (construction && p <= 0.72) return;
-    const landingProgress = construction ? bdClamp((p - 0.72) / 0.18, 0, 1) : 1;
-    bdFortBlock(g, axis, normal, 0, -run * 0.51, halfWidth + 2.2, tread * 0.82,
-      Math.max(1, 4.2 * landingProgress), WALL_WALK_ELEVATION - 3.2, limestone,
-      { lineW: 0.72, litW: 0.62 });
-  };
-  if (faceSign === 1) paintLanding();
-
-  const completedSteps = built * steps;
-  for (let n = 0; n < steps; n++) {
-    const index = faceSign === 1 ? steps - 1 - n : n;
-    const completion = bdClamp(completedSteps - index, 0, 1);
-    if (completion <= 0) continue;
-    const across = run * 0.5 - (index + 0.5) * tread;
-    const height = rise * (index + completion);
-    const material = index % 4 === 0 ? limestone : index % 3 === 0 ? rough : stone;
-    bdFortBlock(g, axis, normal, 0, across, halfWidth, tread * 0.54,
-      Math.max(0.8, height), 0, material, { lineW: 0.7, litW: 0.56 });
-    bdFortTexturedTopSurface(g, axis, normal, 0, across,
-      halfWidth - 0.7, tread * 0.48, height + 0.24,
-      (index % 4) * 0.18, 0.18);
-    // Rubble packing on a 4-unit riser face read as one blank column when the
-    // whole flight faces the camera. Front-on views keep crisp block risers
-    // with strong nosings; the rubble detail returns in side views where each
-    // cheek face is broad enough to carry it.
-    if (Math.abs(normal.y) < 0.72) {
-      bdFortStoneFace(g, axis, normal, 0, across + faceSign * tread * 0.55,
-        halfWidth - 0.7, 0, Math.max(0.8, height),
-        (building.id * 193 + index * 977) | 0, false, { outSign: faceSign });
-    } else {
-      const riserAcross = across + faceSign * tread * 0.55;
-      const nosingA = bdFortPoint(axis, normal, -halfWidth + 0.6, riserAcross, height - 0.4);
-      const nosingB = bdFortPoint(axis, normal, halfWidth - 0.6, riserAcross, height - 0.4);
-      g.strokeStyle = bdRgba('#B9B6A8', 0.55);
-      g.lineWidth = 1.15;
-      g.beginPath(); g.moveTo(nosingA.x, nosingA.y); g.lineTo(nosingB.x, nosingB.y); g.stroke();
-      const bedA = bdFortPoint(axis, normal, -halfWidth + 0.5, riserAcross, Math.max(0.3, height - rise));
-      const bedB = bdFortPoint(axis, normal, halfWidth - 0.5, riserAcross, Math.max(0.3, height - rise));
-      g.strokeStyle = bdRgba('#26261F', 0.62);
-      g.lineWidth = 0.9;
-      g.beginPath(); g.moveTo(bedA.x, bedA.y); g.lineTo(bedB.x, bedB.y); g.stroke();
-    }
-
-    // Worn tread centres, sharp nosing and irregular mortar make every course
-    // read as a physical step instead of a striped ramp.
-    const left = bdFortPoint(axis, normal, -halfWidth + 1.2, across + faceSign * tread * 0.52, height + 0.12);
-    const right = bdFortPoint(axis, normal, halfWidth - 1.2, across + faceSign * tread * 0.52, height + 0.12);
-    g.strokeStyle = bdRgba(index & 1 ? stone.line : rough.line, 0.70);
-    g.lineWidth = 0.92;
-    g.beginPath(); g.moveTo(left.x, left.y); g.lineTo(right.x, right.y); g.stroke();
-    const wearLeft = bdFortPoint(axis, normal, -halfWidth * 0.38, across, height + 0.22);
-    const wearRight = bdFortPoint(axis, normal, halfWidth * 0.34, across, height + 0.22);
-    g.strokeStyle = bdRgba('#B8BAB0', 0.20 + (index % 3) * 0.04);
-    g.lineWidth = 1.05;
-    g.beginPath(); g.moveTo(wearLeft.x, wearLeft.y); g.lineTo(wearRight.x, wearRight.y); g.stroke();
-
-    // Three dressed tread slabs with staggered joints. The seams follow the
-    // actual sloping top plane rather than being stamped horizontal stripes.
-    for (const jointAlong of [-halfWidth * 0.34, halfWidth * 0.31]) {
-      const jointBack = bdFortPoint(axis, normal, jointAlong,
-        across - tread * 0.43, height + 0.26);
-      const jointFront = bdFortPoint(axis, normal, jointAlong + (index & 1 ? 0.55 : -0.35),
-        across + tread * 0.43, height + 0.26);
-      g.strokeStyle = bdRgba('#5E594D', 0.54);
-      g.lineWidth = 0.48;
-      g.beginPath(); g.moveTo(jointBack.x, jointBack.y); g.lineTo(jointFront.x, jointFront.y); g.stroke();
-      g.strokeStyle = bdRgba('#F1E5C7', 0.26);
-      g.lineWidth = 0.34;
-      g.beginPath(); g.moveTo(jointBack.x - 0.45, jointBack.y - 0.2);
-      g.lineTo(jointFront.x - 0.45, jointFront.y - 0.2); g.stroke();
-    }
-
-    // Stepped cheek walls expose rough masonry sides and dressed coping stones.
-    for (const edge of [-1, 1]) {
-      bdFortBlock(g, axis, normal, edge * (halfWidth + 1.45), across,
-        1.65, tread * 0.56, Math.max(1.2, height + 3.3), 0, rough,
-        { lineW: 0.54, litW: 0.42 });
-      const cheekFront = bdFortPoint(axis, normal, edge * (halfWidth + 1.48),
-        across + faceSign * tread * 0.56, Math.max(1.2, height + 2.8));
-      const cheekFoot = bdFortPoint(axis, normal, edge * (halfWidth + 1.48),
-        across + faceSign * tread * 0.56, 0.5);
-      g.strokeStyle = bdRgba(index & 1 ? '#6F6857' : '#E0D3B3', 0.48);
-      g.lineWidth = 0.5;
-      g.beginPath(); g.moveTo(cheekFoot.x, cheekFoot.y); g.lineTo(cheekFront.x, cheekFront.y); g.stroke();
-      if (completion > 0.72) {
-        bdFortBlock(g, axis, normal, edge * (halfWidth + 1.45), across,
-          1.9, tread * 0.58, 1.15, height + 3.15, limestone,
-          { lineW: 0.44, litW: 0.4 });
-      }
-    }
+  function path(points) {
+    g.beginPath();
+    g.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) g.lineTo(points[i].x, points[i].y);
+    g.closePath();
   }
 
-  if (faceSign === -1) paintLanding();
+  function plane(points, colour) {
+    path(points);
+    g.fillStyle = colour;
+    g.fill();
+  }
 
-  // Lime staining, chipped arrises and a few moss-dark joints keep the stone
-  // in the same weathered material family as the main wall.
-  if (built > 0.45) {
+  // Affine UV mapping on a single stone plane. For a raked cheek the
+  // enclosing rectangle stays plumb while the raked silhouette clips it.
+  function stonePlane(points, colour, image, uv, basis = points, opacity = 0.8) {
+    plane(points, colour);
+    const iw = image?.naturalWidth || image?.width, ih = image?.naturalHeight || image?.height;
+    if (!iw || !ih) return;
+    const origin = basis[0], right = basis[1], bottom = basis[3];
+    const dx = right.x - origin.x, dy = right.y - origin.y;
+    const ex = bottom.x - origin.x, ey = bottom.y - origin.y;
+    if (Math.abs(dx * ey - dy * ex) < 0.03) return;
     g.save();
-    g.globalAlpha = 0.62;
-    for (let index = 0; index < Math.floor(7 * built); index++) {
-      const across = run * 0.42 - index * run * 0.11;
-      const elevation = Math.min(WALL_WALK_ELEVATION - 3, (index + 1) * rise * 1.15);
-      const point = bdFortPoint(axis, normal,
-        (index % 2 ? -1 : 1) * (halfWidth + 1.8), across, elevation * 0.54);
-      g.fillStyle = index % 3 ? bdRgba('#73785A', 0.48) : bdRgba('#E8DFC8', 0.38);
-      g.beginPath(); g.ellipse(point.x, point.y, 1.6 + (index % 2), 0.7, -0.3, 0, BD_TAU); g.fill();
-    }
+    g.clip();
+    g.transform(dx, dy, ex, ey, origin.x, origin.y);
+    g.globalAlpha *= opacity;
+    g.drawImage(image, uv[0] * iw, uv[1] * ih, uv[2] * iw, uv[3] * ih, 0, 0, 1, 1);
     g.restore();
   }
 
+  function line(a, b, colour, width) {
+    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y);
+    g.strokeStyle = colour; g.lineWidth = width; g.stroke();
+  }
+
+  // A feathered contact fits the actual footprint, even when the view turns
+  // edge-on. It fades at the open foot instead of projecting a black rectangle.
+  g.save();
+  g.translate(normal.x * 1.4 + 1.8, normal.y * 1.4 + 2.2);
+  g.transform(axis.x, axis.y, normal.x, normal.y, 0, 0);
+  g.scale(halfWidth + 7, run * 0.64);
+  const shadow = g.createRadialGradient(0, 0, 0.15, 0, 0, 1);
+  shadow.addColorStop(0, 'rgba(44,41,32,0.33)');
+  shadow.addColorStop(0.75, 'rgba(44,41,32,0.22)');
+  shadow.addColorStop(1, 'rgba(44,41,32,0)');
+  g.fillStyle = shadow; g.fillRect(-1, -1, 2, 2);
+  g.restore();
+  if (construction && !built) plane(footprintShadow, 'rgba(101,86,62,0.36)');
+
+  function landing(depth, reach, z) {
+    const a = point(-halfWidth, depth - reach, z);
+    const b = point(halfWidth, depth - reach, z);
+    const c = point(halfWidth, depth + reach, z);
+    const d = point(-halfWidth, depth + reach, z);
+    stonePlane([a, b, c, d], '#b9b3a1', pavingMap, [0.17, 0.60, 0.28, 0.08]);
+    line(d, c, 'rgba(224,216,191,0.55)', 0.55);
+  }
+
+  function step(index) {
+    const completion = bdClamp(built * steps - index, 0, 1);
+    if (!completion) return;
+    const front = run * 0.5 - index * tread;
+    const back = front - tread;
+    const z = (index + completion) * rise;
+    // Two or three staggered flagstones make the joints discontinuous from
+    // one tread to the next. Each face and arris uses the same slab bounds.
+    const breaks = index % 3 === 0 ? [-halfWidth, -5.5, 7.3, halfWidth]
+      : [-halfWidth, index % 3 === 1 ? -3.6 : 4.4, halfWidth];
+    for (let j = 0; j + 1 < breaks.length; j++) {
+      const l = breaks[j], r = breaks[j + 1];
+      const nose = front + 0.27;
+      const uv = (index * 0.117 + j * 0.213) % 0.69;
+      const a = point(l, back, z), b = point(r, back, z);
+      const c = point(r, nose, z), d = point(l, nose, z);
+      if (faceSign > 0) {
+        const low = index * rise - 0.12;
+        stonePlane([d, c, point(r, nose, low), point(l, nose, low)],
+          '#897f6e', wallMap, [uv, 0.08 + ((j + index) % 6) * 0.125, (r - l) / 95, 0.041],
+          undefined, 0.66);
+        const bed = g.createLinearGradient(d.x, d.y, d.x, d.y + z - low);
+        bed.addColorStop(0, 'rgba(89,78,60,0.28)');
+        bed.addColorStop(0.55, 'rgba(115,99,72,0.13)');
+        bed.addColorStop(1, 'rgba(72,65,53,0.24)');
+        plane([d, c, point(r, nose, low), point(l, nose, low)], bed);
+        plane([d, c, point(r, nose, z - 0.55), point(l, nose, z - 0.55)],
+          'rgba(220,207,178,0.53)');
+      }
+      stonePlane([a, b, c, d], index % 2 ? '#c8c0aa' : '#bcb7a6',
+        pavingMap, [uv, 0.13 + ((index * 3 + j) % 10) * 0.074, (r - l) / 149, 0.041],
+        undefined, 0.48);
+      const polish = g.createLinearGradient(a.x, a.y, d.x, d.y);
+      polish.addColorStop(0, 'rgba(91,84,70,0.20)');
+      polish.addColorStop(0.22, 'rgba(191,181,153,0.08)');
+      polish.addColorStop(1, 'rgba(237,225,194,0.25)');
+      plane([a, b, c, d], polish);
+      if (j) line(a, d, 'rgba(96,91,77,0.68)', 0.48);
+      line(d, c, 'rgba(242,230,198,0.55)', 0.46);
+    }
+  }
+
+  // A shallow flare at the foot and a rounded, segmented coping distinguish
+  // the load-bearing cheeks from rails. Course joints remain level in profile.
+  const railSegments = 8;
+  function cheek(edge) {
+    if (built <= 0) return;
+    const inner = t => halfWidth - 2.5 + 2.2 * (1 - t) ** 4;
+    const depth = t => run * (0.5 - t);
+    const crown = t => WALL_WALK_ELEVATION * t + 5 + 1.8 * (1 - t) ** 4;
+    const sample = (t, width, lift = 0) =>
+      point(edge * (inner(t) + width), depth(t), crown(t) + lift);
+    for (let n = 0; n < railSegments; n++) {
+      const index = faceSign > 0 ? railSegments - 1 - n : n;
+      const a = index / railSegments, b = Math.min((index + 1) / railSegments, built);
+      if (a >= b) continue;
+      const face = axis.y * edge > 0 ? 5.1 : 0;
+      const groundA = point(edge * (inner(a) + face), depth(a), 0);
+      const groundB = point(edge * (inner(b) + face), depth(b), 0);
+      const topA = sample(a, face), topB = sample(b, face);
+      const upperA = point(edge * (inner(a) + face), depth(a), WALL_WALK_ELEVATION + 9);
+      const upperB = point(edge * (inner(b) + face), depth(b), WALL_WALK_ELEVATION + 9);
+      stonePlane([topA, topB, groundB, groundA], '#978d79', wallMap,
+        [0.08 + a * 0.70, 0.32, (b - a) * 0.70, 0.55], [upperA, upperB, groundB, groundA], 0.88);
+      if (normal.y > 0 && index === 0) {
+        const far = point(edge * (inner(a) + 5.1), depth(a), 0);
+        stonePlane([sample(a, 0), sample(a, 5.1), far, point(edge * inner(a), depth(a), 0)],
+          '#98907f', wallMap, [0.06, 0.11, 0.065, 0.082]);
+      }
+      const near = axis.y * edge > 0 ? 5.65 : -0.55;
+      plane([sample(a, near, -0.3), sample(b, near, -0.3), sample(b, near, 0.7), sample(a, near, 0.7)],
+        '#a69b84');
+      const cap = [sample(a, -0.55, 0.7), sample(b, -0.55, 0.7), sample(b, 5.65, 0.7), sample(a, 5.65, 0.7)];
+      stonePlane(cap, '#c9c0a9', pavingMap, [0.11 + (index % 5) * 0.14, 0.48, 0.053, 0.036],
+        undefined, 0.32);
+      line(sample(a, -0.15, 0.8), sample(b, -0.15, 0.8), 'rgba(249,236,208,0.7)', 0.62);
+      line(sample(a, 5.1, 0.8), sample(b, 5.1, 0.8), 'rgba(227,217,193,0.6)', 0.42);
+      line(cap[0], cap[3], 'rgba(111,103,84,0.58)', 0.53);
+    }
+  }
+
+  const farEdge = axis.y >= 0 ? -1 : 1;
+  cheek(farEdge);
+  if (faceSign > 0 && built === 1) landing(-run * 0.51, tread * 0.82, WALL_WALK_ELEVATION);
+  if (faceSign < 0 && built > 0) landing(run * 0.51, tread * 0.68, 0.3);
+  for (let n = 0; n < steps; n++) step(faceSign > 0 ? steps - 1 - n : n);
+  if (faceSign < 0 && built === 1) landing(-run * 0.51, tread * 0.82, WALL_WALK_ELEVATION);
+  if (faceSign > 0 && built > 0) landing(run * 0.51, tread * 0.68, 0.3);
+  cheek(-farEdge);
+
   if (!construction) return { axis, normal, halfWidth, run };
 
+  const timber = bdRamp(BMAT.TIMBER), rough = bdRamp('#827d6d'), limestone = bdRamp('#b6ac97');
   // Construction is an active masonry site: braced scaffold, lashed rails,
   // survey cord, a block hoist, wet mortar tub and a shrinking stone stock.
   const scaffoldHeight = Math.max(8, WALL_WALK_ELEVATION * built + 7);
@@ -5399,12 +5681,24 @@ function bdFortCorner(g, axis, normal, sign, turn, halfLength, thickness, height
       0, height, seed, null, outward);
     g.restore();
   }
-  bdPoly(g, [0, -height, a.x, a.y - height, b.x, b.y - height], bdRamp('#8c8878'),
-    { edge: false, litW: 0.3, lineW: 0.35, shade: false });
+  const palette = bdCrownPalette();
+  bdCrownPlane(g, [{ x: 0, y: -height }, { x: a.x, y: a.y - height },
+    { x: b.x, y: b.y - height }], palette.bed, 0.23, seed);
   g.translate((a.x + b.x) / 2, (a.y + b.y) / 2);
-  bdFortBlock(g, edge, across, 0, -outward * 1.1, width / 2, 1.25,
-    outside === interiorSide ? 2.35 : 5.5, height, bdRamp('#787568'),
-    { lineW: 0.36, litW: 0.33 });
+  const outer = outside !== interiorSide;
+  // At a bevel, offsets along each arm meet closer to the corner than the
+  // straight face. Project both the breastwork and its coping onto that face.
+  const inset = (outer ? 5.3 : 2.25) * Math.cos(turn * 0.5);
+  const cut = (outer ? 5.3 : 2.25) * Math.abs(Math.sin(turn * 0.5));
+  const limit = width / 2, inner = Math.max(0.05, limit - cut);
+  const plan = [[-limit, 0], [limit, 0], [inner, -outward * inset], [-inner, -outward * inset]];
+  if (outward > 0) plan.reverse();
+  const mask = outward * across.y > -0.02;
+  const sill = height + (outer ? 5.15 : 2.55);
+  bdCrownPrism(g, edge, across, plan, plan, height - 1.35, sill - 0.6,
+    palette, { top: palette.top, grain: 0.60, seed, cover: mask });
+  bdCrownPrism(g, edge, across, plan, plan, sill - 0.65, sill + 0.5,
+    palette, { top: palette.coping, grain: 0.3, seed: seed + 1, cover: mask });
   g.restore();
 }
 
@@ -5446,12 +5740,9 @@ function bdPaintFortification(
   // Damp / moss intensifies on the settlement-facing side and at inner corners.
   const faceMossBias = detail.mossBias * (interiorSide === 1 ? 1.15 : 0.8);
 
-  // A connected curtain is assembled from separately depth-sorted stamps.
-  // Broad grounding baked into each stamp would therefore paint over the
-  // previously drawn neighbour and expose every module as a dark card. Keep
-  // that underlay on standalone pieces and gates; connected stone retains its
-  // own face, plinth and side shading without crossing a shared socket.
-  if (stampLayers.drawGrounding) {
+  // Completed pieces share a map-ground shadow pass. Only the unfinished
+  // construction footprint needs a baked contact patch here.
+  if (construction && stampLayers.drawGrounding) {
     // The trodden apron is an axis-aligned screen ellipse, so its radii must
     // come from the wall's PROJECTED extents — a fixed world-length radius
     // painted a broad sideways smear across walls seen end-on.
@@ -5536,7 +5827,7 @@ function bdPaintFortification(
         if (detail.hasBatteredPlinth) {
           bdFortBatteredPlinth(g, axis, normal,
             Math.max(0.8, masonryHalfLength - 0.5 + faceSeam * 0.5),
-            halfThickness, builtHeight, faceSeed ^ 0x684f, facing);
+            halfThickness, builtHeight, faceSeed ^ 0x684f, facing, worldUvAlong, halfLength);
         }
         if (!getProductionArt(bdFortificationMaterialKey)) {
           bdFortMasonryRelief(g, axis, normal, Math.max(0.8, masonryHalfLength - 0.5),
@@ -5578,22 +5869,6 @@ function bdPaintFortification(
             nominalHalfLength, halfThickness, builtHeight, seed ^ 0x17e5, facing);
         }
       }
-      // Corner quoins stay flush inside the overlap — never a separate pier
-      // that reintroduces a module break.
-      if ((detail.isOuterCorner || detail.isInnerCorner || detail.isTJunction)
-        && builtHeight > 10) {
-        for (const endIndex of [0, 1]) {
-          if (!joinedEnds[endIndex]) continue;
-          const along = (endIndex === 0 ? -1 : 1) * (nominalHalfLength - 0.6);
-          const quoin = bdRamp(ottoman ? '#7E796C' : '#555A54');
-          bdFortBlock(g, axis, normal, along, 0.2, 2.6, halfThickness + 0.9,
-            Math.max(5, builtHeight - 2), 0, quoin, {
-              lineW: 0.42, litW: 0.38, endPlane: false,
-              topMaterial: bdRamp('#7E8178'),
-            });
-        }
-      }
-
       // The unfinished crown exposes a dark rubble core and irregular loose
       // stones instead of one unbroken cream top plane.
       if (construction && stage.crown < 0.96) {
@@ -5619,25 +5894,9 @@ function bdPaintFortification(
         }
       }
     }
-    const supports = masonryHalfLength <= 7 ? [] : construction && stage.length < 0.98
-      ? [-masonryHalfLength + 4, 0, masonryHalfLength - 4]
-      : connectedWall
-        ? [
-          ...(!joinedEnds[0] ? [-nominalHalfLength + 5] : []),
-          ...(!joinedEnds[1] ? [nominalHalfLength - 5] : []),
-        ]
-        : [-halfLength + 6, halfLength - 6];
-    for (const along of supports) {
-      bdFortBlock(g, axis, normal, along, facing * 1.5, 2.4, halfThickness + 1.6,
-        Math.max(4, builtHeight - 1.5), 0, rough, { lineW: 0.68, litW: 0.5 });
-      if (builtHeight > 8 && !construction) {
-        bdFortTexturedStoneFace(g, axis, normal, along, facing * (halfThickness + 2.72),
-          2.0, 2.0, 0, builtHeight - 1.8, seed ^ Math.round(along * 193), null, facing);
-        bdFortBlock(g, axis, normal, along, facing * 1.5, 2.7, halfThickness + 1.85,
-          1.15, builtHeight - 1.4, bdRamp('#73766E'), {
-            lineW: 0.42, litW: 0.42, topMaterial: bdRamp('#95978D'),
-          });
-      }
+    if (!construction && !detail.isTJunction && masonryHalfLength > 25) {
+      bdFortCurtainButtress(g, axis, normal, 0, halfThickness, builtHeight,
+        facing, seed ^ 0x591b, facing === interiorSide);
     }
     if (!construction && Math.abs(axis.y) > 0.03) {
       const end = axis.y > 0 ? 1 : -1;
@@ -5651,14 +5910,14 @@ function bdPaintFortification(
     g.translate(axis.x * crownCenter, axis.y * crownCenter);
     bdFortWallCrown(g, axis, normal, masonryHalfLength + crownSeam, halfThickness,
       builtHeight, stage.crown, side, seed, interiorSide, worldUvAlong, {
-        lite: Boolean(construction),
+        lite: Boolean(construction), exposedEnds: detail.exposedEnds, nominalHalfLength, crownCenter,
       });
     g.restore();
-    if (builtHeight > 16) {
-      for (const along of [-26, 0, 26]) {
+    if (builtHeight > 25 && Math.abs(axis.x) > 0.28) {
+      for (const along of masonryHalfLength > 25 ? [-24, 24] : [0]) {
         if (Math.abs(along) < masonryHalfLength - 3) {
           bdFortArrowSlit(g, axis, normal, along,
-            facing * (halfThickness + 0.4), Math.min(builtHeight - 6, 18), 5.5, facing);
+            facing * (halfThickness + 0.4), Math.min(builtHeight - 6, 23), 4.9, facing);
         }
       }
     }
@@ -5717,6 +5976,12 @@ function bdPaintFortification(
     if (towerHeight > 32) bdFortArrowSlit(g, axis, normal, along + sign * 2,
       face + facing * 0.3, 27, 7, facing);
   }
+  const drums = bdGateDrums(axis, normal, halfLength, halfThickness, interiorSide);
+  const drumArt = getProductionArt('gatehouseDrumTower');
+  const drumProgress = construction ? bdClamp((p - 0.10) / 0.89, 0, 1) : 1;
+  for (const drum of drums) {
+    if (drum.y < 0 && drumProgress > 0) bdDrawGateDrum(g, drum, drumArt, drumProgress);
+  }
   const far = axis.y >= 0 ? -1 : 1;
   paintWing(far);
   paintPier(far);
@@ -5730,19 +5995,45 @@ function bdPaintFortification(
       construction ? 1 : bdClamp(gateOpenProgress, 0, 1), stone);
   }
   paintPier(-far);
-  if (archReady > 0 && Math.abs(normal.y) > 0.18) {
-    // A painted heraldic panel beneath the projecting string course marks the
-    // gateway in a long curtain. It stays clear of the moving doors and grille.
-    const shield = [[-3.1, 48], [3.1, 48], [2.8, 43.2], [0, 40.5], [-2.8, 43.2]]
-      .map(([x, z]) => bdFortPoint(axis, normal, x, face + facing * 0.8, z));
-    bdPoly(g, bdFortFlat(shield), bdRamp(BD_SIDE[side]?.rim || '#3e5464'),
-      { edge: true, edgeW: 0.42, litW: 0.38, lineW: 0.55 });
+  if (archReady >= 0.98 && Math.abs(normal.y) > 0.16) {
+    const trim = bdRamp(ottoman ? '#afa28c' : '#a79f89');
+    // A continuous coursed backing spans the upper story. Project its own
+    // joints across the arch rather than letting the vault's radial bond run
+    // vertically across the gatekeeper's room.
+    const panelFace = face + facing * 0.55;
+    for (let row = 0; row < 3; row++) {
+      const base = 41 + row * 3.55;
+      let left = -21;
+      for (let unit = 0; left < 20.95; unit++) {
+        const right = Math.min(21, left + (unit === 0 && row % 2 ? 4.2 : 8.4));
+        const tone = bdRamp(['#958d7a', '#a19883', '#938875', '#9b917b'][(row * 3 + unit) % 4]);
+        const points = [[left, base], [right, base], [right, base + 3.48], [left, base + 3.48]];
+        bdPoly(g, bdFortFlat(points.map(([x,z]) => bdFortPoint(axis, normal, x,
+          panelFace, z))), tone, { lineW: 0.30, litW: 0.30, shade: false });
+        left = right;
+      }
+    }
+    for (const z of [40.9, 51.4]) {
+      bdFortBlock(g, axis, normal, 0, face, 22.6, 1.25, 1.55, z, trim,
+        { lineW: 0.35, litW: 0.3 });
+    }
+    // A small shield on a carved cartouche gives the bridge a centre while
+    // keeping the soldiers' passage above it entirely open.
+    const panel = (outline, paint) => bdPoly(g, bdFortFlat(outline.map(([x,z]) =>
+      bdFortPoint(axis, normal, x, face + facing * 1.9, z))), paint,
+      { lineW: 0.48, litW: 0.32 });
+    panel([[-4.1,50.6],[4.1,50.6],[3.6,45.1],[0,42.4],[-3.6,45.1]], trim);
+    panel([[-2.9,49.4],[2.9,49.4],[2.5,45.8],[0,43.7],[-2.5,45.8]],
+      bdRamp(ottoman ? '#7c735f' : '#837c69'));
   }
   if (!construction || p > 0.90) {
     bdFortWallCrown(g, axis, normal, 32, halfThickness, towerHeight, 1,
       side, seed ^ 0x7a51, interiorSide, worldUvAlong + wingLength, { lite: construction });
   }
   paintWing(-far);
+  for (const drum of drums) {
+    if (drum.y >= 0 && drumProgress > 0) bdDrawGateDrum(g, drum, drumArt, drumProgress);
+  }
 
   if (construction) {
     bdFortConstructionDressing(g, axis, normal, type, halfLength, halfThickness,
@@ -5782,7 +6073,7 @@ function bdBoxFor(type, def) {
   // footprint box clipped diagonal curtains into staggered "card deck" ends.
   if (isFortificationType(type) || type === 'wall_stairs') {
     const reach = Math.hypot(def.w * 0.5, def.h * 0.5) + WALL_KIT_SEAM_OVERLAP + 40;
-    const top = Math.max(topExtra, type === 'gate' ? 110 : 96);
+    const top = Math.max(topExtra, type === 'gate' ? 158 : 96);
     const bot = Math.max(64, def.h * 0.5 + 52);
     return [-reach, -top, reach * 2, top + bot];
   }
@@ -7098,7 +7389,8 @@ function bdFortificationSprite(
   // Quantize world UV so the cache stays bounded while neighbouring modules
   // that share an endpoint still sample continuous rubble texture.
   const uvBin = Math.round(((worldUvAlong % 88) + 88) % 88 / 2);
-  const key = `fort-v10|${nation}|${type}|${building.w}|${pieceId}|${building.side}|${orientation}|${variant}|${damageStage}|${joinMask}|${interiorSide}|${gateFrame}|${uvBin}`;
+  const artState = type === 'gate' && !getProductionArt('gatehouseDrumTower') ? 'fallback' : 'ready';
+  const key = `fort-v11|${nation}|${type}|${building.w}|${pieceId}|${building.side}|${orientation}|${variant}|${damageStage}|${joinMask}|${interiorSide}|${gateFrame}|${uvBin}|${artState}`;
   let sprite = bdBuildingCache.get(key);
   if (sprite) return sprite;
   const box = bdBoxFor(type, def);
@@ -7120,30 +7412,7 @@ function bdFortificationSprite(
         bdPassLining(g, scale, bdRamp(BMAT.STONE_ROUGH).line);
       }
 
-      // Neighbouring pieces already cover this footprint. A shadow baked into
-      // the next stamp would land on the previous wall or cover the open arch.
-      if (joinedEnds.some(Boolean)) return;
-      const axis = structure.axis, normal = structure.normal;
-      const corners = [
-        bdFortPoint(axis, normal, -structure.halfLength, -structure.halfThickness, 0),
-        bdFortPoint(axis, normal, structure.halfLength, -structure.halfThickness, 0),
-        bdFortPoint(axis, normal, structure.halfLength, structure.halfThickness, 0),
-        bdFortPoint(axis, normal, -structure.halfLength, structure.halfThickness, 0),
-      ];
-      g.save();
-      g.globalCompositeOperation = 'destination-over';
-      bdCastShadow(g, function (c) {
-        c.moveTo(corners[0].x, corners[0].y);
-        for (let index = 1; index < corners.length; index++) {
-          c.lineTo(corners[index].x, corners[index].y);
-        }
-        c.closePath();
-      }, structure.height);
-      bdContactShadow(g, 0, normal.y * structure.halfThickness + 3,
-        Math.max(structure.halfThickness,
-          Math.abs(axis.x) * structure.halfLength * 0.84
-          + Math.abs(normal.x) * structure.halfThickness), structure.height, 0.96);
-      g.restore();
+
     });
   } catch (error) {
     // A failed bake must not kill the frame loop — leave a null cache miss so
@@ -7159,18 +7428,20 @@ function bdWallStairSprite(building, damageStage, nation = 'england') {
   const variant = ((building.id % 3) + 3) % 3;
   const orientation = bdFortViewAngle(building.orientation);
   const sideSign = building.stairSide === -1 ? -1 : 1;
-  const key = `stairs-v3|${nation}|${building.side}|${orientation}|${sideSign}|${variant}|${damageStage}`;
+  const key = `stairs-v4|${nation}|${building.side}|${orientation}|${sideSign}|${variant}|${damageStage}`;
   let sprite = bdBuildingCache.get(key);
   if (sprite) return sprite;
   const def = BUILDING_TYPES.wall_stairs;
   const box = bdBoxFor('wall_stairs', def);
-  const model = { ...building, id: variant + 1, orientation: building.orientation, stairSide: sideSign };
-  sprite = bdBake(box, BD_SCALE, function (g, scale) {
+  const model = { ...building, nation, id: variant + 1, orientation: building.orientation, stairSide: sideSign };
+  sprite = bdBake(box, BD_SCALE, function (g) {
     bdFortificationMaterialKey = nation === 'ottoman'
       ? 'ottomanFortificationMasonry'
       : 'englishFortificationMasonry';
     bdPaintWallStairs(g, model, 1, false);
     if (damageStage) {
+      g.save();
+      g.globalCompositeOperation = 'source-atop';
       const rr = bdRnd(variant * 7919 + damageStage * 131);
       g.strokeStyle = bdShadow(damageStage === 1 ? 0.50 : 0.72);
       g.lineWidth = damageStage === 1 ? 0.65 : 1.0;
@@ -7182,12 +7453,10 @@ function bdWallStairSprite(building, damageStage, nation = 'england') {
         }
         g.stroke();
       }
+      g.restore();
     }
-    bdPassSurfacePatina(g, box, variant * 3011 + damageStage * 101);
-    bdPassGalleryLight(g, box);
-    bdPassRecessWash(g, scale);
-    bdPassMatteVarnish(g, box);
-    bdPassLining(g, scale, bdRamp(BMAT.STONE_ROUGH).line);
+    // The scanned stone already contains joint occlusion and directional
+    // relief. Preserve these values through the final transparent blit.
   });
   bdBuildingCache.set(key, sprite);
   return sprite;
@@ -8377,30 +8646,53 @@ export function drawRampartCover(unit, building, alpha) {
   const dy = (unit.py + (unit.y - unit.py) * alpha) - building.y;
   const x = Math.cos(rotation) * dx - Math.sin(rotation) * dy;
   const y = Math.sin(rotation) * dx + Math.cos(rotation) * dy - unit.wallElevation;
-  const length = building.w * 0.5;
-  const thickness = building.h * 0.5;
-  const parapet = cover.interiorSide === facing ? 2.35 : 5.5;
+  const { c, x: sx, y: sy, w, h } = cover.sprite;
+  const silhouette = bdCrownMasks.get(c);
   const gate = building.type === 'gate';
-  const sectionEnds = gate ? [-length, -32, 32, length] : [-length, length];
   ctx.save();
   ctx.translate(building.x, building.y);
   ctx.rotate(-rotation);
-  ctx.beginPath(); ctx.rect(x - 12, y - 9, 24, 15); ctx.clip();
-  ctx.beginPath();
-  for (let n = 1; n < sectionEnds.length; n++) {
-    const a = sectionEnds[n - 1], b = sectionEnds[n];
-    const za = gate ? gateDeckElevation(length, a) : WALL_WALK_ELEVATION;
-    const zb = gate ? gateDeckElevation(length, b) : WALL_WALK_ELEVATION;
-    const left = bdFortPoint(axis, normal, a, facing * (thickness - 4.1), za + parapet);
-    const right = bdFortPoint(axis, normal, b, facing * (thickness - 4.1), zb + parapet);
-    const footR = bdFortPoint(axis, normal, b, facing * thickness, 0);
-    const footL = bdFortPoint(axis, normal, a, facing * thickness, 0);
-    ctx.moveTo(left.x, left.y); ctx.lineTo(right.x, right.y);
-    ctx.lineTo(footR.x, footR.y); ctx.lineTo(footL.x, footL.y); ctx.closePath();
+  if (gate) {
+    const towers = bdGateTowerMasks.get(c);
+    if (towers) {
+      const unitX = (x - sx) * c.width / w;
+      const unitGroundY = (y + unit.wallElevation - sy) * c.height / h;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x - 27, y - 66, 54, 77); ctx.clip();
+      ctx.translate(sx, sy); ctx.scale(w / c.width, h / c.height);
+      for (const tower of towers) {
+        const offset = unitX - tower.x;
+        const front = tower.y + Math.sqrt(Math.max(0, tower.radius ** 2 - offset ** 2));
+        if (unitGroundY > front) continue;
+        ctx.save(); ctx.clip(tower.mask); ctx.drawImage(c, 0, 0); ctx.restore();
+      }
+      ctx.restore();
+    }
   }
-  ctx.clip();
-  const { c, x: sx, y: sy, w, h } = cover.sprite;
-  ctx.drawImage(c, sx, sy, w, h);
+  ctx.beginPath(); ctx.rect(x - 15, y - 25, 30, 31); ctx.clip();
+  if (silhouette) {
+    ctx.save();
+    ctx.translate(sx, sy); ctx.scale(w / c.width, h / c.height);
+    ctx.clip(silhouette); ctx.drawImage(c, 0, 0);
+    ctx.restore();
+  }
+  // Gate wings step down to ordinary curtains. Their outer kerb is outside
+  // the central crown's silhouette, so include each approach independently.
+  if (gate || !silhouette) {
+    const length = building.w * 0.5, thickness = building.h * 0.5;
+    const ranges = gate ? [[-length, -32], [32, length]] : [[-length, length]];
+    ctx.beginPath();
+    for (const [a, b] of ranges) {
+      const za = gate ? gateDeckElevation(length, a) : WALL_WALK_ELEVATION;
+      const zb = gate ? gateDeckElevation(length, b) : WALL_WALK_ELEVATION;
+      const lip = cover.interiorSide === facing ? 2.5 : 5.2;
+      const topA = bdFortPoint(axis, normal, a, facing * (thickness - 3.4), za + lip);
+      const topB = bdFortPoint(axis, normal, b, facing * (thickness - 3.4), zb + lip);
+      bdCrownTrace(ctx, [topA, topB, bdFortPoint(axis, normal, b, facing * thickness, 0),
+        bdFortPoint(axis, normal, a, facing * thickness, 0)]);
+    }
+    ctx.clip(); ctx.drawImage(c, sx, sy, w, h);
+  }
   ctx.restore();
 }
 

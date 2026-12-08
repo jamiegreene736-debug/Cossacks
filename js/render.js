@@ -32,6 +32,7 @@ import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
 import { ARTILLERY_ROLL_FRAMES, getMilitaryFrame } from './military-animation.js';
 import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
+import { drawFortificationGroundShadows } from './gfx/fortification-shadows.js';
 import { drawHogwartsTrain, drawRailwayEntity } from './gfx/railways.js';
 import {
   getVisibleSettlementLanterns, drawSettlementLantern, drawSettlementPaths, resetSettlementPathCache,
@@ -51,7 +52,7 @@ import {
 import { playerTeam } from './teams.js';
 import { setBuildingRefs, bdResetCaches, drawResourceNode, drawFarm,
          drawFarmForeground, drawFoundation, drawCompleteBuilding, drawBuilding,
-         drawBuildingCollapse, drawRampartCover } from './gfx/buildings.js';
+         drawBuildingCollapse, drawRampartCover, getFortificationRenderProfile } from './gfx/buildings.js';
 import { setCompositeRefs, setCompositeView, setCompositeTrampleLayer,
          buildCompositeTextures, buildMinimapBase, drawLightingPass,
          drawTowerAttackRanges, drawSelection, drawHealthBars, drawOrderFlags, drawDragRect,
@@ -1483,6 +1484,16 @@ export function draw(
   ctx.drawImage(decalCanvas, decalX, decalY, decalW, decalH, decalX, decalY, decalW, decalH);
   drawSettlementPaths(ctx, world, decalView);
 
+  visibleBuildings.length = 0;
+  for (const building of world.buildings) {
+    if (building.alive && circleIntersectsBounds(building, visibleWorld, 190)) {
+      visibleBuildings.push(building);
+    }
+  }
+
+  drawFortificationGroundShadows(ctx, visibleBuildings, world.time,
+    gate => getFortificationRenderProfile(gate, world).interiorSide);
+
   // Ground-hugging powder bank, blood and debris litter, and projectile ground
   // shadows. These lie flat on the board, so they are drawn before anything
   // that stands on it and can therefore be occluded by it. Also runs the
@@ -1493,7 +1504,6 @@ export function draw(
 
   sceneItems.length = 0;
   visibleSupports.clear();
-  visibleBuildings.length = 0;
   const depthAt = (x, y) => sin * x + cos * y;
   visitVisibleTerrainTrees(visibleWorld, tree => queueSceneItem('terrainTree', tree, depthAt(tree.x, tree.y)));
   for (const resource of world.resources) {
@@ -1501,12 +1511,6 @@ export function draw(
       queueSceneItem('resource', resource, depthAt(resource.x, resource.y));
     }
   }
-  for (const building of world.buildings) {
-    if (building.alive && circleIntersectsBounds(building, visibleWorld, 190)) {
-      visibleBuildings.push(building);
-    }
-  }
-
   // Fields are parts of a mill complex, not unrelated map cards. Restrained
   // wheel ruts link every parcel to its parent mill beneath actors/structures.
   for (const field of visibleBuildings) {
