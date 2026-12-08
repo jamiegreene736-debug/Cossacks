@@ -70,15 +70,16 @@ Completed modules draw from a stamp cache keyed by camera-relative orientation, 
 
 ## Materials / textures
 
-The game ships three 1024 × 1024 WebP materials. Each combines diffuse colour, ambient occlusion and directional normal-map shading for the Canvas renderer.
+The Canvas renderer projects stone materials onto the curtain faces and inclined foundations. The gatehouse uses a separate transparent tower sprite so the roof and stone drum remain legible at normal play zoom.
 
-| Game asset | Surface | Original scan |
+| Game asset | Surface | Source |
 | --- | --- | --- |
-| `curtain-fieldstone.webp` | English curtain and gate piers | [Castle Wall Slates](https://polyhaven.com/a/castle_wall_slates) |
+| `curtain-fieldstone.webp` | English curtain and gate piers | Original generated limestone artwork |
 | `curtain-ashlar.webp` | Ottoman curtain and gate piers | [Castle Wall Variation](https://polyhaven.com/a/castle_wall_varriation) |
 | `rampart-flagstones.webp` | Wall walk, coping and stair treads | [Stone Floor](https://polyhaven.com/a/stone_floor) |
+| `gatehouse-drum-tower.webp` | Gatehouse flanking towers | Original generated artwork |
 
-Poly Haven provides the source images under [CC0](https://polyhaven.com/license). Gameplay loads the processed textures from the game's own assets.
+Poly Haven provides the two scanned materials under [CC0](https://polyhaven.com/license). Gameplay loads the processed textures from the game's own assets.
 
 ## Extending the kit
 
@@ -93,6 +94,8 @@ Follow `wallKitExtensionRules().howToAddPiece`:
 5. Add snap, seam and walkability tests.
 
 ## Visual QA
+
+[Compare the previous and current walls at gameplay zoom](images/curtain-wall-comparison.jpg).
 
 `?debug=fortification-gallery` on localhost shows both factions with straight
 4 m + 2 m filler, bend, staircase, open/closed gate and damaged wall in the

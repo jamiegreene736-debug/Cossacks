@@ -225,6 +225,7 @@ const ART_URLS = Object.freeze({
   englishFortificationMasonry: new URL('../../assets/buildings/curtain-fieldstone.webp', import.meta.url).href,
   ottomanFortificationMasonry: new URL('../../assets/buildings/curtain-ashlar.webp', import.meta.url).href,
   fortificationWalkway: new URL('../../assets/buildings/rampart-flagstones.webp', import.meta.url).href,
+  gatehouseDrumTower: new URL('../../assets/buildings/gatehouse-drum-tower.webp', import.meta.url).href,
   englishGateClosed: new URL('../../assets/buildings/english-gate-closed.png', import.meta.url).href,
   englishFortificationConstruction: new URL('../../assets/buildings/english-fortification-construction.webp', import.meta.url).href,
   ottomanConstruction: new URL('../../assets/buildings/ottoman-construction.webp', import.meta.url).href,
