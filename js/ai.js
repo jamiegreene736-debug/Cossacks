@@ -9,13 +9,14 @@ import {
 } from './formations.js';
 import {
   assignBuilders, assignGatherers, buildingsOf, findNearestResource, getTownCenter,
-  getMillFieldSlots, placeBuilding, queueUnit, setRallyPoint, unitsOf,
+  getMillFieldSlots, hasResources, placeBuilding, queueUnit, setRallyPoint, unitsOf,
 } from './economy.js';
 import { isPeaceTime } from './truce.js';
 import {
   hostileUnits, nearestHostileTownCenter, sideFrontDirection,
 } from './teams.js';
-import { manageRailwayVillagers, normalizeRailwayAiState } from './railway-ai.js';
+import { manageRailwayVillagers, normalizeRailwayAiState, RAILWAY_AI_CONFIG } from './railway-ai.js';
+import { STATION_CONSTRUCTOR_TYPE, TRACK_TYPE } from './railways.js';
 
 function isMilitaryUnit(unit) {
   return Boolean(unit?.alive && !UNIT_TYPES[unit.unitType || unit.type]?.worker);
@@ -80,57 +81,95 @@ export class Commander {
       const workerRoster = getTrainableUnitTypes(side.nation, 'town_center')
         .filter(unitType => UNIT_TYPES[unitType]?.worker);
       const rosterIndex = (villagers.length + queuedVillagers.length) % Math.max(1, workerRoster.length);
-      const unitType = workerRoster[rosterIndex] || 'villager';
-      queueUnit(world, tc, unitType, 1);
+      const preferred = workerRoster[rosterIndex];
+      const unitType = [preferred, ...workerRoster].find(type => type && hasResources(side, UNIT_TYPES[type].cost));
+      if (unitType) queueUnit(world, tc, unitType, 1);
     }
 
-    if (villagers.length >= 1 && manageRailwayVillagers(this, villagers)) return;
+    // Staff the village, then draw construction and rail crews from the
+    // remainder. Repeatedly taking the only farmers or miners can stall a
+    // faction with thousands of one resource and no way to produce another.
+    const sources = new Map([...world.resources, ...world.buildings].map(b => [b.id, b]));
+    const resourceOf = u => u.job?.kind === 'workplace' ? u.job.resourceType
+      : u.job?.kind === 'gather' ? sources.get(u.job.targetId)?.resourceType : null;
+    const work = (worker, resource) => {
+      const workplace = buildingsOf(world, this.side, null, true)
+        .find(b => BUILDING_TYPES[b.type].workResources?.includes(resource));
+      const field = resource === 'food' && buildingsOf(world, this.side, 'farm', true)
+        .find(b => b.amount > 0);
+      const target = workplace || field || findNearestResource(world, worker.x, worker.y, resource, this.side);
+      if (!target || !assignGatherers(world, [worker], target)) return false;
+      if (workplace) worker.job.resourceType = resource;
+      return true;
+    };
+    const essential = new Set();
+    const shares = { food: 0.42, wood: 0.18, gold: 0.17, stone: 0.08 };
+    for (const [resource, share] of Object.entries(shares)) {
+      if (side.resources[resource] >= 180) continue;
+      const count = Math.ceil(villagers.length * share);
+      const assigned = villagers.filter(u => resourceOf(u) === resource);
+      const available = villagers.filter(u => !essential.has(u) && !assigned.includes(u)
+        && (!u.job || (resourceOf(u) && u.job.phase !== 'deliver')));
+      for (const worker of available.slice(0, Math.max(0, count - assigned.length))) {
+        if (work(worker, resource)) assigned.push(worker);
+      }
+      for (const worker of assigned.slice(0, count)) {
+        if (essential.size < villagers.length - 1) essential.add(worker);
+      }
+    }
+    const crew = villagers.filter(worker => !essential.has(worker));
+    const railCrew = crew.slice(-RAILWAY_AI_CONFIG.stationCrew);
+    if (railCrew.length) manageRailwayVillagers(this, railCrew);
 
     const priorities = ['food', 'wood', 'food', 'gold', 'wood', 'stone'];
     for (const worker of villagers) {
-      if (worker.job) continue;
-      const resourceType = priorities[this.resourceCursor++ % priorities.length];
-      const target = findNearestResource(world, worker.x, worker.y, resourceType, this.side);
-      if (target) assignGatherers(world, [worker], target);
+      if (!worker.job) work(worker, priorities[this.resourceCursor++ % priorities.length]);
     }
 
     // Finish one foundation before opening another. This prevents a tiny early
     // workforce from being reassigned across several abandoned building sites.
-    const unfinished = buildingsOf(world, this.side).find(building => !building.complete);
+    // Rail construction has its own crew and schedule. One unfinished track
+    // at the branch line must not prevent the town from ever building housing.
+    const unfinished = buildingsOf(world, this.side).find(b => !b.complete
+      && b.type !== TRACK_TYPE && b.type !== STATION_CONSTRUCTOR_TYPE);
     if (unfinished) {
-      assignBuilders(world, villagers.slice(0, this.profile.builderCount), unfinished);
+      const builders = villagers.filter(u => u.job?.targetId === unfinished.id);
+      const available = crew.filter(u => u.job?.targetId !== unfinished.id
+        && u.job?.phase !== 'deliver' && !u.job?.kind?.startsWith('railway_'));
+      const needed = Math.max(0, this.profile.builderCount - builders.length);
+      if (needed) assignBuilders(world, available.slice(0, needed), unfinished);
       return;
     }
 
     const usedPop = side.population + side.queuedPopulation;
     if (side.popCap - usedPop < this.profile.houseBuffer
         && buildingsOf(world, this.side, 'house').length < this.profile.houseLimit) {
-      if (this.tryBuild('house', villagers)) return;
+      if (this.tryBuild('house', crew)) return;
     }
 
     const buildAt = this.profile.buildAt;
-    if (villagers.length >= buildAt.lumber_camp && this.ensureBuilding('lumber_camp', villagers)) return;
-    if (villagers.length >= buildAt.mill && this.ensureBuilding('mill', villagers)) return;
-    if (villagers.length >= buildAt.barracks && this.ensureBuilding('barracks', villagers)) return;
-    if (villagers.length >= buildAt.mine && this.ensureBuilding('mine', villagers)) return;
+    if (villagers.length >= buildAt.lumber_camp && this.ensureBuilding('lumber_camp', crew)) return;
+    if (villagers.length >= buildAt.mill && this.ensureBuilding('mill', crew)) return;
+    if (villagers.length >= buildAt.barracks && this.ensureBuilding('barracks', crew)) return;
+    if (villagers.length >= buildAt.mine && this.ensureBuilding('mine', crew)) return;
     if (villagers.length >= buildAt.stable && buildingsOf(world, this.side, 'barracks', true).length) {
-      if (this.ensureBuilding('stable', villagers)) return;
+      if (this.ensureBuilding('stable', crew)) return;
     }
     if (villagers.length >= buildAt.foundry && buildingsOf(world, this.side, 'stable', true).length) {
-      if (this.ensureBuilding('foundry', villagers)) return;
+      if (this.ensureBuilding('foundry', crew)) return;
     }
     if (villagers.length >= buildAt.tower
         && buildingsOf(world, this.side, 'tower').length < this.profile.towerLimit) {
-      if (this.tryBuild('tower', villagers)) return;
+      if (this.tryBuild('tower', crew)) return;
     }
     if (villagers.length >= buildAt.castle
         && buildingsOf(world, this.side, 'foundry', true).length
         && buildingsOf(world, this.side, 'castle').length === 0) {
-      if (this.tryBuild('castle', villagers)) return;
+      if (this.tryBuild('castle', crew)) return;
     }
     if (villagers.length >= 2 && buildingsOf(world, this.side, 'farm').length
           < Math.ceil(villagers.length / this.profile.farmWorkerRatio)) {
-      this.tryBuild('farm', villagers);
+      this.tryBuild('farm', crew);
     }
   }
 
@@ -174,10 +213,12 @@ export class Commander {
     const options = plans[type] || [[250, 0]];
     const cursor = this.planCursor[type] || 0;
     for (let attempt = 0; attempt < 8; attempt++) {
-      const base = options[(cursor + attempt) % options.length];
-      const ring = Math.floor((cursor + attempt) / options.length);
-      const x = tc.x + dir * (base[0] + ring * 95);
-      const y = tc.y + base[1] + (ring % 2 ? 70 : 0);
+      const index = (cursor + attempt) % 96;
+      const base = options[index % options.length];
+      const ring = Math.floor(index / options.length);
+      const angle = index * Math.PI * (3 - Math.sqrt(5));
+      const x = tc.x + dir * (ring < 3 ? base[0] + ring * 95 : Math.cos(angle) * (240 + 45 * Math.sqrt(index)));
+      const y = tc.y + (ring < 3 ? base[1] + (ring % 2 ? 70 : 0) : Math.sin(angle) * (240 + 45 * Math.sqrt(index)));
       const result = placeBuilding(this.world, this.side, type, x, y, builders, { ai: true });
       if (result.ok) {
         this.planCursor[type] = cursor + attempt + 1;
@@ -186,6 +227,7 @@ export class Commander {
       // A resource shortage cannot be solved by trying another tile.
       if (result.message?.startsWith('Need ')) return false;
     }
+    this.planCursor[type] = (cursor + 8) % 96;
     return false;
   }
 
@@ -214,8 +256,9 @@ export class Commander {
           || building.queue.length >= this.profile.productionQueueLimit) continue;
       if (building.type === 'castle' && isPeaceTime(world)) continue;
       if (building.type === 'barracks') {
-        const unitType = trains[(military.length + building.queue.length) % trains.length];
-        if (reserveFoodForWorkers && UNIT_TYPES[unitType].cost?.food) continue;
+        const preferred = trains[(military.length + building.queue.length) % trains.length];
+        const unitType = [preferred, ...trains].find(type => hasResources(side, UNIT_TYPES[type].cost));
+        if (!unitType || (reserveFoodForWorkers && UNIT_TYPES[unitType].cost?.food)) continue;
         queueUnit(world, building, unitType, this.profile.productionBatch.barracks);
       } else if (building.type === 'stable') {
         if (hasFoundry || world.time > this.profile.cavalryFallbackTime) {

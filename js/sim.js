@@ -20,11 +20,11 @@ import { sfx } from './audio.js';
 import { initializeEconomy, stepEconomy, onUnitKilled, onBuildingDestroyed } from './economy.js';
 import { corpseDecalTiming } from './gfx/decals.js';
 import {
-  dismountWallUnit, lineIntersectsFortification, resolveUnitFortificationCollision,
+  dismountWallUnit, lineHitsFortificationMasonry, resolveUnitFortificationCollision,
   isGatePassable, updateWallAssignment,
 } from './fortifications.js';
 import {
-  assignUnitPath, clearUnitPath, pointBlocksGround, segmentBlocksGround,
+  assignUnitPath, clearUnitPath, nearbyGroundBuildings, pointBlocksGround, segmentBlocksGround,
 } from './navigation.js';
 import {
   distanceToStructure, nearestPointOutsideStructure, resolveUnitStructureCollision,
@@ -39,7 +39,6 @@ import { stepTrains } from './railways.js';
 
 const PARTICLE_CAP = 900;
 const blockingFortifications = [];
-const blockingStructures = [];
 
 class FlatGrid {
   constructor(cell, w, h) {
@@ -412,7 +411,7 @@ function kill(world, entity, attacker = null) {
 function fireBlocked(world, u, t, d) {
   for (const wall of blockingFortifications) {
     if (wall !== t && wall.id !== u.wallMount?.wallId
-      && lineIntersectsFortification(u.x, u.y, t.x, t.y, wall, 1)) return true;
+      && lineHitsFortificationMasonry(wall, u.x, u.y, t.x, t.y, 1, world.time)) return true;
   }
   const nx = (t.x - u.x) / d, ny = (t.y - u.y) / d;
   const active = world.active;
@@ -688,6 +687,11 @@ function updateUnit(world, u, dt) {
   if (u.morale < 100) u.morale = Math.min(100, u.morale + 1.5 * dt);
 
   const wallState = updateWallAssignment(world, u, dt);
+  if (wallState === 'walking' || wallState === 'ascending') {
+    advanceCharacterGait(u, Math.hypot(u.x - u.px, u.y - u.py));
+    u.animT += dt;
+    return;
+  }
   if (wallState === 'mounted') u.state = 'wall';
 
   // -- Target upkeep / acquisition (staggered) --
@@ -748,7 +752,8 @@ function updateUnit(world, u, dt) {
       meleeReach = u.radius + 8;
     } else {
       d = Math.hypot(t.x - u.x, t.y - u.y);
-      meleeReach = u.radius + t.radius + 3;
+      meleeReach = Math.abs((u.wallElevation || 0) - (t.wallElevation || 0)) > 12
+        ? -1 : u.radius + t.radius + 3;
     }
   }
 
@@ -824,7 +829,8 @@ function updateUnit(world, u, dt) {
       destX = t.x; destY = t.y; stopAt = Math.max(u.range * 0.85, u.minRange + 20);
     }
   } else if (!Number.isNaN(u.orderX)) {
-    const routeAlreadyFailed = u.navigationFailedVersion === (world.navigationVersion || 0)
+    const routeAlreadyFailed = world.time < u.navigationRetryAt
+      && u.navigationFailedVersion === (world.navigationVersion || 0)
       && Math.abs(u.navigationFailedX - u.orderX) < 0.01
       && Math.abs(u.navigationFailedY - u.orderY) < 0.01;
     if (!u.navigationPath?.length && !routeAlreadyFailed
@@ -853,6 +859,26 @@ function updateUnit(world, u, dt) {
     }
   }
 
+  // A chase has a moving destination and no formation orderX. Follow its
+  // waypoints between ticks just as a ground order does, including corners.
+  if (shouldEngageTarget && Number.isFinite(destX)
+    && segmentBlocksGround(world, u.x, u.y, destX, destY, u.radius + 2)) {
+    const goalMoved = !Number.isFinite(u.navigationGoalX)
+      || Math.hypot(u.navigationGoalX - destX, u.navigationGoalY - destY) > 18;
+    if (goalMoved || u.navigationVersion !== world.navigationVersion || !u.navigationPath) {
+      assignUnitPath(world, u, destX, destY);
+    }
+    let waypoint = u.navigationPath?.[u.navigationIndex];
+    while (waypoint && u.navigationIndex + 1 < u.navigationPath.length
+      && Math.hypot(waypoint.x - u.x, waypoint.y - u.y) < 4) {
+      waypoint = u.navigationPath[++u.navigationIndex];
+    }
+    if (waypoint) {
+      destX = waypoint.x;
+      destY = waypoint.y;
+      stopAt = 3;
+    }
+  }
   if (!Number.isNaN(destX)) {
     const mx = destX - u.x, my = destY - u.y;
     const md = Math.hypot(mx, my);
@@ -999,18 +1025,16 @@ export function step(world, dt) {
   stepBuildingFires(world, dt);
 
   blockingFortifications.length = 0;
-  blockingStructures.length = 0;
   for (const building of world.buildings) {
     const blockingWall = (building.type === 'wall' || building.type === 'wall_short')
       && (building.complete || building.progress >= 0.24);
-    const blockingGate = building.type === 'gate' && building.complete
-      && !isGatePassable(building, world.time);
+    const blockingGate = building.type === 'gate' && building.complete;
+    if (blockingGate && Number.isFinite(building.gateTransitionStartedAt)
+      && isGatePassable(building, world.time) !== isGatePassable(building, world.time - dt)) {
+      world.navigationVersion = (world.navigationVersion || 0) + 1;
+    }
     if (building.alive && (blockingWall || blockingGate)) {
       blockingFortifications.push(building);
-    }
-    if (structureBlocksGround(building, world.time)
-      && !BUILDING_TYPES[building.type]?.fortification) {
-      blockingStructures.push(building);
     }
   }
 
@@ -1019,9 +1043,9 @@ export function step(world, dt) {
     if (u.alive) {
       updateUnit(world, u, dt);
       stepWitchFlight(u, dt);
-      if (!u.wallMount) {
-        resolveUnitFortificationCollision(u, blockingFortifications);
-        resolveUnitStructureCollision(u, blockingStructures);
+      if (!u.wallMount && !u.wallAscent && !u.wallTravel) {
+        resolveUnitFortificationCollision(u, blockingFortifications, world.time);
+        resolveUnitStructureCollision(u, nearbyGroundBuildings(world, u));
       }
     }
   }
@@ -1029,10 +1053,10 @@ export function step(world, dt) {
   // Separation: only movers get pushed, so standing lines stay crisp.
   for (let i = 0; i < active.length; i++) {
     const u = active[i];
-    if (!u.alive || !u.moving) continue;
+    if (!u.alive || !u.moving || u.wallAscent || u.wallTravel || u.wallMount) continue;
     world.sepGrid.forEach(u.x, u.y, 20, (j) => {
       const v = active[j];
-      if (v === u || !v.alive) return;
+      if (v === u || !v.alive || v.wallAscent || v.wallTravel || v.wallMount) return;
       const dx = u.x - v.x, dy = u.y - v.y;
       // Low broom flight still respects formations, walls and other fliers,
       // but it glides over part of a grounded unit's personal-space circle.
@@ -1060,7 +1084,7 @@ export function step(world, dt) {
       }
     });
     resolveUnitFortificationCollision(u, blockingFortifications);
-    resolveUnitStructureCollision(u, blockingStructures);
+    resolveUnitStructureCollision(u, nearbyGroundBuildings(world, u));
     clampPos(u);
   }
 

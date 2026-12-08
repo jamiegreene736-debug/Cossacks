@@ -3,7 +3,7 @@
 // the oblique settlement depth axis. Keeping the math here prevents placement,
 // simulation and art from quietly disagreeing about where a wall exists.
 
-import { BUILDING_TYPES, WORLD } from './config.js';
+import { BUILDING_TYPES, WORLD, getTrainableUnitTypes } from './config.js';
 
 export const FORTIFICATION_ORIENTATIONS = Object.freeze(['horizontal', 'diagonal']);
 export const FORTIFICATION_SNAP_DISTANCE = 34;
@@ -17,7 +17,7 @@ export function isWallSegmentType(type) {
 // visual elevation only: wall collision, placement and projectile blocking
 // continue to use the unchanged gameplay footprint.
 export const WALL_WALK_ELEVATION = 40;
-const GATE_WALK_ELEVATION = 57;
+export const GATE_WALK_ELEVATION = 57;
 export const WALL_STAIR_ATTACH_DISTANCE = 58;
 export const GATE_TRAVEL_SECONDS = 0.9;
 export const WALL_ASCENT_SECONDS = 1.15;
@@ -99,7 +99,7 @@ export function fortificationAxis(orientation) {
   return { x: axis.x, y: axis.y };
 }
 
-export function fortificationFrame(type, x, y, orientation, padding = 0) {
+export function fortificationFrame(type, x, y, orientation, padding = 0, width) {
   const def = BUILDING_TYPES[type];
   if (!def?.fortification && !def?.wallAttachment) return null;
   const axis = fortificationAxis(orientation);
@@ -109,7 +109,7 @@ export function fortificationFrame(type, x, y, orientation, padding = 0) {
     y,
     axis,
     normal,
-    halfLength: def.w * 0.5 + padding,
+    halfLength: (width ?? def.w) * 0.5 + padding,
     halfThickness: def.h * 0.5 + padding,
   };
 }
@@ -131,7 +131,7 @@ export function resolveWallStairAttachment(world, side, x, y) {
 
   for (const wall of world.buildings) {
     if (!isCompletedWallWalkSegment(wall, side) || !isWallSegmentType(wall.type)) continue;
-    const frame = fortificationFrame(wall.type, wall.x, wall.y, wall.orientation);
+    const frame = fortificationFrame(wall.type, wall.x, wall.y, wall.orientation, 0, wall.w);
     const local = pointLocal(frame, x, y);
     const along = clamp(local.along, -frame.halfLength + stairDef.w * 0.55,
       frame.halfLength - stairDef.w * 0.55);
@@ -190,30 +190,85 @@ export function fortificationInteriorSide(world, building) {
   return across < 0 ? -1 : 1;
 }
 
-function connectedWallWalk(world, start) {
-  if (!isCompletedWallWalkSegment(start)) return [];
-  const connected = [];
-  const pending = [start];
-  const visited = new Set();
-  while (pending.length) {
-    const segment = pending.shift();
-    if (!segment || visited.has(segment.id)) continue;
-    visited.add(segment.id);
-    connected.push(segment);
-    for (const candidate of world.buildings) {
-      if (visited.has(candidate.id) || candidate.side !== start.side
-        || !isCompletedWallWalkSegment(candidate)) continue;
-      if (fortificationsShareEndpoint(segment, candidate, 3.5)) pending.push(candidate);
+// Each edge stores the actual shared socket. A route turns there instead of
+// cutting across the courtyard when a wall bends or branches.
+function wallNetwork(world, start) {
+  const parents = new Map([[start.id, null]]);
+  const segments = [start];
+  const candidates = world.buildings.filter(b => isCompletedWallWalkSegment(b, start.side));
+  for (let i = 0; i < segments.length; i++) {
+    const from = segments[i];
+    const ends = fortificationEndpoints(from);
+    for (const next of candidates) {
+      if (parents.has(next.id)) continue;
+      const junction = fortificationEndpoints(next).find(p =>
+        ends.some(q => Math.hypot(p.x - q.x, p.y - q.y) <= 3.5));
+      if (!junction) continue;
+      parents.set(next.id, { from, junction });
+      segments.push(next);
     }
   }
-  return connected;
+  return { parents, segments };
+}
+
+export function gateDeckElevation(halfLength, along) {
+  const rise = clamp((halfLength - Math.abs(along)) / Math.max(1, halfLength - 32), 0, 1);
+  return WALL_WALK_ELEVATION + rise * (GATE_WALK_ELEVATION - WALL_WALK_ELEVATION);
+}
+
+export function deckHeight(segment, along) {
+  return segment.type === 'gate'
+    ? gateDeckElevation((segment.w || BUILDING_TYPES.gate.w) / 2, along) : WALL_WALK_ELEVATION;
+}
+
+function deckRoute(world, fromWall, fromPoint, toWall, destination) {
+  if (!isCompletedWallWalkSegment(fromWall) || !isCompletedWallWalkSegment(toWall, fromWall.side)) return null;
+  const { parents } = wallNetwork(world, fromWall);
+  if (!parents.has(toWall.id)) return null;
+  const legs = [{ segment: toWall, end: destination }];
+  for (let id = toWall.id; id !== fromWall.id;) {
+    const { from, junction } = parents.get(id);
+    legs.push({ segment: from, end: junction });
+    id = from.id;
+  }
+  let point = fromPoint;
+  const route = [];
+  for (const { segment, end } of legs.reverse()) {
+    const frame = fortificationFrame(segment.type, segment.x, segment.y, segment.orientation, 0, segment.w);
+    const begin = pointLocal(frame, point.x, point.y).along;
+    const finish = pointLocal(frame, end.x, end.y).along;
+    if (segment.type === 'gate') {
+      const level = 32;
+      for (const along of begin < finish ? [-level, level] : [level, -level]) {
+        if ((along - begin) * (along - finish) >= 0) continue;
+        route.push({ x: segment.x + frame.axis.x * along, y: segment.y + frame.axis.y * along,
+          elevation: GATE_WALK_ELEVATION, wallId: segment.id });
+      }
+    }
+    route.push({ x: end.x, y: end.y, elevation: deckHeight(segment, finish), wallId: segment.id });
+    point = end;
+  }
+  return route;
+}
+
+function stairFoot(stair) {
+  const axis = fortificationAxis(stair.orientation);
+  const across = (stair.stairSide || 1) * BUILDING_TYPES.wall_stairs.h * 0.59;
+  return { x: stair.x - axis.y * across, y: stair.y + axis.x * across };
+}
+
+function stairLanding(stair, host) {
+  const frame = fortificationFrame(host.type, host.x, host.y, host.orientation);
+  const along = clamp(pointLocal(frame, stair.x, stair.y).along, -frame.halfLength, frame.halfLength);
+  return { x: host.x + frame.axis.x * along, y: host.y + frame.axis.y * along,
+    elevation: WALL_WALK_ELEVATION, wallId: host.id };
 }
 
 function wallWalkTarget(world, target) {
   if (!target?.alive || !target.complete) return null;
   if (isWallSegmentType(target.type) || target.type === 'gate') return target;
   if (target.type !== 'wall_stairs') return null;
-  return world.buildings.find(building => building.id === target.wallId) || null;
+  return world.buildings.find(b => b.id === target.wallId && isCompletedWallWalkSegment(b, target.side)) || null;
 }
 
 function wallSlot(segment, slotIndex) {
@@ -224,20 +279,18 @@ function wallSlot(segment, slotIndex) {
       : [-0.72, -0.36, 0, 0.36, 0.72];
   const fraction = fractions[slotIndex];
   if (fraction == null) return null;
-  const frame = fortificationFrame(segment.type, segment.x, segment.y, segment.orientation);
+  const frame = fortificationFrame(segment.type, segment.x, segment.y, segment.orientation, 0, segment.w);
   return {
     wallId: segment.id,
     slotIndex,
     x: segment.x + frame.axis.x * frame.halfLength * fraction,
     y: segment.y + frame.axis.y * frame.halfLength * fraction,
-    elevation: segment.type === 'gate' ? GATE_WALK_ELEVATION : WALL_WALK_ELEVATION,
+    elevation: deckHeight(segment, frame.halfLength * fraction),
   };
 }
 
-function wallWalkSlots(world, target) {
-  const start = wallWalkTarget(world, target);
-  if (!start) return [];
-  const connected = connectedWallWalk(world, start);
+function wallWalkSlots(segments, start) {
+  const connected = segments.slice();
   connected.sort((left, right) => {
     if (left.id === start.id) return -1;
     if (right.id === start.id) return 1;
@@ -257,19 +310,25 @@ function wallWalkSlots(world, target) {
 function accessStairs(world, segments) {
   const segmentIds = new Set(segments.map(segment => segment.id));
   return world.buildings.filter(building => building.alive && building.complete
-    && building.type === 'wall_stairs' && segmentIds.has(building.wallId));
+    && building.type === 'wall_stairs' && building.side === segments[0]?.side && segmentIds.has(building.wallId));
 }
 
 function wallAssignmentKey(assignment) {
   return `${assignment.wallId}:${assignment.slotIndex}`;
 }
 
-export function assignMusketeersToWall(world, units, target) {
+export function canOccupyWall(unit) {
+  return unit.type === 'musk' || unit.type === 'pike' || unit.type === 'captain_spaulding'
+    || (getTrainableUnitTypes(unit.nation, 'barracks').includes(unit.type)
+      && !getTrainableUnitTypes(unit.nation, 'stable').includes(unit.type));
+}
+
+export function assignInfantryToWall(world, units, target) {
   const start = wallWalkTarget(world, target);
   if (!start || start.side !== units.find(unit => unit.alive)?.side) {
     return { assigned: 0, capacity: 0, message: 'Choose a completed friendly wall or staircase.' };
   }
-  const segments = connectedWallWalk(world, start);
+  const { segments } = wallNetwork(world, start);
   const stairs = accessStairs(world, segments);
   if (!stairs.length) {
     return { assigned: 0, capacity: 0, message: 'Build and complete a Stone Staircase on this wall first.' };
@@ -277,117 +336,71 @@ export function assignMusketeersToWall(world, units, target) {
 
   const occupied = new Set();
   for (const unit of world.units) {
-    if (!unit.alive || units.includes(unit)) continue;
+    if (!unit.alive) continue;
     const assignment = unit.wallMount || unit.wallOrder;
     if (assignment) occupied.add(wallAssignmentKey(assignment));
   }
-  const slots = wallWalkSlots(world, start).filter(slot => !occupied.has(wallAssignmentKey(slot)));
-  const eligible = units.filter(unit => unit.alive && unit.side === start.side && unit.type === 'musk'
+  const slots = wallWalkSlots(segments, start);
+  const eligible = units.filter(unit => unit.alive && unit.side === start.side && canOccupyWall(unit)
     && unit.state !== 'flee');
   let assigned = 0;
   for (const unit of eligible) {
-    const slot = slots.shift();
-    if (!slot) break;
+    const previous = unit.wallMount || unit.wallOrder;
+    if (previous) occupied.delete(wallAssignmentKey(previous));
+    let slot = null;
+    for (const candidate of slots) {
+      if (occupied.has(wallAssignmentKey(candidate))) continue;
+      if (slot && slot.wallId !== candidate.wallId) break;
+      if (!slot || Math.hypot(candidate.x - unit.x, candidate.y - unit.y)
+        < Math.hypot(slot.x - unit.x, slot.y - unit.y)) slot = candidate;
+    }
+    if (!slot) {
+      if (previous) occupied.add(wallAssignmentKey(previous));
+      continue;
+    }
+    occupied.add(wallAssignmentKey(slot));
     const stair = stairs.reduce((best, candidate) => {
       const distance = Math.hypot(candidate.x - unit.x, candidate.y - unit.y);
       return !best || distance < best.distance ? { stair: candidate, distance } : best;
     }, null)?.stair;
     if (!stair) break;
+    // An order to another segment on this run keeps a soldier on the deck.
+    const currentId = unit.wallTravel?.points[unit.wallTravel.index]?.wallId ?? unit.wallMount?.wallId;
+    const current = segments.find(w => w.id === currentId);
+    const destination = segments.find(w => w.id === slot.wallId);
+    if (current && isCompletedWallWalkSegment(current, unit.side) && !unit.wallTravel?.descending) {
+      unit.wallTravel = { points: deckRoute(world, current, unit, destination, slot), index: 0 };
+    } else {
+      if (unit.wallMount || unit.wallTravel || unit.wallAscent) dismountWallUnit(world, unit);
+      unit.wallTravel = null;
+      unit.wallElevation = 0;
+    }
     unit.wallMount = null;
-    unit.wallAscent = null;
-    unit.wallElevation = 0;
-    unit.wallOrder = { ...slot, stairId: stair.id };
-    unit.orderX = stair.x;
-    unit.orderY = stair.y;
+    const approach = Math.hypot(unit.x - stair.x, unit.y - stair.y) <= 11 ? stair : stairFoot(stair);
+    unit.wallOrder = { ...slot, stairId: stair.id, approachX: approach.x, approachY: approach.y };
+    unit.navigationPath = null;
+    unit.orderX = approach.x;
+    unit.orderY = approach.y;
     unit.orderTarget = null;
     unit.target = null;
     unit.state = 'move';
     assigned++;
   }
-  const capacity = assigned + slots.length;
+  const capacity = assigned + slots.filter(slot => !occupied.has(wallAssignmentKey(slot))).length;
   const message = assigned
-    ? `${assigned} musketeer${assigned === 1 ? '' : 's'} ordered to the wall walk.`
+    ? `${assigned} soldier${assigned === 1 ? '' : 's'} ordered to the wall walk.`
     : 'That wall walk has no open firing positions.';
   return { assigned, capacity, message };
 }
 
-export function updateWallAssignment(world, unit, dt = Infinity) {
-  if (unit.wallMount) {
-    const wall = world.buildings.find(building => building.id === unit.wallMount.wallId);
-    const stair = world.buildings.find(building => building.id === unit.wallMount.stairId);
-    const slot = wall && wallSlot(wall, unit.wallMount.slotIndex);
-    if (!isCompletedWallWalkSegment(wall, unit.side) || !stair?.alive || !stair.complete
-      || stair.type !== 'wall_stairs' || !slot) {
-      dismountWallUnit(world, unit);
-      return 'dismounted';
-    }
-    unit.x = slot.x;
-    unit.y = slot.y;
-    unit.px = slot.x;
-    unit.py = slot.y;
-    unit.wallElevation = slot.elevation;
-    return 'mounted';
-  }
-  if (!unit.wallOrder) return 'none';
-  const stair = world.buildings.find(building => building.id === unit.wallOrder.stairId);
-  const wall = world.buildings.find(building => building.id === unit.wallOrder.wallId);
-  if (!stair?.alive || !stair.complete || stair.type !== 'wall_stairs'
-    || !isCompletedWallWalkSegment(wall, unit.side) || stair.wallId == null) {
-    unit.wallOrder = null;
-    return 'cancelled';
-  }
-  if (!unit.wallAscent && Math.hypot(unit.x - stair.x, unit.y - stair.y) > 11) {
-    return 'approaching';
-  }
-  const slot = wallSlot(wall, unit.wallOrder.slotIndex);
-  if (!slot) {
-    unit.wallOrder = null;
-    return 'cancelled';
-  }
-  if (!unit.wallAscent) {
-    const frame = fortificationFrame(
-      'wall_stairs', stair.x, stair.y, stair.orientation,
-    );
-    const side = stair.stairSide === -1 ? -1 : 1;
-    const footAcross = frame.halfThickness * 0.68 * side;
-    const landingAcross = -frame.halfThickness * 0.68 * side;
-    unit.wallAscent = {
-      elapsed: 0,
-      footX: stair.x + frame.normal.x * footAcross,
-      footY: stair.y + frame.normal.y * footAcross,
-      landingX: stair.x + frame.normal.x * landingAcross,
-      landingY: stair.y + frame.normal.y * landingAcross,
-    };
-  }
-  unit.wallAscent.elapsed += Number.isFinite(dt) ? Math.max(0, dt) : WALL_ASCENT_SECONDS;
-  const ascentT = Math.min(1, unit.wallAscent.elapsed / WALL_ASCENT_SECONDS);
-  const eased = ascentT * ascentT * (3 - 2 * ascentT);
-  const routeStart = unit.wallAscent;
-  if (ascentT < 0.74) {
-    const flightT = Math.min(1, eased / 0.74);
-    unit.x = routeStart.footX + (routeStart.landingX - routeStart.footX) * flightT;
-    unit.y = routeStart.footY + (routeStart.landingY - routeStart.footY) * flightT;
-  } else {
-    const walkT = (ascentT - 0.74) / 0.26;
-    unit.x = routeStart.landingX + (slot.x - routeStart.landingX) * walkT;
-    unit.y = routeStart.landingY + (slot.y - routeStart.landingY) * walkT;
-  }
-  unit.px = unit.x;
-  unit.py = unit.y;
-  unit.wallElevation = slot.elevation * eased;
-  unit.orderX = unit.x;
-  unit.orderY = unit.y;
-  unit.state = 'move';
-  unit.moving = true;
-  if (ascentT < 1) return 'ascending';
-  unit.wallMount = { ...slot, stairId: stair.id };
+// Preserve the existing scenario and save-test API.
+export const assignMusketeersToWall = assignInfantryToWall;
+
+function finishMount(unit) {
+  unit.wallMount = unit.wallOrder;
   unit.wallOrder = null;
   unit.wallAscent = null;
-  unit.wallElevation = slot.elevation;
-  unit.x = slot.x;
-  unit.y = slot.y;
-  unit.px = slot.x;
-  unit.py = slot.y;
+  unit.wallTravel = null;
   unit.orderX = NaN;
   unit.orderY = NaN;
   unit.state = 'wall';
@@ -395,12 +408,91 @@ export function updateWallAssignment(world, unit, dt = Infinity) {
   return 'mounted';
 }
 
+function followDeck(world, unit, dt) {
+  const travel = unit.wallTravel;
+  let distance = Math.max(0, dt) * (unit.speed || 46);
+  while (travel.index < travel.points.length) {
+    const end = travel.points[travel.index];
+    const support = world.buildings.find(b => b.id === end.wallId);
+    if (!support?.alive || !support.complete || support.side !== unit.side) {
+      dismountWallUnit(world, unit);
+      return 'dismounted';
+    }
+    const dx = end.x - unit.x, dy = end.y - unit.y;
+    const dz = end.elevation - (unit.wallElevation || 0);
+    const length = Math.hypot(dx, dy, dz);
+    const fraction = length > 0 ? Math.min(1, distance / length) : 1;
+    unit.x += dx * fraction;
+    unit.y += dy * fraction;
+    unit.wallElevation = (unit.wallElevation || 0) + dz * fraction;
+    if (Math.abs(dx) > 0.1) unit.facing = Math.sign(dx);
+    unit.moving = true;
+    if (fraction < 1) return 'walking';
+    distance -= length;
+    travel.index++;
+  }
+  if (!travel.descending) return finishMount(unit);
+  unit.wallTravel = null;
+  unit.wallOrder = null;
+  unit.wallElevation = 0;
+  return 'dismounted';
+}
+
+export function updateWallAssignment(world, unit, dt = Infinity) {
+  if (unit.wallTravel) return followDeck(world, unit, dt);
+  if (unit.wallMount) {
+    const wall = world.buildings.find(b => b.id === unit.wallMount.wallId);
+    const slot = isCompletedWallWalkSegment(wall, unit.side) && wallSlot(wall, unit.wallMount.slotIndex);
+    if (!slot) {
+      dismountWallUnit(world, unit);
+      return 'dismounted';
+    }
+    unit.x = slot.x;
+    unit.y = slot.y;
+    unit.wallElevation = slot.elevation;
+    return 'mounted';
+  }
+  if (!unit.wallOrder) return 'none';
+  const stair = world.buildings.find(b => b.id === unit.wallOrder.stairId);
+  const host = world.buildings.find(b => b.id === stair?.wallId);
+  const wall = world.buildings.find(b => b.id === unit.wallOrder.wallId);
+  const slot = isCompletedWallWalkSegment(wall, unit.side) && wallSlot(wall, unit.wallOrder.slotIndex);
+  if (!stair?.alive || !stair.complete || !isCompletedWallWalkSegment(host, unit.side) || !slot) {
+    dismountWallUnit(world, unit);
+    unit.orderX = unit.orderY = NaN;
+    return 'cancelled';
+  }
+  const approachX = unit.wallOrder.approachX ?? stair.x, approachY = unit.wallOrder.approachY ?? stair.y;
+  if (!unit.wallAscent && Math.hypot(unit.x - approachX, unit.y - approachY) > 5.5) return 'approaching';
+  const landing = stairLanding(stair, host);
+  if (!unit.wallAscent) unit.wallAscent = { elapsed: 0, footX: unit.x, footY: unit.y };
+  const ascent = unit.wallAscent;
+  const previous = ascent.elapsed;
+  ascent.elapsed = Math.min(WALL_ASCENT_SECONDS, previous + Math.max(0, dt));
+  const t = ascent.elapsed / WALL_ASCENT_SECONDS;
+  unit.x = ascent.footX + (landing.x - ascent.footX) * t;
+  unit.y = ascent.footY + (landing.y - ascent.footY) * t;
+  unit.wallElevation = WALL_WALK_ELEVATION * t;
+  unit.moving = true;
+  if (t < 1) return 'ascending';
+  const points = deckRoute(world, host, landing, wall, slot);
+  if (!points) {
+    dismountWallUnit(world, unit);
+    unit.orderX = unit.orderY = NaN;
+    return 'cancelled';
+  }
+  unit.wallAscent = null;
+  unit.wallTravel = { points, index: 0 };
+  return followDeck(world, unit, dt - (ascent.elapsed - previous));
+}
+
 export function dismountWallUnit(world, unit) {
   const assignment = unit.wallMount || unit.wallOrder;
   const stair = assignment
     ? world.buildings.find(building => building.id === assignment.stairId) : null;
-  if (stair) {
-    const frame = fortificationFrame(stair.type, stair.x, stair.y, stair.orientation);
+  if (stair && Math.hypot(unit.x - stair.x, unit.y - stair.y) < 65
+    && (unit.wallMount || unit.wallAscent || unit.wallTravel)) {
+    const frame = fortificationFrame(stair.type, stair.x, stair.y, stair.orientation, 0, stair.w);
     const side = stair.stairSide || 1;
     unit.x = stair.x + frame.normal.x * side * 8;
     unit.y = stair.y + frame.normal.y * side * 8;
@@ -411,17 +503,41 @@ export function dismountWallUnit(world, unit) {
   unit.wallOrder = null;
   unit.wallAscent = null;
   unit.wallElevation = 0;
+  unit.wallTravel = null;
   if (unit.state === 'wall') unit.state = 'idle';
 }
 
 export function dismountWallUnits(world, units) {
   for (const unit of units) {
-    if (unit.wallMount || unit.wallOrder) dismountWallUnit(world, unit);
+    if (unit.wallTravel?.descending) continue;
+    if (!unit.wallMount && !unit.wallOrder) continue;
+    const order = unit.wallMount || unit.wallOrder;
+    const currentId = unit.wallTravel?.points[unit.wallTravel.index]?.wallId ?? unit.wallMount?.wallId;
+    const current = world.buildings.find(b => b.id === currentId);
+    const stairs = isCompletedWallWalkSegment(current, unit.side)
+      ? accessStairs(world, wallNetwork(world, current).segments) : [];
+    const stair = stairs.find(b => b.id === order.stairId) || stairs[0]
+      || (unit.wallAscent && world.buildings.find(b => b.alive && b.id === order.stairId));
+    if (!stair || (!current && !unit.wallAscent)) {
+      dismountWallUnit(world, unit);
+      continue;
+    }
+    const host = world.buildings.find(b => b.id === stair.wallId);
+    const points = current ? deckRoute(world, current, unit, host, stairLanding(stair, host)) : [];
+    if (!points) {
+      dismountWallUnit(world, unit);
+      continue;
+    }
+    points.push({ ...stairFoot(stair), elevation: 0, wallId: stair.id });
+    unit.wallTravel = { points, index: 0, descending: true };
+    unit.wallAscent = null;
+    unit.wallMount = null;
+    unit.wallOrder = null;
   }
 }
 
-export function fortificationCorners(type, x, y, orientation, padding = 0) {
-  const frame = fortificationFrame(type, x, y, orientation, padding);
+export function fortificationCorners(type, x, y, orientation, padding = 0, width) {
+  const frame = fortificationFrame(type, x, y, orientation, padding, width);
   if (!frame) return [];
   const { axis: a, normal: n, halfLength: hl, halfThickness: ht } = frame;
   return [
@@ -433,7 +549,7 @@ export function fortificationCorners(type, x, y, orientation, padding = 0) {
 }
 
 export function fortificationEndpoints(entity) {
-  const frame = fortificationFrame(entity.type, entity.x, entity.y, entity.orientation);
+  const frame = fortificationFrame(entity.type, entity.x, entity.y, entity.orientation, 0, entity.w);
   if (!frame) return [];
   return [-1, 1].map(sign => ({
     x: frame.x + frame.axis.x * frame.halfLength * sign,
@@ -467,7 +583,7 @@ function pointLocal(frame, x, y) {
 }
 
 export function pointDistanceToFortification(entity, x, y) {
-  const frame = fortificationFrame(entity.type, entity.x, entity.y, entity.orientation);
+  const frame = fortificationFrame(entity.type, entity.x, entity.y, entity.orientation, 0, entity.w);
   if (!frame) return Infinity;
   const local = pointLocal(frame, x, y);
   const dx = Math.max(0, Math.abs(local.along) - frame.halfLength);
@@ -476,7 +592,7 @@ export function pointDistanceToFortification(entity, x, y) {
 }
 
 export function pointInsideFortification(entity, x, y, padding = 0) {
-  const frame = fortificationFrame(entity.type, entity.x, entity.y, entity.orientation, padding);
+  const frame = fortificationFrame(entity.type, entity.x, entity.y, entity.orientation, padding, entity.w);
   if (!frame) return false;
   const local = pointLocal(frame, x, y);
   return Math.abs(local.along) <= frame.halfLength
@@ -489,8 +605,8 @@ function projectedRadius(frame, axis) {
 }
 
 export function fortificationsOverlap(a, b, padding = 0) {
-  const fa = fortificationFrame(a.type, a.x, a.y, a.orientation, padding);
-  const fb = fortificationFrame(b.type, b.x, b.y, b.orientation, padding);
+  const fa = fortificationFrame(a.type, a.x, a.y, a.orientation, padding, a.w);
+  const fb = fortificationFrame(b.type, b.x, b.y, b.orientation, padding, b.w);
   if (!fa || !fb) return false;
   const dx = fb.x - fa.x;
   const dy = fb.y - fa.y;
@@ -540,9 +656,7 @@ function clipAxis(p, q, range) {
   return range.min <= range.max;
 }
 
-export function lineIntersectsFortification(x0, y0, x1, y1, entity, padding = 0) {
-  const frame = fortificationFrame(entity.type, entity.x, entity.y, entity.orientation, padding);
-  if (!frame) return false;
+function intersectsFrame(frame, x0, y0, x1, y1) {
   const start = pointLocal(frame, x0, y0);
   const end = pointLocal(frame, x1, y1);
   const dx = end.along - start.along;
@@ -554,25 +668,48 @@ export function lineIntersectsFortification(x0, y0, x1, y1, entity, padding = 0)
     && clipAxis(dy, frame.halfThickness - start.across, range);
 }
 
-export function resolveUnitFortificationCollision(unit, fortifications) {
+export function lineIntersectsFortification(x0, y0, x1, y1, entity, padding = 0) {
+  const frame = fortificationFrame(entity.type, entity.x, entity.y, entity.orientation, padding, entity.w);
+  return Boolean(frame && intersectsFrame(frame, x0, y0, x1, y1));
+}
+
+export const GATE_PASSAGE_HALF_WIDTH = 16.5;
+
+function solidFrames(wall, padding, worldTime) {
+  const frame = fortificationFrame(wall.type, wall.x, wall.y, wall.orientation, padding, wall.w);
+  if (!isGatePassable(wall, worldTime)) return [frame];
+  const outer = frame.halfLength - padding;
+  const offset = (outer + GATE_PASSAGE_HALF_WIDTH) / 2;
+  return [-1, 1].map(sign => ({
+    ...frame,
+    x: frame.x + sign * frame.axis.x * offset,
+    y: frame.y + sign * frame.axis.y * offset,
+    halfLength: (outer - GATE_PASSAGE_HALF_WIDTH) / 2 + padding,
+  }));
+}
+
+export function lineHitsFortificationMasonry(entity, x0, y0, x1, y1, padding, worldTime) {
+  return solidFrames(entity, padding, worldTime).some(f => intersectsFrame(f, x0, y0, x1, y1));
+}
+
+export function resolveUnitFortificationCollision(unit, fortifications, worldTime) {
   let resolved = false;
   for (const wall of fortifications) {
-    const solidWall = isWallSegmentType(wall.type) && (wall.complete || wall.progress >= 0.24);
-    const closedGate = wall.type === 'gate' && wall.complete && !isGateOpen(wall);
-    if (!wall.alive || (!solidWall && !closedGate)) continue;
-    const frame = fortificationFrame(wall.type, wall.x, wall.y, wall.orientation, unit.radius + 1.5);
-    const local = pointLocal(frame, unit.x, unit.y);
-    if (Math.abs(local.along) >= frame.halfLength || Math.abs(local.across) >= frame.halfThickness) continue;
+    if (!wall.alive || !(wall.complete || (isWallSegmentType(wall.type) && wall.progress >= 0.24))) continue;
+    for (const frame of solidFrames(wall, unit.radius + 1.5, worldTime)) {
+      const local = pointLocal(frame, unit.x, unit.y);
+      if (Math.abs(local.along) >= frame.halfLength || Math.abs(local.across) >= frame.halfThickness) continue;
 
-    const alongPen = frame.halfLength - Math.abs(local.along);
-    const acrossPen = frame.halfThickness - Math.abs(local.across);
-    let along = local.along;
-    let across = local.across;
-    if (acrossPen <= alongPen) across = (across < 0 ? -1 : 1) * frame.halfThickness;
-    else along = (along < 0 ? -1 : 1) * frame.halfLength;
-    unit.x = frame.x + frame.axis.x * along + frame.normal.x * across;
-    unit.y = frame.y + frame.axis.y * along + frame.normal.y * across;
-    resolved = true;
+      const alongPen = frame.halfLength - Math.abs(local.along);
+      const acrossPen = frame.halfThickness - Math.abs(local.across);
+      let along = local.along;
+      let across = local.across;
+      if (acrossPen <= alongPen) across = (across < 0 ? -1 : 1) * frame.halfThickness;
+      else along = (along < 0 ? -1 : 1) * frame.halfLength;
+      unit.x = frame.x + frame.axis.x * along + frame.normal.x * across;
+      unit.y = frame.y + frame.axis.y * along + frame.normal.y * across;
+      resolved = true;
+    }
   }
   return resolved;
 }

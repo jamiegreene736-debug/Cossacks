@@ -32,6 +32,10 @@ test('civilian muskets are deliberately weaker and never auto-acquire enemies', 
 
 test('an explicit order makes a villager advance, face, and fire at a soldier', () => {
   const world = makeWorld();
+  // Exercise the two combatants on a clear field; nearby seeded castles can
+  // otherwise shoot the target before the villager's attack is observed.
+  world.buildings = world.buildings.filter(b => b.type === 'town_center');
+  world.resources = [];
   const villager = spawnUnit(world, 0, 'villager', 2200, 1500);
   const enemy = spawnUnit(world, 1, 'musk', 2600, 1500);
   applyAttackOrder([villager], enemy);

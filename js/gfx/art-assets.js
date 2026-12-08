@@ -157,6 +157,10 @@ const ART_URLS = Object.freeze({
   universalPrinterShop: new URL('../../assets/buildings/universal-3d-printing-shop.png', import.meta.url).href,
   printedCollectibles: new URL('../../assets/items/printed-collectibles.png', import.meta.url).href,
   englishTownCenter: new URL('../../assets/buildings/english-town-center.png', import.meta.url).href,
+  englishGabledHouse: new URL('../../assets/buildings/english-gabled-house.webp', import.meta.url).href,
+  englishAshlarHouse: new URL('../../assets/buildings/english-ashlar-house.webp', import.meta.url).href,
+  ottomanOrielHouse: new URL('../../assets/buildings/ottoman-oriel-house.webp', import.meta.url).href,
+  ottomanMerchantHouse: new URL('../../assets/buildings/ottoman-merchant-house.webp', import.meta.url).href,
   englishHouse: new URL('../../assets/buildings/english-house.webp', import.meta.url).href,
   englishCottage: new URL('../../assets/buildings/english-cottage.webp', import.meta.url).href,
   englishTownhouse: new URL('../../assets/buildings/english-townhouse.webp', import.meta.url).href,
@@ -218,9 +222,9 @@ const ART_URLS = Object.freeze({
   englishConstruction: new URL('../../assets/buildings/english-construction.webp', import.meta.url).href,
   englishFortifications: new URL('../../assets/buildings/english-fortifications.webp', import.meta.url).href,
   fortificationMasonry: new URL('../../assets/buildings/fortification-masonry.webp', import.meta.url).href,
-  englishFortificationMasonry: new URL('../../assets/buildings/english-fortification-masonry.png', import.meta.url).href,
-  ottomanFortificationMasonry: new URL('../../assets/buildings/ottoman-fortification-masonry.png', import.meta.url).href,
-  fortificationWalkway: new URL('../../assets/buildings/fortification-walkway.webp', import.meta.url).href,
+  englishFortificationMasonry: new URL('../../assets/buildings/curtain-fieldstone.webp', import.meta.url).href,
+  ottomanFortificationMasonry: new URL('../../assets/buildings/curtain-ashlar.webp', import.meta.url).href,
+  fortificationWalkway: new URL('../../assets/buildings/rampart-flagstones.webp', import.meta.url).href,
   englishGateClosed: new URL('../../assets/buildings/english-gate-closed.png', import.meta.url).href,
   englishFortificationConstruction: new URL('../../assets/buildings/english-fortification-construction.webp', import.meta.url).href,
   ottomanConstruction: new URL('../../assets/buildings/ottoman-construction.webp', import.meta.url).href,
@@ -262,12 +266,57 @@ const ART_URLS = Object.freeze({
 const artImages = new Map();
 let preloadPromise = null;
 
+// The first two photographs end in a vertical cut through live foliage,
+// inside their transparent cells. Build the missing crown from a leafy bough
+// of the same specimen. Keep the trunk on the placement anchor and keep the
+// same 512px atlas cells for scenery, orchards and harvestable woods.
+function completeTreeCrowns(image) {
+  const size = 512;
+  const sheet = document.createElement('canvas');
+  sheet.width = size * 4; sheet.height = size;
+  const g = sheet.getContext('2d');
+  const part = document.createElement('canvas');
+  part.width = part.height = size;
+  const pg = part.getContext('2d');
+  if (!g || !pg) return image;
+  g.drawImage(image, size * 2, 0, size * 2, size, size * 2, 0, size * 2, size);
+  for (const [frame, trunk, edge, scale] of [[0, 319, 450, 0.89], [1, 274, 383, 1.03]]) {
+    const x = frame * size;
+    const anchor = frame === 0 ? size / 2 + 8 : size / 2;
+    const shift = anchor - trunk;
+    const join = edge + shift;
+    // The far bough is slightly narrower and lower than its sunward counterpart.
+    pg.save();
+    pg.translate(anchor, 7); pg.scale(-scale, 0.97);
+    pg.drawImage(image, x, 0, size, size, -trunk, 0, size, size);
+    pg.restore();
+    const enter = pg.createLinearGradient(join - 82, 0, join - 39, 0);
+    enter.addColorStop(0, 'transparent'); enter.addColorStop(1, 'black');
+    pg.globalCompositeOperation = 'destination-in';
+    pg.fillStyle = enter; pg.fillRect(0, 0, size, size);
+    g.drawImage(part, x, 0);
+
+    pg.globalCompositeOperation = 'source-over';
+    pg.clearRect(0, 0, size, size);
+    pg.drawImage(image, x, 0, size, size, shift, 0, size, size);
+    const fade = pg.createLinearGradient(join - 30, 0, join - 2, 0);
+    fade.addColorStop(0, 'black'); fade.addColorStop(1, 'transparent');
+    pg.globalCompositeOperation = 'destination-in';
+    pg.fillStyle = fade; pg.fillRect(0, 0, size, size);
+    g.drawImage(part, x, 0);
+    pg.globalCompositeOperation = 'source-over';
+    pg.clearRect(0, 0, size, size);
+  }
+  part.width = part.height = 1;
+  return sheet;
+}
+
 function loadArtImage(key, url) {
   return new Promise(resolve => {
     const image = new Image();
     image.decoding = 'async';
     image.onload = () => {
-      artImages.set(key, image);
+      artImages.set(key, key === 'countryTrees' ? completeTreeCrowns(image) : image);
       resolve(true);
     };
     image.onerror = () => {

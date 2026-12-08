@@ -29,14 +29,28 @@ function ordinaryStructureFrame(building, padding = 0) {
   };
 }
 
+// Hundreds of infantry query the same stationary buildings each simulation
+// tick. Keep the oriented footprints until a placement, rotation or fit changes.
+const cachedFootprints = new WeakMap();
+
 export function structureObstacleFrame(building, padding = 0) {
   if (!building || !Number.isFinite(building.x) || !Number.isFinite(building.y)) return null;
-  if (isFortificationType(building.type) || BUILDING_TYPES[building.type]?.wallAttachment) {
-    return fortificationFrame(
-      building.type, building.x, building.y, building.orientation, padding,
-    );
+  let cached = cachedFootprints.get(building);
+  if (!cached || cached.x !== building.x || cached.y !== building.y || cached.type !== building.type
+    || cached.rotation !== building.rotation || cached.orientation !== building.orientation
+    || cached.width !== building.w || cached.nation !== building.nation) {
+    cached = { x: building.x, y: building.y, type: building.type, rotation: building.rotation,
+      orientation: building.orientation, width: building.w, nation: building.nation, frames: new Map() };
+    cachedFootprints.set(building, cached);
   }
-  return ordinaryStructureFrame(building, padding);
+  let frame = cached.frames.get(padding);
+  if (!frame) {
+    frame = isFortificationType(building.type) || BUILDING_TYPES[building.type]?.wallAttachment
+      ? fortificationFrame(building.type, building.x, building.y, building.orientation, padding, building.w)
+      : ordinaryStructureFrame(building, padding);
+    cached.frames.set(padding, frame);
+  }
+  return frame;
 }
 
 export function structureBlocksGround(building, worldTime) {
@@ -44,7 +58,9 @@ export function structureBlocksGround(building, worldTime) {
   const def = BUILDING_TYPES[building.type];
   // Farmers work inside crop rows, so a field is a managed work surface rather
   // than a solid structure. Its placement footprint still blocks other builds.
-  if (!def || def.wallAttachment || building.type === 'farm') return false;
+  // Rail beds are a ground surface; their long sprites would otherwise seal
+  // an entire village behind a chain of building-sized obstacle boxes.
+  if (!def || def.wallAttachment || building.type === 'farm' || building.type === 'hogwarts_track') return false;
   if (building.type === 'wall' || building.type === 'wall_short') {
     return building.complete || building.progress >= 0.24;
   }
@@ -168,7 +184,9 @@ export function resolveUnitStructureCollision(unit, buildings) {
   let collided = false;
   for (const building of buildings) {
     if (!structureBlocksGround(building) || isFortificationType(building.type)) continue;
-    const frame = structureObstacleFrame(building, unit.radius || 0);
+    // Restore the same clearance the route planner uses. Leaving a recovered
+    // unit inside its planning margin prevents it from finding the next path.
+    const frame = structureObstacleFrame(building, (unit.radius || 0) + 2);
     if (!frame) continue;
     const local = localPoint(frame, unit.x, unit.y);
     if (Math.abs(local.along) > frame.halfLength

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { buildStream, buildRoadPath, findFord, createTerrainTreeIndex, drawTerrainTree } from '../js/gfx/terrain.js';
 
 const TERRAIN_JPEGS = [
   'country-road.jpg',
@@ -73,6 +74,8 @@ test('terrain composition lights the ground before upright scenery', async () =>
   assert.ok(relief < grass && grass < litter, 'grass depth layers must build from broad to fine');
   assert.ok(litter < boardLighting && boardLighting < grain, 'ground incidents must share the board lighting');
   assert.ok(grain < scenery, 'ground grain must not muddy upright trees and rock facets');
+  assert.ok(litter < build.indexOf('paintParcel(g, p)'), 'meadow debris must be underneath farms');
+  assert.ok(litter < build.indexOf('paintStream(g, stream, seed + 5)'), 'grass cannot overprint the river or bridge');
 });
 
 test('flock selection follows the local turf-to-straw material field', async () => {
@@ -82,4 +85,55 @@ test('flock selection follows the local turf-to-straw material field', async () 
   assert.match(flock, /sampleField\(x \+ TILE \* 0\.5, y \+ TILE \* 0\.5\)/);
   assert.match(flock, /field > 0\.74/);
   assert.match(flock, /calmness\(x \+ TILE \* 0\.5, y \+ TILE \* 0\.5\)/);
+});
+
+test('the bridge marks an actual bank-to-bank crossing across randomized landscapes', t => {
+  let seed = 1;
+  t.mock.method(Math, 'random', () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  });
+  for (let sample = 0; sample < 96; sample++) {
+    const stream = buildStream(), road = buildRoadPath(stream);
+    const ford = findFord(road, stream);
+    assert.ok(ford && ford.crossingSin > 0.48, 'the road must cross at a viable bridge angle');
+    let crossings = 0;
+    for (let i = 1; i < road.length; i++) {
+      if (findFord([road[i - 1], road[i]], stream)) crossings++;
+    }
+    assert.equal(crossings, 1, 'every generated road has exactly one river crossing');
+  }
+  assert.equal(findFord([[0, 0], [10, 0]], [[0, 5], [10, 5]]), null);
+});
+
+test('trees overhanging a viewport enter the scene once even across grid boundaries', () => {
+  const nearby = { x: 370, y: 370, reach: 112 }, distant = { x: 980, y: 500, reach: 95 };
+  const visit = createTerrainTreeIndex([nearby, distant]);
+  const hits = [];
+  visit({ left: 405, right: 510, top: 405, bottom: 520 }, tree => hits.push(tree));
+  assert.deepEqual(hits, [nearby]);
+  const offscreen = [];
+  visit({ left: 1600, right: 1800, top: 20, bottom: 200 }, tree => offscreen.push(tree));
+  assert.deepEqual(offscreen, []);
+});
+
+test('each camera direction draws one upright canopy at its trunk anchor', () => {
+  const tree = { x: 325, y: 278, image: {}, sourceX: 512, sourceSize: 512, width: 120, foot: 4, flip: true };
+  for (const rotation of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    let angle = rotation, draws = 0;
+    drawTerrainTree({
+      save() {}, restore() {},
+      translate(x, y) { assert.deepEqual([x, y], [tree.x, tree.y]); },
+      rotate(delta) { angle += delta; },
+      scale(x, y) { assert.deepEqual([x, y], [-1, 1]); },
+      drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh) {
+        assert.ok(Math.abs(angle) < 1e-10);
+        assert.equal(image, tree.image);
+        assert.deepEqual([sx, sy, sw, sh], [512, 0, 512, 512]);
+        assert.deepEqual([dx + dw / 2, dy + dh], [0, tree.foot]);
+        draws++;
+      },
+    }, tree, rotation);
+    assert.equal(draws, 1);
+  }
 });

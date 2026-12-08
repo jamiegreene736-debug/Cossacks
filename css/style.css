@@ -626,3 +626,35 @@ button, select { font: inherit; }
   .menu-card { padding-top: 22px; padding-bottom: 22px; }
   .menu-card h1 { font-size: 43px; }
 }
+
+/* Keep the world and its contextual orders usable in a narrow game window. */
+@media (max-width: 760px) {
+  #hud-top { height: auto; padding: 4px; display: block; }
+  #hud-top .nation-badge, #hint-bar { display: none; }
+  #resource-bar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .resource, .resource.population {
+    min-width: 0; grid-template-columns: 1fr; grid-template-rows: auto auto;
+    padding: 4px 2px; justify-items: center;
+  }
+  .resource i, .resource em { display: none; }
+  .resource b { font-size: 12px; }
+  #time-controls { top: 42px; left: 4px; transform: none; gap: 2px; padding: 3px; }
+  #time-controls button { min-width: 23px; padding: 2px 4px; }
+  #view-direction { min-width: 28px; }
+  #hud-truce { min-width: 36px; padding: 1px 3px; display: block; }
+  #hud-truce i, #hud-truce small, #hud-timer { display: none; }
+  #btn-idle-villager {
+    top: 75px; right: 4px; min-width: 0; min-height: 24px; padding: 2px 5px;
+    grid-template-columns: auto auto; gap: 3px;
+  }
+  #btn-idle-villager .villager-status-mark, #btn-idle-villager .villager-status-next { display: none; }
+  #panel { grid-template-columns: minmax(105px, 36%) minmax(0, 1fr); height: 132px; }
+  #selection-card, #command-area { padding: 7px; overflow: auto; }
+  #selection-card h2 { font-size: 16px; }
+  #objective-panel, #command-context { display: none; }
+  #command-grid { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); max-height: 98px; }
+  #formation-buttons { flex-wrap: wrap; gap: 2px; }
+  #minimap { right: 5px; bottom: 138px; width: 116px; height: 72px; }
+  #toast { bottom: 138px; max-width: calc(100vw - 16px); }
+  #placement-tip { width: calc(100% - 12px); top: 104px; flex-wrap: wrap; gap: 5px; }
+}

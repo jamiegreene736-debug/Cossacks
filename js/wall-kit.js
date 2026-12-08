@@ -188,6 +188,7 @@ export function classifyWallKitTopology(building, world, { includeIncomplete = f
     const gateJoinedEnds = [false, false];
     return {
       pieceId: 'gate',
+      width: building.w ?? BUILDING_TYPES.gate.w,
       piece: WALL_KIT_PIECES.gate,
       joinedEnds,
       gateJoinedEnds,
@@ -225,13 +226,23 @@ export function classifyWallKitTopology(building, world, { includeIncomplete = f
     // Use the strongest angular departure among neighbours at this socket.
     let strongest = 0;
     for (const neighbor of list) {
-      const angle = angleBetweenAxes(selfAxis, fortificationAxis(neighbor.orientation));
+      const endpoint = fortificationEndpoints(building)[endIndex];
+      const neighborAxis = fortificationAxis(neighbor.orientation);
+      const intoNeighbor = (neighbor.x - endpoint.x) * neighborAxis.x
+        + (neighbor.y - endpoint.y) * neighborAxis.y;
+      // Placement can draw the next piece backwards. Measure the physical turn
+      // through the socket, independent of the direction in which it was dragged.
+      const forward = endIndex === 0 ? -1 : 1;
+      const sign = Math.sign(intoNeighbor) * forward;
+      const angle = angleBetweenAxes(selfAxis, { x: neighborAxis.x * sign, y: neighborAxis.y * sign });
       if (Math.abs(angle) > Math.abs(strongest)) strongest = angle;
     }
-    // Flip sign by end so a consistent exterior turn reads positive as outer.
     return endIndex === 0 ? -strongest : strongest;
   });
 
+  const cornerOwners = neighborsByEnd.map((neighbors, i) => neighbors.length === 1
+    && isWallSegmentType(neighbors[0].type) && building.id < neighbors[0].id
+    && Math.abs(bendRadians[i]) > 0.08 && Math.abs(bendRadians[i]) < Math.PI - 0.12);
   const isTJunction = neighborCounts.some(count => count >= 2)
     || (joinedEnds[0] && joinedEnds[1] && neighborCounts[0] + neighborCounts[1] >= 3);
   const cornerThreshold = Math.PI / 6;
@@ -247,6 +258,8 @@ export function classifyWallKitTopology(building, world, { includeIncomplete = f
 
   return {
     pieceId,
+    width: building.w ?? BUILDING_TYPES[building.type].w,
+    cornerOwners,
     piece: WALL_KIT_PIECES[pieceId],
     joinedEnds,
     gateJoinedEnds,
@@ -269,7 +282,7 @@ export function wallKitWorldUvOrigin(building) {
   const along = building.x * axis.x + building.y * axis.y;
   const across = building.x * -axis.y + building.y * axis.x;
   return {
-    along: along - (BUILDING_TYPES[building.type]?.w || 0) * 0.5,
+    along: along - (building.w ?? BUILDING_TYPES[building.type]?.w ?? 0) * 0.5,
     across,
     axis,
   };
@@ -280,7 +293,7 @@ export function wallKitWorldUvOrigin(building) {
  * internal end planes. Coordinates are world-space.
  */
 export function wallKitSockets(building) {
-  const frame = fortificationFrame(building.type, building.x, building.y, building.orientation);
+  const frame = fortificationFrame(building.type, building.x, building.y, building.orientation, 0, building.w);
   if (!frame) return [];
   return [-1, 1].map((sign, index) => ({
     id: sign < 0 ? 'neg' : 'pos',

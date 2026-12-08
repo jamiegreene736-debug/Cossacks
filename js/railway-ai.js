@@ -67,7 +67,8 @@ function availableVillagers(villagers) {
 function pickCrew(villagers, count) {
   const available = availableVillagers(villagers);
   const idle = available.filter(worker => !worker.job);
-  const pool = idle.length ? idle : available.filter(worker => worker.job?.kind === 'gather');
+  const pool = idle.length ? idle : available.filter(worker =>
+    worker.job?.kind === 'workplace' || (worker.job?.kind === 'gather' && worker.job.phase !== 'deliver'));
   return pool.slice(0, count);
 }
 
@@ -104,7 +105,9 @@ function gatherMissingMaterial(world, sideIndex, villagers, cost) {
   if (!worker) return false;
   const resource = findNearestResource(world, worker.x, worker.y, resourceType, sideIndex);
   if (!resource) return false;
-  assignGatherers(world, [worker], resource);
+  if (worker.job?.kind !== 'gather' || worker.job.targetId !== resource.id) {
+    assignGatherers(world, [worker], resource);
+  }
   worker.railwayAiState = RAILWAY_AI_STATES.GATHER_TRACK_MATERIALS;
   return true;
 }

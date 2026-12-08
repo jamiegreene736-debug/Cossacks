@@ -284,3 +284,22 @@ test('audio settings clamp invalid values and preserve mute state', () => {
     master: 0.7, effects: 0.72, music: 0.42, pauseMusic: 'duck', muted: false,
   });
 });
+
+test('a polearm guard crossing joined walls resumes the elevated route after loading', () => {
+  const world = createWorld({ playerNation: 'england', enemyNation: 'ottoman' });
+  const first = createBuilding(0, 'wall', 900, 1600, true);
+  const second = createBuilding(0, 'wall', 988, 1600, true);
+  const stair = createBuilding(0, 'wall_stairs', 900, 1633, true, { wallId: first.id });
+  world.buildings.push(first, second, stair);
+  const guard = spawnUnit(world, 0, 'pike', stair.x, stair.y);
+  assert.equal(assignMusketeersToWall(world, [guard], second).assigned, 1);
+  updateWallAssignment(world, guard, 1.6);
+  assert.ok(guard.wallTravel);
+  const restored = restoreGameSnapshot(createGameSnapshot(
+    world, new Commander(world, 1), { x: 900, y: 1600, zoom: 1 },
+  )).world;
+  const loaded = restored.units.find(u => u.id === guard.id);
+  assert.deepEqual(loaded.wallTravel, guard.wallTravel);
+  updateWallAssignment(restored, loaded, 10);
+  assert.equal(loaded.wallMount.wallId, second.id);
+});

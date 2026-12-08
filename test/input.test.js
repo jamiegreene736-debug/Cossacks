@@ -571,3 +571,23 @@ test('villager-only movement helper still requires a villager and refuses occupi
   assert.equal(Number.isNaN(villager.orderX), true);
   assert.equal(world.flags.length, 0);
 });
+
+test('clicking a visible battlement or its defender uses the elevated position in all four views', () => {
+  const world = createWorld({ playerNation: 'england', enemyNation: 'ottoman' });
+  setControlledSide(0);
+  const previous = camera.rotation;
+  const wall = createBuilding(0, 'wall', 900, 1500, true);
+  world.buildings.push(wall);
+  const guard = spawnUnit(world, 0, 'musk', wall.x, wall.y);
+  guard.wallElevation = 40;
+  try {
+    for (const rotation of [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2]) {
+      camera.rotation = rotation;
+      const sx = Math.sin(rotation), sy = Math.cos(rotation);
+      assert.equal(findPlayerSelectableEntityAt(world, guard.x - sx * 45, guard.y - sy * 45), guard);
+      assert.equal(findPlayerSelectableEntityAt(world, wall.x + 30 - sx * 40, wall.y - sy * 40), wall);
+    }
+  } finally {
+    camera.rotation = previous;
+  }
+});

@@ -13,18 +13,18 @@ walls (Cossacks), implemented on the game's connected Canvas model.
 | Outer / inner corner | topology on `wall` | 88 wu | Classified when two axes bend |
 | T-junction | topology on `wall` | 88 wu | Classified when ≥3 ends meet |
 | End / terminal | topology on `wall` | 88 wu | Free socket gets dressed quoins |
-| Gatehouse | `gate` | 104 wu | Arched passage + timber leaves |
+| Gatehouse | `gate` | 104 wu standalone, 88 wu converted | Arched passage, swinging doors and raised firing deck |
 | Ramp / stair | `wall_stairs` | — | Access to the terreplein |
 
 World units use `WALL_KIT_UNITS_PER_METRE = 22`, so thickness `h: 22` is a
-walkable ~2.0 m terreplein body.
+nominal 1 m wall body.
 
 ## Zero-seam contract
 
 1. Every curtain piece exposes sockets at ±`halfLength` on its module axis.
 2. Snap placement seats a new piece so sockets coincide (`WALL_KIT_SOCKET_TOLERANCE`).
 3. Joined ends suppress `endPlane` geometry and terminal quoins.
-4. Neighbouring stamps overlap by `WALL_KIT_SEAM_OVERLAP` (3 wu) so walks mitre.
+4. Each stamp uses world scale around its socket. The crown has a small splice at joined ends, with extra coverage around a bend.
 5. World-space UV (`wallKitWorldUvOrigin`) keeps rubble texture continuous across
    module boundaries — no repeating brick grid on long runs.
 6. Collision / pathing stay on `fortificationFrame()`; visual relief never
@@ -57,14 +57,12 @@ API entry points live in `js/wall-kit.js`:
 | 1 | Mid distance | Block shell + textured faces; skip micro cracks |
 | 2 | Minimap / far | Silhouette blocks only |
 
-Runtime baking already collapses LOD0 into one blit per cache key
-(`fort-v3|…`). Cache keys include nation, type, topology piece id, join mask,
-interior side, gate frame and a quantized world-UV bin.
+Completed modules draw from a stamp cache keyed by camera-relative orientation, width, damage, join geometry, stone variation and gate opening. A clipped section of the visible parapet also draws in front of a defender's boots.
 
 ## Collision / walkability
 
-- Solid volume: `fortificationFrame` box (`w` × `h`).
-- Walk surface: recessed terreplein between parapets; musketeers use wall slots
+- The wall footprint uses the oriented `fortificationFrame` box. Opening the gate clears its arch while its side piers remain solid.
+- Musketeers and pikemen follow the recessed walkway between parapets and occupy slots
   along the full connected run (2 slots on short modules, 5 on 4 m, 4 on gates).
 - Outer parapet is visual only for blocking; units stay on the walk elevation
   (`WALL_WALK_ELEVATION` / gate elevation).
@@ -72,24 +70,15 @@ interior side, gate frame and a quantized world-UV bin.
 
 ## Materials / textures
 
-| Asset | Role |
-| --- | --- |
-| `english-fortification-masonry.png` | English dark irregular fieldstone |
-| `ottoman-fortification-masonry.png` | Ottoman warm limestone rubble |
-| `fortification-masonry.webp` | Shared fallback sheet |
-| `fortification-walkway.webp` | Terreplein + coping top |
+The game ships three 1024 × 1024 WebP materials. Each combines diffuse colour, ambient occlusion and directional normal-map shading for the Canvas renderer.
 
-Regenerate with:
+| Game asset | Surface | Original scan |
+| --- | --- | --- |
+| `curtain-fieldstone.webp` | English curtain and gate piers | [Castle Wall Slates](https://polyhaven.com/a/castle_wall_slates) |
+| `curtain-ashlar.webp` | Ottoman curtain and gate piers | [Castle Wall Variation](https://polyhaven.com/a/castle_wall_varriation) |
+| `rampart-flagstones.webp` | Wall walk, coping and stair treads | [Stone Floor](https://polyhaven.com/a/stone_floor) |
 
-```sh
-npm run generate:wall-textures
-```
-
-PBR export note: the Canvas path bakes albedo response, directional bevel
-lighting and AO-like contact shade into the stamp. For an external engine,
-treat the masonry sheets as albedo, derive normals from height/bevel, keep
-roughness high (~0.85 stone / ~0.55 damp mortar) and reuse the same world-UV
-origins for seamless tiling.
+Poly Haven provides the source images under [CC0](https://polyhaven.com/license). Gameplay loads the processed textures from the game's own assets.
 
 ## Extending the kit
 

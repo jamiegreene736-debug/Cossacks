@@ -36,9 +36,19 @@ test('stopped troops return to ready and attack presentation', () => {
   assert.equal(getMilitaryFrame(unit), MILITARY_FRAME.ATTACK);
 });
 
-test('artillery keeps its two-frame idle and fire contract', () => {
-  assert.equal(getMilitaryFrame({ type: 'gun', moving: true, fireT: 0, animT: 2 }), 0);
-  assert.equal(getMilitaryFrame({ type: 'gun', moving: false, fireT: 0.1, animT: 2 }), 1);
+test('field guns rotate their cached spokes by ground covered and keep their fire pose', () => {
+  const unit = { type: 'gun', moving: true, fireT: 0, gaitDistance: 0 };
+  const steps = [];
+  for (let i = 0; i <= 4; i++) {
+    unit.gaitDistance = (i + 0.1) * Math.PI * 20 / 48;
+    steps.push(getMilitaryFrame(unit));
+  }
+  assert.deepEqual(steps, [2, 3, 4, 5, 2]);
+  unit.fireT = 0.1;
+  assert.equal(getMilitaryFrame(unit), 1);
+  unit.moving = false;
+  unit.fireT = 0;
+  assert.equal(getMilitaryFrame(unit), 0);
 });
 
 test('walk bob is continuous between grounded contact poses', () => {

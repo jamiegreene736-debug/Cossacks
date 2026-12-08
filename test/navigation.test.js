@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { BUILDING_TYPES } from '../js/config.js';
 import { createBuilding, validatePlacement } from '../js/economy.js';
 import { applyAttackOrder } from '../js/formations.js';
-import { pointInsideFortification, toggleGate } from '../js/fortifications.js';
+import { pointInsideFortification, resolveUnitFortificationCollision, toggleGate } from '../js/fortifications.js';
 import {
-  assignVillagerPath, findUnitPath, findVillagerPath,
+  assignVillagerPath, findUnitPath, findVillagerPath, segmentBlocksGround,
 } from '../js/navigation.js';
 import { pointInsideStructure, structuresOverlap } from '../js/obstacles.js';
 import { createWorld, spawnUnit, step } from '../js/sim.js';
@@ -233,4 +233,23 @@ test('legacy or separated units embedded in a building recover to legal ground',
   step(world, 1 / 30);
 
   assert.equal(pointInsideStructure(mansion, villager.x, villager.y, villager.radius), false);
+});
+
+test('open gate towers stay solid and an off-centre approach routes through the central arch', () => {
+  const world = navigationWorld();
+  const gate = createBuilding(0, 'gate', 900, 1600, true);
+  world.buildings.push(gate);
+  assert.equal(segmentBlocksGround(world, 928, 1560, 928, 1640, 5), true);
+  assert.equal(segmentBlocksGround(world, 900, 1560, 900, 1640, 5), false);
+  const path = findUnitPath(world, 965, 1540, 870, 1660, 7);
+  assert.ok(path.length > 1);
+  assert.ok(path.some(p => p.x === gate.x && p.y < gate.y));
+  assert.ok(path.some(p => p.x === gate.x && p.y > gate.y));
+  const walker = { x: 928, y: 1600, radius: 5 };
+  assert.equal(resolveUnitFortificationCollision(walker, [gate], world.time), true);
+  toggleGate(world, gate);
+  world.time += 1;
+  toggleGate(world, gate);
+  assert.equal(resolveUnitFortificationCollision({ x: 900, y: 1600, radius: 5 }, [gate], world.time), true);
+  assert.equal(resolveUnitFortificationCollision({ x: 900, y: 1600, radius: 5 }, [gate], world.time + 1), false);
 });

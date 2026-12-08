@@ -367,9 +367,9 @@ function cBuildGrade(vw, vh) {
     // to "no change" instead of to a grey haze.
     const hx = w * 0.42, hy = h * 0.30;
     const r = g.createRadialGradient(hx, hy, 0, hx, hy, halfDiag * 1.25);
-    r.addColorStop(0.00, '#FFD98A');
-    r.addColorStop(0.30, '#EFC98D');
-    r.addColorStop(0.62, '#AEA492');
+    r.addColorStop(0.00, '#BCAD98');
+    r.addColorStop(0.30, '#ACA191');
+    r.addColorStop(0.62, '#908F8D');
     r.addColorStop(1.00, '#838383');
     g.fillStyle = r;
     g.fillRect(0, 0, w, h);
@@ -1664,7 +1664,7 @@ function drawLightingPass(ctx, viewW, viewH, devicePR) {
   // the haze washed the board to a flat pale olive and buried the terrain
   // texture underneath it, so it is dialled back to a film of air rather than
   // a fog bank. Tuned by eye against the baked terrain.
-  const ATMOS_STRENGTH = 0.34;
+  const ATMOS_STRENGTH = 0.22;
   const hazeMul = ATMOS_STRENGTH * cClamp(1.55 - z * 0.62, 0.42, 1)
     // ...and less haze when the camera is already at the north edge, because
     // there is no distance up there left to lose.
@@ -1688,8 +1688,10 @@ function drawLightingPass(ctx, viewW, viewH, devicePR) {
   // --- PASS 4 : table haze. Flat and tiny, but it lifts the blacks off pure
   // and adds the film of air that ties the image together.
   ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = z < 0.7 ? 'rgba(202,196,170,0.058)' : 'rgba(202,196,170,0.034)';
-  ctx.fillRect(0, 0, viewW, viewH);
+  if (z < 0.7) {
+    ctx.fillStyle = 'rgba(184,199,213,0.023)';
+    ctx.fillRect(0, 0, viewW, viewH);
+  }
 }
 
 /**

@@ -231,6 +231,33 @@ function seedMapResources(world) {
   addResourceCluster(world, 'food', WORLD.w / 2, cy + 245, 11000, 58, 'apple_orchard');
 }
 
+// Authored landmark villages can occupy the same coordinates as a seeded
+// orchard or quarry. Move only obstructed deposits to the nearest clear ring.
+function clearSettlementDeposits(world) {
+  for (const node of world.resources) {
+    const open = (x, y) => x >= node.radius && y >= node.radius
+      && x <= WORLD.w - node.radius && y <= WORLD.h - node.radius
+      && world.buildings.every(b => distanceToStructure(b, x, y) >= node.radius + 16)
+      && world.resources.every(other => node === other
+        || Math.hypot(x - other.x, y - other.y) >= node.radius + other.radius + 12);
+    if (open(node.x, node.y)) continue;
+    for (let radius = 32; radius < 640; radius += 32) {
+      let found = false;
+      for (let i = 0; i < 24; i++) {
+        const angle = i * Math.PI / 12;
+        const x = node.x + Math.cos(angle) * radius;
+        const y = node.y + Math.sin(angle) * radius;
+        if (!open(x, y)) continue;
+        node.x = x;
+        node.y = y;
+        found = true;
+        break;
+      }
+      if (found) break;
+    }
+  }
+}
+
 export function initializeEconomy(world) {
   world.buildings = [];
   world.resources = [];
@@ -324,6 +351,7 @@ export function initializeEconomy(world) {
       queueUnit(world, tc, firstWorker, 1, { free: true, trainTime: 4 });
     }
   }
+  clearSettlementDeposits(world);
 }
 
 export function buildingsOf(world, side, type = null, completedOnly = false) {
@@ -466,12 +494,20 @@ export function validatePlacement(world, side, type, x, y, options = {}) {
   const wallAttachment = Boolean(def.wallAttachment);
   const fieldAttachment = type === 'farm' ? resolveFieldAttachment(world, side, x, y) : null;
   const stairAttachment = wallAttachment ? resolveWallStairAttachment(world, side, x, y) : null;
-  const snapped = fieldAttachment || stairAttachment || (fortification && options.snap !== false
+  const hostWall = type === 'gate' && options.snap !== false
+    ? world.buildings.find(b => b.alive && b.complete && b.side === side && b.type === 'wall'
+      && pointInsideFortification(b, x, y))
+    : null;
+  const fittedGate = hostWall && {
+    x: hostWall.x, y: hostWall.y, orientation: hostWall.orientation,
+    snappedToId: hostWall.id, w: hostWall.w,
+  };
+  const snapped = fittedGate || fieldAttachment || stairAttachment || (fortification && options.snap !== false
     ? snapFortificationPlacement(world, side, type, x, y, options.orientation)
     : { x, y, orientation: fortification ? normalizeFortificationOrientation(options.orientation) : null,
       snappedToId: null });
   const candidate = {
-    type, x: snapped.x, y: snapped.y, orientation: snapped.orientation,
+    type, x: snapped.x, y: snapped.y, orientation: snapped.orientation, w: snapped.w,
     rotation: fortification || wallAttachment ? null : normalizeBuildingRotation(options.rotation),
     nation: world.sides[side]?.nation || null,
     wallId: snapped.wallId ?? null,
@@ -482,6 +518,8 @@ export function validatePlacement(world, side, type, x, y, options = {}) {
     orientation: candidate.orientation,
     rotation: candidate.rotation,
     snappedToId: snapped.snappedToId,
+    fittedWallId: hostWall?.id ?? null,
+    w: candidate.w ?? def.w,
     millId: snapped.millId ?? null,
     fieldSlot: snapped.fieldSlot ?? null,
     wallId: snapped.wallId ?? null,
@@ -489,6 +527,16 @@ export function validatePlacement(world, side, type, x, y, options = {}) {
     stairAlong: snapped.stairAlong ?? null,
   };
   const reject = message => ({ ok: false, message, ...placement });
+  if (hostWall) {
+    if (world.buildings.some(b => b.alive && b.type === 'wall_stairs' && b.wallId === hostWall.id)) {
+      return reject('Choose a wall section without a staircase.');
+    }
+    if (world.units.some(u => u.alive && (u.wallMount?.wallId === hostWall.id
+      || u.wallOrder?.wallId === hostWall.id
+      || u.wallTravel?.points?.some(point => point.wallId === hostWall.id)))) {
+      return reject('Move the defenders off this section before fitting a gate.');
+    }
+  }
   if (fieldAttachment?.error) return reject(fieldAttachment.error);
   if (wallAttachment && !stairAttachment) {
     return reject('Place the staircase beside a completed friendly Stone Wall.');
@@ -499,7 +547,7 @@ export function validatePlacement(world, side, type, x, y, options = {}) {
     return reject('Build inside the map boundary.');
   }
   for (const b of world.buildings) {
-    if (!b.alive) continue;
+    if (!b.alive || b === hostWall) continue;
     const existingFortification = isFortificationType(b.type);
     if (wallAttachment && b.id === candidate.wallId) continue;
     if (wallAttachment && (existingFortification || BUILDING_TYPES[b.type]?.wallAttachment)) {
@@ -825,7 +873,7 @@ export function placeBuilding(world, sideIndex, type, x, y, builders, options = 
   if (!spendResources(side, def.cost)) {
     return { ok: false, message: `Need ${formatCost(def.cost)}.` };
   }
-  const building = createBuilding(
+  const foundation = createBuilding(
     sideIndex,
     type,
     placement.x ?? x,
@@ -833,6 +881,7 @@ export function placeBuilding(world, sideIndex, type, x, y, builders, options = 
     false,
     {
       orientation: placement.orientation,
+      gateOpen: placement.fittedWallId == null,
       rotation: placement.rotation,
       millId: placement.millId,
       fieldSlot: placement.fieldSlot,
@@ -843,7 +892,14 @@ export function placeBuilding(world, sideIndex, type, x, y, builders, options = 
       nation: side.nation,
     },
   );
-  world.buildings.push(building);
+  // Keep the original ID and object so jobs, attack targets and saved references
+  // still point at the same site. The wall sockets stay fixed during the refit.
+  const hostWall = placement.fittedWallId == null ? null
+    : world.buildings.find(b => b.id === placement.fittedWallId);
+  const building = hostWall
+    ? Object.assign(hostWall, foundation, { id: hostWall.id, w: placement.w })
+    : foundation;
+  if (!hostWall) world.buildings.push(building);
   world.navigationVersion = (world.navigationVersion || 0) + 1;
   assignBuilders(world, validBuilders, building);
   const message = type === 'farm'
@@ -1245,6 +1301,7 @@ function completeBuilding(world, building) {
   building.progress = 1;
   building.hp = building.maxHp;
   const def = BUILDING_TYPES[building.type];
+  if (def.fortification) world.navigationVersion = (world.navigationVersion || 0) + 1;
   if (def.popCap) {
     const side = world.sides[building.side];
     side.popCap = Math.min(side.maxPopulation, side.popCap + def.popCap);

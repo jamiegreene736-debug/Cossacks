@@ -2427,3 +2427,31 @@ function mMuzzleBlast(g, x, y, dx, dy) {
   g.restore();
 }
 export { drawCavalry, drawCannon };
+
+// The front wheel is visible end-to-end in both historical gun paintings.
+// Reproject its spoke field as an ellipse, leaving the iron tyre, carriage,
+// brass barrel and crew fixed to the original authored lighting. Atlas only.
+export function paintArtilleryWheelPhase(g, image, row, pose, phase, count) {
+  if (!phase) return;
+  const [hubX, hubY, rx, ry, tilt] = row === 1
+    ? [496, 823, 58, 82, -0.1]
+    : [484, 358, 62, 80, -0.15];
+  // Adjacent spokes are almost identical. Advancing one spoke pitch per cycle
+  // avoids flipping authored highlights around the wheel on every revolution.
+  const angle = (phase / count) * (Math.PI * 2 / 12);
+  g.save();
+  g.translate(pose.destX - pose.sourceX * pose.scale, pose.destY - pose.sourceY * pose.scale);
+  g.scale(pose.scale, pose.scale);
+  g.translate(hubX, hubY);
+  g.rotate(tilt);
+  g.scale(rx, ry);
+  g.beginPath();
+  g.arc(0, 0, 1, 0, Math.PI * 2);
+  g.clip();
+  g.rotate(angle);
+  g.scale(1 / rx, 1 / ry);
+  g.rotate(-tilt);
+  g.globalCompositeOperation = 'copy';
+  g.drawImage(image, hubX - 110, hubY - 110, 220, 220, -110, -110, 220, 220);
+  g.restore();
+}

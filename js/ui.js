@@ -103,18 +103,30 @@ export function initMenu(menuCallbacks) {
     selectedWorldCountry = countrySelect.value;
   });
   $('world-country-count').textContent = `${WORLD_COUNTRIES.length} countries represented`;
-  $('btn-start').addEventListener('click', () => {
-    if (!selectedDifficulty) return;
+  const startButton = $('btn-start');
+  startButton.addEventListener('click', async () => {
+    if (!selectedDifficulty || startButton.getAttribute('aria-busy') === 'true') return;
+    startButton.setAttribute('aria-busy', 'true');
+    startButton.disabled = true;
+    startButton.textContent = 'Preparing battlefield…';
     const enemyNation = selectedNation === 'england' ? 'ottoman' : 'england';
-    menuCallbacks.onStart({
-      playerNation: selectedNation,
-      enemyNation,
-      allyNations: selectedNation === 'england' ? ['hogwarts', 'starwars'] : ['hogwarts'],
-      enemyAllyNation: 'nightmare_circus',
-      worldCountry: selectedWorldCountry,
-      difficulty: selectedDifficulty,
-      startMode: selectedStartMode,
-    });
+    try {
+      await menuCallbacks.onStart({
+        playerNation: selectedNation,
+        enemyNation,
+        allyNations: selectedNation === 'england' ? ['hogwarts', 'starwars'] : ['hogwarts'],
+        enemyAllyNation: 'nightmare_circus',
+        worldCountry: selectedWorldCountry,
+        difficulty: selectedDifficulty,
+        startMode: selectedStartMode,
+      });
+    } catch (error) {
+      toast(error?.message || 'The battlefield could not be prepared.', 'danger');
+    } finally {
+      startButton.removeAttribute('aria-busy');
+      startButton.textContent = START_MODES[selectedStartMode].startLabel;
+      startButton.disabled = !selectedDifficulty;
+    }
   });
   $('btn-host-multiplayer').addEventListener('click', () => {
     const role = document.querySelector('input[name="multiplayer-role"]:checked')?.value || 'ally';
@@ -636,7 +648,7 @@ function renderSelection(world, selection) {
   info.textContent = Object.entries(byType).map(([type, count]) => `${count} ${UNIT_TYPES[type].label}`).join(' · ');
   detail.textContent = wallDefenders
     ? `${wallDefenders} defending the wall · click ground to descend or an enemy to focus fire.`
-    : 'Click ground to march; trained soldiers automatically engage nearby enemies and then resume their route. Right-click an accessible wall to mount musketeers.';
+    : 'Click ground to march; trained soldiers automatically engage nearby enemies and then resume their route. Right-click a wall with a completed staircase to post musketeers or polearm guards.';
   context.textContent = 'Formation and movement';
   formations.classList.remove('hidden');
 }
@@ -801,7 +813,7 @@ export function setPlacement(active, label = '', type = '', orientation = '', ro
         ? `${label}: drag from open ground or an existing wall end · bend while dragging to curve · HUD or Esc cancels`
         : type === 'wall_short'
           ? `${label}: click near a wall end to snap a 2 m filler · R turns · HUD or Esc cancels`
-          : `${label}: click terrain · R turns ${orientation === 'diagonal' ? 'diagonal' : 'straight'} · HUD or Esc cancels`
+          : 'Stone Gate · click a completed wall to refit it, or snap to a wall end · R turns · Esc cancels'
       : `${label}: click terrain to build · slider or Q/E turns · HUD or Esc cancels`;
   }
   for (const button of $('command-grid').querySelectorAll('button[data-action="build"]')) {

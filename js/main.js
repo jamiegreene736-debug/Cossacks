@@ -24,8 +24,10 @@ import {
   deleteCampaign, getCampaignSummary, loadCampaign, restoreGameSnapshot, saveCampaign,
 } from './savegame.js';
 import {
-  assignMusketeersToWall, fortificationAxis, fortificationInteriorSide, toggleGate,
+  assignInfantryToWall, dismountWallUnits, fortificationAxis, fortificationInteriorSide,
+  resolveWallStairAttachment, toggleGate,
 } from './fortifications.js';
+import { snapWallKitPieceToSocket, wallKitSockets } from './wall-kit.js';
 import { applyAttackOrder, applyMoveOrder } from './formations.js';
 import { OPENING_PEACE_SECONDS } from './truce.js';
 import {
@@ -47,6 +49,10 @@ let lastSnapshotSentAt = 0;
 const canvas = document.getElementById('game');
 const minimap = document.getElementById('minimap');
 const productionArtReady = preloadProductionArt();
+// Local inspection scenes can be saved and reloaded without replacing a campaign.
+const previewSession = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+  && new URLSearchParams(window.location.search).has('debug');
+const campaignStorage = previewSession ? window.sessionStorage : undefined;
 const multiplayer = createMultiplayerSession({
   onStatus: status => ui.setMultiplayerStatus(status),
   onOpen: () => {
@@ -144,7 +150,7 @@ refreshSavedCampaign();
 function saveActiveCampaignForPageExit() {
   if (!world || !commanders.length) return false;
   try {
-    saveCampaign(world, commanders, camera);
+    saveCampaign(world, commanders, camera, campaignStorage);
     return true;
   } catch (error) {
     console.error('The active campaign could not be auto-saved before page exit.', error);
@@ -235,7 +241,11 @@ async function applyMultiplayerAnswer(answer) {
 
 async function startBattle(opts) {
   sfx.ensure();
-  await productionArtReady;
+  // Let the menu paint its loading state before the synchronous terrain bake.
+  await Promise.all([
+    productionArtReady,
+    new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  ]);
   world = createWorld(opts);
   setLocalPlayerSide(0);
   if (multiplayer.mode === 'host') {
@@ -583,6 +593,19 @@ function setupLocalObstacleNavigationPreview(activeWorld) {
   });
 }
 
+function extendPreviewWall(previous, type, orientation, options = {}) {
+  const seat = snapWallKitPieceToSocket(type, orientation, wallKitSockets(previous)[1]);
+  return createBuilding(previous.side, type, seat.x, seat.y, true, { orientation, ...options });
+}
+
+function addPreviewStairs(activeWorld, wall) {
+  const placement = resolveWallStairAttachment(activeWorld, wall.side, wall.x, wall.y);
+  if (!placement) return null;
+  const stairs = createBuilding(wall.side, 'wall_stairs', placement.x, placement.y, true, placement);
+  activeWorld.buildings.push(stairs);
+  return stairs;
+}
+
 function setupLocalWallGatePreview(activeWorld) {
   const debugName = new URLSearchParams(window.location.search).get('debug');
   const localHost = window.location.hostname === 'localhost'
@@ -621,31 +644,29 @@ function setupLocalWallGatePreview(activeWorld) {
     true,
     { orientation: 'horizontal' },
   );
-  const curveA = createBuilding(0, 'wall', rightWall.x + 82, rightWall.y + 28,
-    true, { orientation: Math.atan2(28, 82) });
-  const curveB = createBuilding(0, 'wall', curveA.x + 75, curveA.y + 47,
-    true, { orientation: Math.atan2(47, 75) });
-  const stairs = createBuilding(0, 'wall_stairs', leftWall.x + 12, leftWall.y + 36, true, {
-    orientation: 'horizontal',
-    wallId: leftWall.id,
-    stairSide: 1,
-    stairAlong: 12,
-  });
-  activeWorld.buildings.push(leftWall, gate, rightWall, curveA, curveB, stairs);
-
-  for (const [slotIndex, offset] of [-46, -18, 18, 46].entries()) {
-    const musketeer = spawnUnit(activeWorld, 0, 'musk', gate.x + offset, gate.y);
-    musketeer.wallMount = {
-      wallId: gate.id,
-      stairId: stairs.id,
-      slotIndex,
-      x: musketeer.x,
-      y: musketeer.y,
-      elevation: 57,
-    };
-    musketeer.wallElevation = 57;
-    musketeer.state = 'wall';
+  const curveA = extendPreviewWall(rightWall, 'wall', Math.atan2(28, 82));
+  const curveB = extendPreviewWall(curveA, 'wall', Math.atan2(47, 75));
+  activeWorld.buildings.push(leftWall, gate, rightWall, curveA, curveB);
+  const stairs = addPreviewStairs(activeWorld, leftWall);
+  if (stairs) {
+    const defenders = Array.from({ length: 4 }, () => spawnUnit(activeWorld, 0, 'musk', stairs.x, stairs.y));
+    assignInfantryToWall(activeWorld, defenders, gate);
   }
+
+  // Frame the playable approach with the same buildings and troops a player
+  // can produce. Leave the gate lane and the staircase landing clear.
+  const english = activeWorld.sides[0].nation === 'england';
+  for (const [type, x, y] of [
+    [english ? 'english_cottage' : 'house', 2190, 1390],
+    [english ? 'english_townhouse' : 'house', 2445, 1320],
+    ['mill', 2740, 1385],
+  ]) {
+    activeWorld.buildings.push(createBuilding(0, type, x, y, true, { nation: activeWorld.sides[0].nation }));
+  }
+  for (const [type, x, y] of [
+    ['villager', 2340, 1435], ['woman_villager', 2370, 1412],
+    ['cav', 2540, 1665], ['gun', 2610, 1695], ['pike', 2490, 1640],
+  ]) spawnUnit(activeWorld, 0, type, x, y);
 
   activeWorld.time = 0;
   camera.x = 2440;
@@ -656,7 +677,7 @@ function setupLocalWallGatePreview(activeWorld) {
   activeWorld.events.push({
     side: 0,
     tone: 'info',
-    text: 'Wall/gate QA: snapped sockets, realistic masonry, curve, stairs and soldiers on the wall.',
+    text: 'Select the gate to open it. Select infantry and order them onto the wall walk.',
   });
 }
 
@@ -736,9 +757,15 @@ function applyRemoteCommand(command) {
     if (command.kind === 'move') {
       const units = livingUnitsById(command.unitIds, command.side);
       if (!units.length) return false;
+      dismountWallUnits(world, units);
       applyMoveOrder(units, command.x, command.y, command.formation || 'line');
       world.flags.push({ kind: 'move', route: true, x: command.x, y: command.y, life: 2.8, max: 2.8 });
       return true;
+    }
+    if (command.kind === 'mount-wall') {
+      const units = livingUnitsById(command.unitIds, command.side);
+      const target = entityById(command.targetId);
+      return assignInfantryToWall(world, units, target).assigned > 0;
     }
     if (command.kind === 'attack') {
       const units = livingUnitsById(command.unitIds, command.side);
@@ -1200,33 +1227,18 @@ function setupLocalCurvedWallPreview(activeWorld) {
     ));
     for (const row of [{ side: 0, y: 1280 }, { side: 1, y: 1700 }]) {
       const straight = createBuilding(row.side, 'wall', 900, row.y, true, { orientation: 0 });
-      const shortFill = createBuilding(row.side, 'wall_short', 966, row.y, true, { orientation: 0 });
-      const bendA = createBuilding(row.side, 'wall', 1032, row.y, true, { orientation: 0 });
-      const bendB = createBuilding(row.side, 'wall', 1120, row.y + 24, true, { orientation: 0.54 });
-      const gate = createBuilding(row.side, 'gate', 1294, row.y + 76, true, {
-        orientation: 0.20, gateOpen: row.side === 1,
-      });
-      const stairSide = 1;
-      const axis = fortificationAxis(straight.orientation);
-      const normal = { x: -axis.y, y: axis.x };
-      const stairs = createBuilding(
-        row.side, 'wall_stairs',
-        straight.x + normal.x * stairSide * 42,
-        straight.y + normal.y * stairSide * 42,
-        true,
-        {
-          orientation: straight.orientation, wallId: straight.id,
-          stairSide, stairAlong: 0,
-        },
-      );
-      const damaged = createBuilding(row.side, 'wall', 1580, row.y + 50, true, {
-        orientation: -0.34,
-      });
+      const shortFill = extendPreviewWall(straight, 'wall_short', 0);
+      const bendA = extendPreviewWall(shortFill, 'wall', 0);
+      const bendB = extendPreviewWall(bendA, 'wall', 0.54);
+      const gate = extendPreviewWall(bendB, 'gate', 0.20, { gateOpen: row.side === 1 });
+      const damaged = extendPreviewWall(gate, 'wall', -0.34);
       damaged.hp = damaged.maxHp * 0.24;
-      activeWorld.buildings.push(straight, shortFill, bendA, bendB, gate, stairs, damaged);
+      activeWorld.buildings.push(straight, shortFill, bendA, bendB, gate, damaged);
+      const stairs = addPreviewStairs(activeWorld, straight);
+      if (!stairs) continue;
       for (let index = 0; index < 3; index++) {
         const defender = spawnUnit(activeWorld, row.side, 'musk', stairs.x, stairs.y);
-        assignMusketeersToWall(activeWorld, [defender], straight);
+        assignInfantryToWall(activeWorld, [defender], straight);
       }
     }
     camera.x = 1240;
@@ -1293,7 +1305,7 @@ function setupLocalCurvedWallPreview(activeWorld) {
   activeWorld.buildings.push(...walls, gate, stairs);
   for (let index = 0; index < 4; index++) {
     const defender = spawnUnit(activeWorld, 0, 'musk', hostWall.x, hostWall.y);
-    assignMusketeersToWall(activeWorld, [defender], hostWall);
+    assignInfantryToWall(activeWorld, [defender], hostWall);
   }
   activeWorld.resources = activeWorld.resources.filter(resource => walls.every(wall => (
     Math.hypot(resource.x - wall.x, resource.y - wall.y)
@@ -1783,13 +1795,13 @@ function togglePause() {
 }
 
 function refreshSavedCampaign() {
-  ui.setSavedCampaign(getCampaignSummary());
+  ui.setSavedCampaign(getCampaignSummary(campaignStorage));
 }
 
 function saveCurrentCampaign(exitToMap = false) {
   if (!world || !commanders.length || world.state !== 'paused') return;
   try {
-    const summary = saveCampaign(world, commanders, camera);
+    const summary = saveCampaign(world, commanders, camera, campaignStorage);
     refreshSavedCampaign();
     ui.setPauseSaveStatus(`Campaign saved at ${new Date(summary.savedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`);
     if (exitToMap) {
@@ -1809,7 +1821,7 @@ async function resumeSavedCampaign() {
   sfx.ensure();
   try {
     await productionArtReady;
-    const snapshot = loadCampaign();
+    const snapshot = loadCampaign(campaignStorage);
     if (!snapshot) {
       refreshSavedCampaign();
       ui.toast('No saved campaign was found.', 'danger');
@@ -1844,7 +1856,7 @@ async function resumeSavedCampaign() {
 }
 
 function discardSavedCampaign() {
-  deleteCampaign();
+  deleteCampaign(campaignStorage);
   refreshSavedCampaign();
   ui.toast('Saved campaign discarded.');
 }

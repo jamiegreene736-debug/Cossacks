@@ -1,5 +1,5 @@
 // Terrain: modelled diorama board — material field, parcels, hedgerows,
-// road, stream, foliage. Baked once into frustum-culled tiles.
+// road and stream baked into tiles, with depth-sorted woodland canopies.
 import { TEAM_START_SLOTS, WORLD } from '../config.js';
 import { getProductionArt } from './art-assets.js';
 let terrainCanvas = null;
@@ -7,9 +7,9 @@ let terrainCanvas = null;
 //  TERRAIN SUBSYSTEM — "Kriegsspiel Table": a modelled 1:72 diorama board
 //  under a single warm gallery photoflood mounted up and to the left.
 //
-//  Everything in this file runs ONCE per battle, inside buildTerrain().
-//  The only per-frame code here is drawTerrain(), which is a frustum-culled
-//  set of <= ~12 nine-argument drawImage calls. Nothing else.
+//  Geometry, lighting and sprite preparation run once per battle in buildTerrain().
+//  The ground uses frustum-culled tiles. Upright trees use a spatial index
+//  and share depth ordering with units and buildings as the camera turns.
 //
 //  Replaces, in render.js:
 //      function rnd(a, b)          (kept, identical)
@@ -60,7 +60,8 @@ let terrainTiles = null;        // [{c, wx, wy, ww, wh}] frustum-culled blits
 let terrainCols = 0, terrainRows = 0;
 let terrainField = null;        // Float32Array material field, WORLD/4
 let terrainFieldW = 0, terrainFieldH = 0, terrainFieldStep = 4;
-let terrainFeatures = null;     // { road, stream, parcels, hedges, woods }
+let terrainFeatures = null;     // { road, stream, parcels, hedges, trees, ford }
+let visibleTreeIndex = null;
 
 // ---------------------------------------------------------------------------
 //  Lighting model — ONE sun for the entire game. Nothing invents its own.
@@ -80,7 +81,7 @@ const SUN = {
 
 // ---------------------------------------------------------------------------
 //  Palette. PALETTE LAW: no ground pixel exceeds 27% HSL saturation, and
-//  ground hue is confined to 24deg..96deg (earth -> straw -> turf). This is
+//  ground hue is confined to 24deg..111deg (earth -> straw -> turf). This is
 //  an enforced invariant, not a description: it is what stops the warm post
 //  grade + additive haze + grain from swallowing the troops into sepia.
 //  Foliage is separated from turf by VALUE (much darker), not by hue, so the
@@ -90,12 +91,12 @@ const SUN = {
 const T = {
   PRIME:        '#6E7546',
   TURF_DEEP:    '#39422B',
-  TURF_SHADE:   '#4B5535',
-  TURF_MID:     '#77804A',
-  TURF_LIT:     '#98A25C',
-  TURF_DRY:     '#A8A461',
-  STRAW:        '#BFA867',
-  STRAW_LIGHT:  '#D6C48C',
+  TURF_SHADE:   '#475C40',
+  TURF_MID:     '#718757',
+  TURF_LIT:     '#9DA872',
+  TURF_DRY:     '#ADA976',
+  STRAW:        '#BBA570',
+  STRAW_LIGHT:  '#D5C595',
   EARTH:        '#7A5F3E',
   EARTH_LIGHT:  '#A08059',
   EARTH_DARK:   '#4A3826',
@@ -260,7 +261,7 @@ function shiftHSL(hex, dh, ds, dl) {
 function lawful(hex) {
   const c = toRGB(hex);
   const hsl = rgbToHsl(c[0], c[1], c[2]);
-  const h = clamp(hsl[0], 24 / 360, 96 / 360);
+  const h = clamp(hsl[0], 24 / 360, 111 / 360);
   const s = Math.min(hsl[1], 0.27);
   return hslToHex(h, s, hsl[2]);
 }
@@ -655,16 +656,23 @@ function makeGrassReliefTile(size, seed) {
       + vnoiseTile(x * fineFreq, y * fineFreq, seed + 311, finePeriod, finePeriod) * 0.32;
   };
 
+  // The tile is periodic. Cache its heights once, then read neighboring
+  // samples for both slope and curvature (nine evaluations per texel before).
+  const heights = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) heights[y * size + x] = heightAt(x, y);
+  }
   for (let y = 0, p = 0; y < size; y++) {
+    const row = y * size;
+    const up = ((y + size - 1) % size) * size, down = ((y + 1) % size) * size;
+    const up2 = ((y + size - 2) % size) * size, down2 = ((y + 2) % size) * size;
     for (let x = 0; x < size; x++, p += 4) {
-      const h = heightAt(x, y);
-      const dx = heightAt(x + 1, y) - heightAt(x - 1, y);
-      const dy = heightAt(x, y + 1) - heightAt(x, y - 1);
+      const h = heights[row + x];
+      const dx = heights[row + (x + 1) % size] - heights[row + (x + size - 1) % size];
+      const dy = heights[down + x] - heights[up + x];
       const slope = -(dx * SUN.x + dy * SUN.y);
-      // Negative curvature darkens small hollows, giving the flock a contact
-      // component in addition to the directional highlight.
-      const curvature = heightAt(x + 2, y) + heightAt(x - 2, y)
-        + heightAt(x, y + 2) + heightAt(x, y - 2) - h * 4;
+      const curvature = heights[row + (x + 2) % size] + heights[row + (x + size - 2) % size]
+        + heights[up2 + x] + heights[down2 + x] - h * 4;
       const value = clamp(0.5 + slope * 2.9 + curvature * 0.48, 0.14, 0.86);
       const k = Math.round(value * 255);
       d[p] = k; d[p + 1] = k; d[p + 2] = k; d[p + 3] = 255;
@@ -762,26 +770,43 @@ function pickParcelKind() {
   return 'pasture';
 }
 
-function generateParcels() {
+function generateParcels(road, stream) {
   const parcels = [];
   const want = rndi(15, 20);
   let guard = 0;
   while (parcels.length < want && guard++ < 900) {
-    const rx = rnd(210, 470);
-    const ry = rx * rnd(0.58, 1.05);
+    let rx = rnd(210, 470);
+    let ry = rx * rnd(0.58, 1.05);
     const x = rnd(rx + 90, WORLD.w - rx - 90);
     const y = rnd(ry + 90, WORLD.h - ry - 90);
     if (calmness(x, y) > 0.34) continue;
-    let clash = false;
-    for (const p of parcels) {
-      if (Math.hypot(p.cx - x, p.cy - y) < (p.rx + rx) * 0.82) { clash = true; break; }
+    // Survey each plot inside the road verge and floodplain. Trim plots near
+    // either boundary instead of ploughing uninterrupted rows through a river.
+    const margin = Math.min(distToPolyline(road, x, y) - 42, distToPolyline(stream, x, y) - 60);
+    const scale = Math.min(1, margin / Math.hypot(rx, ry));
+    if (scale < 0.56) continue;
+    rx *= scale; ry *= scale;
+    // Field edges follow the plough. Closely spaced points on either side
+    // of each corner round the headlands without turning the plot into an oval.
+    const ang = n1(x / 1800, 1357) * 0.46 + rnd(-0.14, 0.14);
+    const cos = Math.cos(ang), sin = Math.sin(ang);
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => {
+      const a = u * rx * rnd(0.82, 1.02), b = v * ry * rnd(0.75, 1.00);
+      return [x + a * cos - b * sin, y + a * sin + b * cos];
+    });
+    const pts = [];
+    for (let side = 0; side < corners.length; side++) {
+      const a = corners[side], b = corners[(side + 1) % corners.length];
+      for (const t of [0.06, 0.5, 0.94]) {
+        pts.push([lerp(a[0], b[0], t) + rnd(-6, 6), lerp(a[1], b[1], t) + rnd(-6, 6)]);
+      }
     }
-    if (clash) continue;
-    const pts = blobPoints(x, y, rx, ry, rndi(9, 14), 0.17, rnd(0, 6.283));
+    const bounds = polyBounds(pts);
+    if (parcels.some(p => p.bounds.x0 - 12 < bounds.x1 && p.bounds.x1 + 12 > bounds.x0
+      && p.bounds.y0 - 12 < bounds.y1 && p.bounds.y1 + 12 > bounds.y0)) continue;
     parcels.push({
-      cx: x, cy: y, rx: rx, ry: ry, pts: pts,
-      kind: pickParcelKind(),
-      ang: rnd(0, Math.PI * 2),
+      cx: x, cy: y, rx: rx, ry: ry, pts: pts, bounds,
+      kind: pickParcelKind(), ang,
       seed: rnd(0, 9999),
     });
   }
@@ -789,7 +814,7 @@ function generateParcels() {
 }
 
 function paintParcel(g, p) {
-  const b = polyBounds(p.pts);
+  const b = p.bounds;
   const R = Math.hypot(b.w, b.h) * 0.62;
 
   g.save();
@@ -1012,23 +1037,22 @@ function paintDirtPatches(g, count) {
     const rx = rnd(26, 96), ry = rx * rnd(0.5, 0.95);
     const pts = blobPoints(x, y, rx, ry, rndi(10, 15), 0.42, rnd(0, 6.28));
 
-    // Cool contact shade on the down-right side of the depression.
+    // Bare patches disperse into the surrounding turf. Several soft exposed
+    // spots inside the patch avoid a hard dark contour around every depression.
     g.save();
-    g.translate(SUN.shadow.x * 2.2, SUN.shadow.y * 2.2);
-    g.fillStyle = 'rgba(' + SUN.shadowRGB + ',0.14)';
-    smoothClosedPath(g, pts);
-    g.fill();
+    g.translate(x, y);
+    g.scale(1, ry / rx);
+    for (let lobe = 0; lobe < 4; lobe++) {
+      const lx = rnd(-rx * 0.38, rx * 0.38), ly = rnd(-rx * 0.30, rx * 0.30);
+      const radius = rx * rnd(0.46, 0.76);
+      const fade = g.createRadialGradient(lx, ly, 0, lx, ly, radius);
+      fade.addColorStop(0, rgba(T.EARTH, 0.60));
+      fade.addColorStop(0.48, rgba(T.MUD, 0.33));
+      fade.addColorStop(1, rgba(T.EARTH, 0));
+      g.fillStyle = fade;
+      g.fillRect(lx - radius, ly - radius, radius * 2, radius * 2);
+    }
     g.restore();
-
-    g.fillStyle = rgba(Math.random() < 0.5 ? T.EARTH : T.MUD, rnd(0.55, 0.85));
-    smoothClosedPath(g, pts);
-    g.fill();
-
-    // Inner darker core, offset so it does not read as concentric.
-    const inner = blobPoints(x + rnd(-6, 6), y + rnd(-4, 4), rx * 0.55, ry * 0.55, 11, 0.5, rnd(0, 6.28));
-    g.fillStyle = rgba(T.EARTH_DARK, rnd(0.22, 0.42));
-    smoothClosedPath(g, inner);
-    g.fill();
 
     // Pebbly crumbs and tiny aggregate stop exposed soil reading as a smooth
     // brown stain. The clip keeps every incident inside the irregular patch.
@@ -1080,19 +1104,6 @@ function paintDirtPatches(g, count) {
       g.fillStyle = rgba(T.EARTH_LIGHT, 0.30);
       g.beginPath(); g.ellipse(px - 0.35, py - 0.35, pr * 0.62, pr * 0.22, rnd(-0.5, 0.5), 0, Math.PI * 2); g.fill();
     }
-    g.restore();
-
-    // Sunlit crumb rim on the up-left arc only. Offset along SUN.shadow —
-    // see the note in paintParcel for why the inward direction is the one
-    // that survives the clip.
-    g.save();
-    smoothClosedPath(g, pts);
-    g.clip();
-    g.lineWidth = 2.2;
-    g.strokeStyle = rgba(T.EARTH_LIGHT, 0.35);
-    g.translate(SUN.shadow.x * 1.6, SUN.shadow.y * 1.6);
-    smoothClosedPath(g, pts);
-    g.stroke();
     g.restore();
 
     // Grass fringing back in over the edge so the boundary is not a hard line.
@@ -1335,18 +1346,19 @@ function polylineYAt(pts, x) {
 function buildRoadPath(stream) {
   const fordX = WORLD.w * rnd(0.44, 0.58);
   const fordY = polylineYAt(stream, fordX);
+  // Cross on a straight approach. The former route touched the near bank
+  // and turned back on the same side, leaving its bridge parallel to the water.
   const wps = [
     [-60, WORLD.h * rnd(0.38, 0.44)],
-    [WORLD.w * 0.12, WORLD.h * rnd(0.36, 0.44)],
-    [fordX - rnd(1150, 1500), WORLD.h * rnd(0.44, 0.52)],
-    [fordX - rnd(520, 700), lerp(WORLD.h * 0.50, fordY, 0.52)],
-    [fordX - rnd(150, 230), lerp(WORLD.h * 0.50, fordY, 0.90)],
-    [fordX, fordY],
-    [fordX + rnd(150, 230), lerp(WORLD.h * 0.52, fordY, 0.90)],
-    [fordX + rnd(520, 700), lerp(WORLD.h * 0.52, fordY, 0.50)],
-    [fordX + rnd(1150, 1500), WORLD.h * rnd(0.42, 0.50)],
-    [WORLD.w + 60, WORLD.h * rnd(0.38, 0.48)],
+    [fordX * 0.46, WORLD.h * rnd(0.38, 0.46)],
+    [fordX - 730, fordY - 690],
+    [fordX - 95, fordY - 230],
+    [fordX + 95, fordY + 230],
   ];
+  for (let x = fordX + 540; x < WORLD.w; x += 440) {
+    wps.push([x, Math.min(WORLD.h - 80, polylineYAt(stream, x) + 330)]);
+  }
+  wps.push([WORLD.w + 60, Math.min(WORLD.h - 80, polylineYAt(stream, WORLD.w) + 330)]);
   return resamplePolyline(chaikin(wps, 4), 280);
 }
 
@@ -1358,19 +1370,29 @@ function roadWidthAt(t, seed) {
   return 48 + 10 * n1(t * 6, seed) + 4 * n1(t * 17, seed + 91);
 }
 
-function strokeVarying(g, pts, widthFn, style, offX, offY) {
-  // Draw a variable-width band as a series of short overlapping round-capped
-  // segments. Round caps mean the joins are invisible.
-  g.strokeStyle = style;
-  g.lineCap = 'round';
-  for (let i = 0; i < pts.length - 1; i++) {
-    const t = i / (pts.length - 1);
-    g.lineWidth = Math.max(0.5, widthFn(t));
-    g.beginPath();
-    g.moveTo(pts[i][0] + offX, pts[i][1] + offY);
-    g.lineTo(pts[i + 1][0] + offX, pts[i + 1][1] + offY);
-    g.stroke();
+// Fill each translucent ribbon once. Overlapping round-capped strokes left a
+// chain of dark discs down the road and river, especially at inspection zoom.
+function ribbonPath(g, pts, widthFn, offX = 0, offY = 0) {
+  const left = [], right = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const r = widthFn(i / (pts.length - 1)) * 0.5 / (Math.hypot(dx, dy) || 1);
+    const x = pts[i][0] + offX, y = pts[i][1] + offY;
+    left.push([x - dy * r, y + dx * r]);
+    right.push([x + dy * r, y - dx * r]);
   }
+  g.beginPath();
+  g.moveTo(...left[0]);
+  for (let i = 1; i < left.length; i++) g.lineTo(...left[i]);
+  for (let i = right.length - 1; i >= 0; i--) g.lineTo(...right[i]);
+  g.closePath();
+}
+
+function strokeVarying(g, pts, widthFn, style, offX, offY) {
+  ribbonPath(g, pts, widthFn, offX, offY);
+  g.fillStyle = style;
+  g.fill();
 }
 
 function offsetPolyline(pts, dist, wobbleSeed, wobbleAmp) {
@@ -1429,11 +1451,11 @@ function paintRoad(g, road, seed) {
   for (const side of [-1, 1]) {
     const ditch = offsetVariablePolyline(road,
       function (t) { return side * (wf(t) * 0.5 + 8); }, seed + 140 + side, 1.8);
-    g.strokeStyle = 'rgba(' + SUN.shadowRGB + ',0.34)';
-    g.lineWidth = 8.5;
+    g.strokeStyle = 'rgba(' + SUN.shadowRGB + ',0.13)';
+    g.lineWidth = 6.5;
     smoothOpenPath(g, ditch); g.stroke();
-    g.strokeStyle = rgba(T.MUD, 0.72);
-    g.lineWidth = 4.2;
+    g.strokeStyle = rgba(T.MUD, 0.34);
+    g.lineWidth = 2.7;
     smoothOpenPath(g, ditch); g.stroke();
     g.strokeStyle = side < 0 ? rgba(T.STRAW_LIGHT, 0.34) : rgba(T.TURF_DEEP, 0.42);
     g.lineWidth = 1.25;
@@ -1457,21 +1479,7 @@ function paintRoad(g, road, seed) {
 
   // (d) Earth mottle clipped into the road mask, so the bed is not a flat slab.
   g.save();
-  g.beginPath();
-  for (let i = 0; i < road.length - 1; i++) {
-    // Build the clip as a fat polyline approximation.
-    const t = i / (road.length - 1);
-    const w = wf(t) * 0.5 + 1;
-    const a = road[i], b = road[i + 1];
-    let dx = b[0] - a[0], dy = b[1] - a[1];
-    const L = Math.hypot(dx, dy) || 1;
-    dx /= L; dy /= L;
-    g.moveTo(a[0] - dy * w, a[1] + dx * w);
-    g.lineTo(b[0] - dy * w, b[1] + dx * w);
-    g.lineTo(b[0] + dy * w, b[1] - dx * w);
-    g.lineTo(a[0] + dy * w, a[1] - dx * w);
-    g.closePath();
-  }
+  ribbonPath(g, road, wf);
   g.clip();
   const roadTexture = getProductionArt('countryRoad');
   const roadPattern = roadTexture ? g.createPattern(roadTexture, 'repeat') : null;
@@ -1517,8 +1525,8 @@ function paintRoad(g, road, seed) {
       const off = side * w * 0.26 + n1(i * 0.09, seed + (side > 0 ? 31 : 77)) * 4;
       base.push([road[i][0] - dy * off, road[i][1] + dx * off]);
     }
-    g.strokeStyle = rgba('#5B4530', 0.82);
-    g.lineWidth = 5;
+    g.strokeStyle = rgba('#5B4530', 0.44);
+    g.lineWidth = 3.3;
     smoothOpenPath(g, base);
     g.stroke();
     // Lit lip on the SUN side of each rut.
@@ -1531,7 +1539,7 @@ function paintRoad(g, road, seed) {
     g.restore();
     // Cool shadow inside the rut bottom.
     g.strokeStyle = 'rgba(' + SUN.shadowRGB + ',0.22)';
-    g.lineWidth = 2.2;
+    g.lineWidth = 1.35;
     g.save();
     g.translate(SUN.shadow.x * 0.9, SUN.shadow.y * 0.9);
     smoothOpenPath(g, base);
@@ -1558,8 +1566,9 @@ function paintRoad(g, road, seed) {
     const L = Math.hypot(dx, dy) || 1;
     dx /= L; dy /= L;
     const off = rnd(-w, w);
-    const x = a[0] - dy * off, y = a[1] + dx * off;
-    const r = rnd(0.7, 2.4);
+    const along = rnd(0, L);
+    const x = a[0] - dy * off + dx * along, y = a[1] + dx * off + dy * along;
+    const r = rnd(0.6, 1.6);
     batchDot(stones, rgba(T.ROCK_DARK, 0.5), x + 0.5, y + 0.6, r);
     batchDot(stones, Math.random() < 0.5 ? rgba(T.ROCK, 0.75) : rgba(T.ROCK_LIGHT, 0.7), x, y, r * 0.9);
   }
@@ -1573,8 +1582,9 @@ function paintRoad(g, road, seed) {
     const L = Math.hypot(dx, dy) || 1; dx /= L; dy /= L;
     const side = Math.random() < 0.5 ? -1 : 1;
     const off = side * rnd(w * 0.62, w * 0.98);
-    drawTerrainPebble(g, a[0] - dy * off, a[1] + dx * off,
-      rnd(1.4, 3.6), rnd(-0.6, 0.6), false);
+    const along = rnd(0, L);
+    drawTerrainPebble(g, a[0] - dy * off + dx * along, a[1] + dx * off + dy * along,
+      rnd(1.1, 2.3), rnd(-0.6, 0.6), false);
   }
 
   // (h) Edge scuffing — earth spilling irregularly into the grass, and grass
@@ -1620,22 +1630,22 @@ function paintRoad(g, road, seed) {
 
 // Puddles with a sky glint on the up-left edge — small, cheap, and exactly the
 // kind of specific incident that makes baked terrain look observed.
-function paintPuddles(g, road, seed, near) {
+function paintPuddles(g, road, seed, ford) {
   const waterTexture = getProductionArt('countryWater');
   const waterPattern = waterTexture ? g.createPattern(waterTexture, 'repeat') : null;
   if (waterPattern) setPatternNativeScale(waterPattern, TERRAIN_SCALE);
   for (let i = 0; i < 26; i++) {
-    let x, y;
-    if (near && Math.random() < 0.6) {
-      x = near.x + rnd(-190, 190);
-      y = near.y + rnd(-110, 110);
-    } else {
-      const idx = (Math.random() * (road.length - 1)) | 0;
-      x = road[idx][0] + rnd(-12, 12);
-      y = road[idx][1] + rnd(-9, 9);
-    }
-    if (x < 30 || x > WORLD.w - 30 || y < 30 || y > WORLD.h - 30) continue;
-    const rx = rnd(4, 12), ry = rx * rnd(0.32, 0.56);
+    const idx = rndi(0, road.length - 2), t = idx / (road.length - 1);
+    const a = road[idx], b = road[idx + 1];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const length = Math.hypot(dx, dy) || 1, along = Math.random();
+    const rut = roadWidthAt(t, seed) * (Math.random() < 0.5 ? -0.26 : 0.26);
+    const x = lerp(a[0], b[0], along) - dy / length * rut;
+    const y = lerp(a[1], b[1], along) + dx / length * rut;
+    if (x < 30 || x > WORLD.w - 30 || y < 30 || y > WORLD.h - 30
+      || (ford && Math.hypot(x - ford.x, y - ford.y) < 145)) continue;
+    const rx = rnd(4, 9), ry = rx * rnd(0.20, 0.38);
+    g.save(); g.translate(x, y); g.rotate(Math.atan2(dy, dx)); g.translate(-x, -y);
     const pts = blobPoints(x, y, rx, ry, 13, 0.58, rnd(0, 6.28));
 
     g.fillStyle = rgba(T.EARTH_DARK, 0.55);
@@ -1661,11 +1671,12 @@ function paintPuddles(g, road, seed, near) {
     g.save();
     smoothClosedPath(g, pts);
     g.clip();
-    g.strokeStyle = 'rgba(214,226,236,0.75)';
-    g.lineWidth = 1.1;
+    g.strokeStyle = 'rgba(207,219,216,0.42)';
+    g.lineWidth = 0.65;
     g.translate(SUN.shadow.x * 1.1, SUN.shadow.y * 1.1);
     smoothClosedPath(g, pts);
     g.stroke();
+    g.restore();
     g.restore();
   }
 }
@@ -1677,28 +1688,14 @@ function paintPuddles(g, road, seed, near) {
 
 function buildStream() {
   const controls = [];
-  // The upper clamp is 0.70h (2240 world px), not 0.60h. The contested centre
-  // calm zone is centred at (2600, 1600) with r = 700, and calmness exceeds
-  // the 0.30 build-legibility threshold out to roughly y = 2180. A stream is
-  // impassable-looking terrain that the placement validator knows nothing
-  // about, so at 0.60h it could meander straight through the middle of the
-  // central build zone and across the central wood/gold deposits — players
-  // would be placing farms and mills on open water. 0.70h keeps the channel
-  // (and therefore the ford and bridge) clear of every build footprint while
-  // preserving the full meander range below it.
-  const pts_yMin = WORLD.h * 0.70;
-  const pts_yMax = WORLD.h * 0.90;
-  let x = -80, y = WORLD.h * rnd(0.75, 0.81);
-  controls.push([x, y]);
-  while (x < WORLD.w + 80) {
-    x += rnd(300, 470);
-    y += n1(x * 0.0011, 4242) * 118 + rnd(-74, 74);
-    y = clamp(y, pts_yMin + 28, pts_yMax - 28);
+  const phase = rnd(0, Math.PI * 2), bendPhase = rnd(0, Math.PI * 2);
+  // Two scales of bend. Adding offsets to the previous point and clamping
+  // used to pin long reaches exactly to the southern or northern boundary.
+  for (let x = -120; x < WORLD.w + 350; x += 210) {
+    const y = WORLD.h * (0.797 + 0.054 * Math.sin(x / 730 + phase)
+      + 0.026 * Math.sin(x / 310 + bendPhase)) + rnd(-21, 21);
     controls.push([x, y]);
   }
-  // Broad survey-scale bends first, then a dense smooth polyline. Many tiny
-  // random steps averaged into an almost straight canal; a few coherent
-  // control bends preserve visible meanders at both command and close zoom.
   return resamplePolyline(chaikin(controls, 3), 300);
 }
 
@@ -1728,12 +1725,14 @@ function paintStreamPool(g, walk, t, width) {
   grad.addColorStop(1, rgba(T.WATER, 0));
   g.fillStyle = grad;
   g.beginPath(); g.ellipse(0, 0, width * 0.86, width * 0.38, 0, 0, 6.2831853); g.fill();
-  // A broken reflected-sky shelf on the sunward quarter of the pool.
-  g.strokeStyle = rgba(T.WATER_SPEC, 0.48); g.lineWidth = 1.4;
-  for (let i = 0; i < 7; i++) {
-    const y = -width * 0.18 + i * width * 0.045;
-    g.beginPath(); g.moveTo(-width * (0.50 - i * 0.025), y);
-    g.lineTo(width * (0.18 + i * 0.04), y + rnd(-0.7, 0.7)); g.stroke();
+  // Wind breaks the sky reflection into small patches, fading at the edges.
+  for (let i = 0; i < 24; i++) {
+    const x = rnd(-width * 0.58, width * 0.46), y = rnd(-width * 0.20, width * 0.11);
+    g.strokeStyle = rgba(T.WATER_SPEC, rnd(0.13, 0.34));
+    g.lineWidth = rnd(0.45, 0.9);
+    g.beginPath(); g.moveTo(x, y);
+    g.quadraticCurveTo(x + 2.4, y - 0.7, x + rnd(4, 10), y + rnd(-0.6, 0.6));
+    g.stroke();
   }
   g.restore();
 }
@@ -1741,26 +1740,19 @@ function paintStreamPool(g, walk, t, width) {
 function paintGravelBar(g, walk, t, width, side) {
   const f = pathFrameAt(walk, t);
   g.save();
-  g.translate(f.x + f.nx * side * width * 0.24, f.y + f.ny * side * width * 0.24);
+  g.translate(f.x + f.nx * side * width * 0.45, f.y + f.ny * side * width * 0.45);
   g.rotate(f.angle);
   // Tapered, broken plan form: a gravel bar follows the current and pinches
   // at its ends; it must never read as a smooth oval island or puddle.
   const pts = blobPoints(-width * 0.05, 0, width * 0.74, width * 0.18, 15, 0.44, 0);
-  g.fillStyle = rgba(T.SAND_DARK, 0.58); smoothClosedPath(g, pts); g.fill();
-  g.fillStyle = rgba(mixHex(T.SAND, T.ROCK, 0.22), 0.96);
-  smoothClosedPath(g, blobPoints(-width * 0.10, -1, width * 0.64, width * 0.145, 15, 0.38, 0)); g.fill();
-  g.fillStyle = rgba(T.SAND, 0.68);
-  smoothClosedPath(g, blobPoints(width * 0.42, 1, width * 0.28, width * 0.09, 9, 0.48, 0)); g.fill();
-  // Wet toe and dry sunward lip make sand read as a bank material instead of
-  // a beige fill. The grain pairs below give it scale between water and rock.
-  g.strokeStyle = rgba(T.SAND_DARK, 0.68); g.lineWidth = 2.2;
-  g.save(); g.translate(SUN.shadow.x * 1.2, SUN.shadow.y * 1.2);
-  smoothClosedPath(g, pts); g.stroke(); g.restore();
-  g.strokeStyle = rgba(T.SAND_LIGHT, 0.62); g.lineWidth = 1.05;
-  g.save(); g.translate(SUN.x * 0.9, SUN.y * 0.9);
-  smoothClosedPath(g, pts); g.stroke();
-  g.restore();
-
+  const silt = g.createLinearGradient(0, -side * width * 0.23, 0, side * width * 0.17);
+  silt.addColorStop(0, 'rgba(120,138,106,0.22)');
+  silt.addColorStop(0.48, 'rgba(153,151,112,0.74)');
+  silt.addColorStop(0.84, 'rgba(150,143,107,0.83)');
+  silt.addColorStop(1, 'rgba(127,125,89,0.56)');
+  smoothClosedPath(g, pts);
+  g.fillStyle = silt; g.fill();
+  g.clip();
   const grainShade = makeDotBatch();
   const grainLight = makeDotBatch();
   for (let i = 0; i < 110; i++) {
@@ -1796,49 +1788,96 @@ function paintRiffle(g, walk, t, width) {
   g.restore();
 }
 
+// Build the water, submerged gravel and damp bank as one continuous surface.
+// Only the narrow corridor containing the stream is rasterized. Each strip is
+// discarded immediately after the bake and river length has no per-frame cost.
+function paintChannelSurface(g, stream, widthAt) {
+  const texSize = 256, wrap = texSize - 1;
+  const grain = new Float32Array(texSize * texSize);
+  const ripple = new Float32Array(grain.length);
+  for (let y = 0; y < texSize; y++) {
+    for (let x = 0; x < texSize; x++) {
+      const k = y * texSize + x;
+      grain[k] = ihash(x, y, 35) - 0.5;
+      const wave = vnoiseTile(x / 16, y / 4, 53, 16, 64);
+      ripple[k] = (wave - 0.5) * 17 + Math.max(0, wave - 0.68) * 56;
+    }
+  }
+  const strip = document.createElement('canvas');
+  // One sample per world pixel is enough for the bank slopes. The river
+  // relief and reeds above this layer still use the full terrain bake density.
+  const step = 96;
+  let seg = 0;
+  for (let left = 0; left < WORLD.w; left += step) {
+    const width = Math.min(step, WORLD.w - left);
+    const columns = [];
+    let top = Infinity, bottom = -Infinity;
+    for (let k = 0; k < width; k++) {
+      const x = left + k + 0.5;
+      while (seg < stream.length - 2 && stream[seg + 1][0] < x) seg++;
+      const a = stream[seg], b = stream[seg + 1];
+      const u = (x - a[0]) / (b[0] - a[0]);
+      const cy = lerp(a[1], b[1], u);
+      const cos = (b[0] - a[0]) / Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const half = widthAt((seg + u) / (stream.length - 1)) * 0.5;
+      const edge = 3 * n1(x / 24, 226) + 1.4 * n1(x / 6, 94);
+      const shelf = 0.23 + 0.12 * n1(x / 110, 781);
+      columns.push({ cy, cos, half, edge, shelf });
+      const extent = (half + 25) / cos;
+      top = Math.min(top, Math.floor(cy - extent));
+      bottom = Math.max(bottom, Math.ceil(cy + extent));
+    }
+    strip.width = width;
+    strip.height = bottom - top + 1;
+    const sg = strip.getContext('2d');
+    const pixels = sg.createImageData(width, strip.height);
+    for (let x = 0; x < width; x++) {
+      const { cy, cos, half, edge, shelf } = columns[x];
+      for (let y = 0; y < strip.height; y++) {
+        const texel = ((y + top) & wrap) * texSize + ((left + x) & wrap);
+        const noise = grain[texel];
+        const distance = (top + y + 0.5 - cy) * cos;
+        const shore = Math.abs(distance + edge) - half + noise * 1.5;
+        if (shore >= 19) continue;
+        const wet = smoothstep(2, 10, -shore);
+        const depth = smoothstep(0, half * (distance > 0 ? 0.98 : 0.61),
+          -shore - half * shelf);
+        const bank = smoothstep(0, 17, shore);
+        const texture = noise * lerp(28, 11, wet) + ripple[texel] * wet;
+        const silt = (1 - depth) * wet;
+        const i = (y * width + x) * 4;
+        pixels.data[i]     = lerp(98 + 18 * bank, 47, wet) + 39 * silt + texture;
+        pixels.data[i + 1] = lerp(89 + 25 * bank, 79, wet) + 25 * silt + texture;
+        pixels.data[i + 2] = lerp(65 + 8 * bank, 77, wet) + 3 * silt + texture;
+        pixels.data[i + 3] = Math.round(255 * (1 - smoothstep(1, 19, shore)));
+      }
+    }
+    sg.putImageData(pixels, 0, 0);
+    g.drawImage(strip, left, top);
+  }
+  strip.width = strip.height = 1;
+}
+
 function paintStream(g, stream, seed) {
   const wf = function (t) { return streamWidthAt(t, seed); };
-  const waterTexture = getProductionArt('countryWater');
-  const waterPattern = waterTexture ? g.createPattern(waterTexture, 'repeat') : null;
-  if (waterPattern) setPatternNativeScale(waterPattern, TERRAIN_SCALE);
   const productionAccents = getProductionArt('landscapeAccents');
-
   g.save();
   g.lineCap = 'round';
   g.lineJoin = 'round';
-
-  // Cut shadow: the channel is below the board surface.
-  strokeVarying(g, stream, function (t) { return wf(t) + 34; },
-    'rgba(' + SUN.shadowRGB + ',0.28)', SUN.shadow.x * 5, SUN.shadow.y * 5);
-
-  // Broad cut banks: dry soil above, damp toe below. The unequal bands and
-  // directional edge lighting make the water visibly inset into the board.
-  strokeVarying(g, stream, function (t) { return wf(t) + 28; }, rgba(T.EARTH_DARK, 0.82), 0, 0);
-  strokeVarying(g, stream, function (t) { return wf(t) + 17; }, rgba(T.MUD, 0.94), 0, 0);
-  strokeVarying(g, stream, function (t) { return wf(t) + 8; }, rgba(T.ROCK_DARK, 0.34), 0, 0);
-
-  // Water body.
-  strokeVarying(g, stream, wf, waterPattern || T.WATER, 0, 0);
-  strokeVarying(g, stream, function (t) { return wf(t) * 0.68; }, rgba(T.WATER_DEEP, 0.36), 0, 0);
+  paintChannelSurface(g, stream, wf);
+  const water = getProductionArt('countryWater');
+  const waterPattern = water ? g.createPattern(water, 'repeat') : null;
+  if (waterPattern) {
+    setPatternNativeScale(waterPattern, TERRAIN_SCALE);
+    g.save();
+    g.globalCompositeOperation = 'soft-light';
+    g.globalAlpha = 0.36;
+    strokeVarying(g, stream, t => wf(t) * 0.90, waterPattern, 0, 0);
+    g.restore();
+  }
 
   const walk = makeWalker(stream);
   for (const t of [0.08, 0.25, 0.42, 0.59, 0.76, 0.93]) paintStreamPool(g, walk, t, wf(t));
-
-  // Separate sunward turf lip and down-sun undercut. These follow the actual
-  // variable bank rather than outlining the centre stroke.
-  for (const side of [-1, 1]) {
-    const bank = offsetVariablePolyline(stream,
-      function (t) { return side * wf(t) * 0.5; }, seed + 310 + side, 6.5);
-    g.strokeStyle = side < 0 ? rgba(T.STRAW_LIGHT, 0.38) : 'rgba(' + SUN.shadowRGB + ',0.42)';
-    g.lineWidth = side < 0 ? 1.35 : 2.7;
-    smoothOpenPath(g, bank); g.stroke();
-  }
-
-  // A restrained sun-side sheen. The former broad continuous highlight read
-  // as a pale concrete canal wall; broken pool shelves and ripple ticks carry
-  // most of the reflected light now.
-  strokeVarying(g, stream, function (t) { return wf(t) * 0.075; }, rgba(T.WATER_SPEC, 0.34),
-    SUN.x * (wf(0.5) * 0.28), SUN.y * (wf(0.5) * 0.28));
 
   // Ripple ticks catching light.
   // Five quantised alpha steps rather than a continuous random alpha: the
@@ -1847,7 +1886,6 @@ function paintStream(g, stream, seed) {
   const rippleCols = [];
   for (let i = 0; i < 5; i++) rippleCols.push(rgba(T.WATER_SPEC, 0.16 + i * 0.065));
   const ripples = makeBatch();
-  const L = walk(1).total;
   for (let i = 0; i < 1500; i++) {
     const t = Math.random();
     const q = walk(t);
@@ -1878,11 +1916,11 @@ function paintStream(g, stream, seed) {
     g.translate(f.x + f.nx * side * (wf(t) * 0.5 + rnd(-2, 6)),
       f.y + f.ny * side * (wf(t) * 0.5 + rnd(-2, 6)));
     g.rotate(f.angle);
-    const patch = blobPoints(0, 0, rnd(5, 18), rnd(2.5, 7.5), 9, 0.40, rnd(-0.3, 0.3));
+    const patch = blobPoints(0, 0, rnd(3, 13), rnd(1.5, 4.5), 9, 0.40, rnd(-0.3, 0.3));
     const tone = Math.random();
-    g.fillStyle = tone < 0.38 ? rgba(T.MUD, rnd(0.52, 0.78))
-      : tone < 0.72 ? rgba(T.EARTH_DARK, rnd(0.38, 0.64))
-        : rgba(T.TURF_SHADE, rnd(0.36, 0.60));
+    g.fillStyle = tone < 0.38 ? rgba(T.MUD, rnd(0.23, 0.43))
+      : tone < 0.72 ? rgba(T.EARTH_DARK, rnd(0.16, 0.33))
+        : rgba(T.TURF_SHADE, rnd(0.24, 0.43));
     smoothClosedPath(g, patch); g.fill();
     if (i % 4 === 0) {
       g.strokeStyle = rgba(T.TRUNK_DARK, 0.62); g.lineWidth = 0.75;
@@ -1899,15 +1937,17 @@ function paintStream(g, stream, seed) {
   if (productionAccents) {
     for (let i = 0; i < 180; i++) {
       const t = Math.random();
-      const q = walk(t);
-      const w = wf(t) * 0.5;
+      const f = pathFrameAt(walk, t);
       const side = Math.random() < 0.5 ? -1 : 1;
-      const size = rnd(20, 34);
-      drawCountryVegetation(
-        g, productionAccents, 2,
-        q.x + rnd(-5, 5), q.y + side * (w + rnd(5, 13)) + size * 0.34,
-        size, side < 0,
-      );
+      // Reeds colonize the shallows in groups, with open gaps between beds.
+      if (n1(t * 65, 986 + side) < -0.16) continue;
+      const width = wf(t) * 0.5;
+      for (let clump = 0; clump < 3; clump++) {
+        const size = rnd(16, 32), across = side * (width + rnd(-5, 10)), along = rnd(-15, 15);
+        const x = f.x + f.nx * across + f.dx * along, y = f.y + f.ny * across + f.dy * along;
+        contactShadow(g, x, y, size * 0.31, size * 0.24, 0.60);
+        drawCountryVegetation(g, productionAccents, 2, x, y, size, clump % 2 === 0);
+      }
     }
   }
   const reeds = makeBatch();
@@ -1947,7 +1987,7 @@ function paintStream(g, stream, seed) {
     const q = walk(t);
     const w = wf(t) * 0.5;
     const x = q.x + rnd(-w, w), y = q.y + rnd(-w * 0.6, w * 0.6);
-    const r = rnd(1, 3);
+    const r = rnd(0.75, 2.1);
     batchDot(st, rgba(T.ROCK_DARK, 0.6), x + 0.6, y + 0.7, r);
     batchDot(st, rgba(T.ROCK, 0.7), x, y, r * 0.85);
     batchDot(st, rgba(T.ROCK_LIGHT, 0.6), x - r * 0.3, y - r * 0.35, r * 0.4);
@@ -1958,33 +1998,39 @@ function paintStream(g, stream, seed) {
 }
 
 function findFord(road, stream) {
-  let best = Infinity, bx = 0, by = 0;
-  for (let i = 0; i < road.length; i += 2) {
-    const d = distToPolyline(stream, road[i][0], road[i][1]);
-    if (d < best) { best = d; bx = road[i][0]; by = road[i][1]; }
+  for (let i = 1; i < road.length; i++) {
+    const a = road[i - 1], b = road[i];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    for (let j = 1; j < stream.length; j++) {
+      const c = stream[j - 1], d = stream[j];
+      if (Math.max(c[0], d[0]) < Math.min(a[0], b[0])
+        || Math.min(c[0], d[0]) > Math.max(a[0], b[0])) continue;
+      const sx = d[0] - c[0], sy = d[1] - c[1];
+      const cross = dx * sy - dy * sx;
+      if (Math.abs(cross) < 1e-8) continue;
+      const px = c[0] - a[0], py = c[1] - a[1];
+      const t = (px * sy - py * sx) / cross;
+      const u = (px * dy - py * dx) / cross;
+      if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+      return {
+        x: a[0] + dx * t, y: a[1] + dy * t,
+        angle: Math.atan2(dy, dx), streamT: (j - 1 + u) / (stream.length - 1),
+        crossingSin: Math.abs(cross) / (Math.hypot(dx, dy) * Math.hypot(sx, sy)),
+      };
+    }
   }
-  return best < 260 ? { x: bx, y: by, dist: best } : null;
+  return null;
 }
 
-function paintBridge(g, ford, road, stream) {
+function paintBridge(g, ford, streamSeed) {
   if (!ford) return;
-  // Orient the bridge along the road at the crossing point.
-  let idx = 0, best = Infinity;
-  for (let i = 0; i < road.length; i++) {
-    const d = Math.hypot(road[i][0] - ford.x, road[i][1] - ford.y);
-    if (d < best) { best = d; idx = i; }
-  }
-  const a = road[Math.max(0, idx - 3)], b = road[Math.min(road.length - 1, idx + 3)];
-  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-
   g.save();
   g.translate(ford.x, ford.y);
-  g.rotate(ang);
+  g.rotate(ford.angle);
 
-  // The widened channel needs a bridge that visibly reaches both bank crests.
-  // `bw` follows the road across the water; `bh` is the cart-width deck.
-  const bw = 146, bh = 58;
-
+  // Both abutments must sit above the bank, even at an oblique crossing.
+  const bh = 58;
+  const bw = (streamWidthAt(ford.streamT, streamSeed) + 40 + bh * Math.sqrt(Math.max(0, 1 - ford.crossingSin ** 2))) / ford.crossingSin;
   // Cast shadow on the water and banks.
   g.save();
   g.translate(SUN.shadow.x * 7, SUN.shadow.y * 7);
@@ -1992,54 +2038,80 @@ function paintBridge(g, ford, road, stream) {
   g.fillRect(-bw / 2, -bh / 2, bw, bh);
   g.restore();
 
-  // Deck planks running across the span.
-  const wood = ramp(T.TRUNK_LIT);
-  g.fillStyle = wood.shade;
-  g.fillRect(-bw / 2, -bh / 2, bw, bh);
-  for (let x = -bw / 2; x < bw / 2; x += 7.2) {
-    const v = Math.random();
-    g.fillStyle = v < 0.34 ? wood.base : v < 0.72 ? mixHex(wood.base, wood.lit, 0.45) : wood.shade;
-    g.fillRect(x, -bh / 2, 6.1, bh);
-    g.fillStyle = rgba(T.TRUNK_DARK, 0.5);
-    g.fillRect(x + 6.1, -bh / 2, 1.1, bh);
+  // Sills support the deck below its lip. Plank grain follows each timber
+  // across the span; wheel wear follows the road along it.
+  g.fillStyle = '#494137';
+  g.fillRect(-bw / 2, -bh / 2 + 3, bw, bh + 1.4);
+  const timber = ['#81715b', '#827762', '#958673', '#746854', '#998a73'];
+  for (let x = -bw / 2; x < bw / 2; ) {
+    const w = Math.min(rnd(4.4, 7.5), bw / 2 - x);
+    g.fillStyle = pick(timber);
+    g.fillRect(x, -bh / 2, w, bh);
+    g.fillStyle = 'rgba(48,39,30,0.50)';
+    g.fillRect(x, -bh / 2, 0.65, bh);
+    g.fillStyle = 'rgba(238,218,172,0.32)';
+    g.fillRect(x + 0.8, -bh / 2, 0.65, bh);
+    for (let grain = 0; grain < 8; grain++) {
+      const gx = x + rnd(0.7, w), gy = rnd(-bh / 2, bh / 2 - 8);
+      g.strokeStyle = grain % 3 ? 'rgba(48,39,29,0.24)' : 'rgba(244,224,192,0.33)';
+      g.lineWidth = 0.5;
+      g.beginPath(); g.moveTo(gx, gy);
+      g.quadraticCurveTo(gx + rnd(-0.7, 0.7), gy + 5, gx, Math.min(bh / 2 - 1, gy + rnd(6, 17))); g.stroke();
+    }
+    for (const side of [-1, 1]) {
+      g.fillStyle = '#49423a';
+      g.fillRect(x + w * 0.5, side * (bh * 0.5 - 4), 0.9, 1.1);
+    }
+    x += w;
   }
-  // Lit top-left plane of the deck.
-  const dg = g.createLinearGradient(0, -bh / 2, 0, bh / 2);
-  dg.addColorStop(0, rgba(wood.edge, 0.30));
-  dg.addColorStop(0.45, 'rgba(0,0,0,0)');
-  dg.addColorStop(1, 'rgba(' + SUN.shadowRGB + ',0.26)');
-  g.fillStyle = dg;
-  g.fillRect(-bw / 2, -bh / 2, bw, bh);
 
-  // Hand rails.
-  for (const s of [-1, 1]) {
-    g.strokeStyle = wood.line;
-    g.lineWidth = 2.6;
-    g.beginPath();
-    g.moveTo(-bw / 2 + 2, s * (bh / 2 - 1));
-    g.lineTo(bw / 2 - 2, s * (bh / 2 - 1));
-    g.stroke();
-    g.strokeStyle = s < 0 ? wood.lit : wood.shade;
-    g.lineWidth = 1.2;
-    g.beginPath();
-    g.moveTo(-bw / 2 + 2, s * (bh / 2 - 1) - 1);
-    g.lineTo(bw / 2 - 2, s * (bh / 2 - 1) - 1);
-    g.stroke();
-    for (let x = -bw / 2 + 7; x < bw / 2 - 4; x += 18) {
-      g.fillStyle = wood.line;
-      g.fillRect(x, s * (bh / 2 - 3), 2.6, s * 4);
+  for (const side of [-1, 1]) {
+    const y = side * bh * 0.24;
+    const wear = g.createLinearGradient(0, y - 4, 0, y + 4);
+    wear.addColorStop(0, 'rgba(211,198,168,0)');
+    wear.addColorStop(0.50, 'rgba(211,198,168,0.35)');
+    wear.addColorStop(1, 'rgba(211,198,168,0)');
+    g.fillStyle = wear;
+    g.fillRect(-bw / 2, y - 4, bw, 8);
+  }
+
+  // Coping stones at each bank and timber caps at the corners.
+  for (const end of [-1, 1]) {
+    const x = end < 0 ? -bw / 2 - 4 : bw / 2 - 3;
+    g.fillStyle = '#5b5850';
+    g.fillRect(x, -bh / 2 - 2, 7, bh + 4);
+    for (let y = -bh / 2 - 1; y < bh / 2; ) {
+      const len = Math.min(rnd(6, 11), bh / 2 - y + 1);
+      g.fillStyle = pick(['#9c9887', '#ada58f', '#918c7a', '#b0a899']);
+      g.fillRect(x + 0.8, y, 5.7, len - 0.8);
+      g.fillStyle = 'rgba(241,226,195,0.52)';
+      g.fillRect(x + 1, y, 4, 0.7);
+      y += len;
     }
   }
 
-  // Stone abutment noses ground the timber span into both banks.
+  // The parapet shadow is cast across the floor, and the rail is lifted
+  // clear of the posts' feet in screen space at every road angle.
+  const upX = -Math.sin(ford.angle), upY = -Math.cos(ford.angle);
   for (const side of [-1, 1]) {
-    const ax = side * (bw * 0.5 - 8);
-    g.fillStyle = T.ROCK_DARK;
-    g.beginPath(); g.moveTo(ax - side * 13, -bh * 0.48); g.lineTo(ax + side * 9, -bh * 0.40);
-    g.lineTo(ax + side * 9, bh * 0.40); g.lineTo(ax - side * 13, bh * 0.48); g.closePath(); g.fill();
-    for (let row = -2; row <= 2; row++) {
-      drawTerrainPebble(g, ax - side * rnd(1, 8), row * 9 + rnd(-1.5, 1.5),
-        rnd(3.2, 5.2), rnd(-0.35, 0.35), false);
+    const y = side * (bh * 0.5 - 1);
+    const count = Math.ceil(bw / 24);
+    g.strokeStyle = 'rgba(39,35,32,0.28)';
+    g.lineWidth = 2.4;
+    g.beginPath(); g.moveTo(-bw / 2 + 2, y + 3); g.lineTo(bw / 2 + 4, y + 3); g.stroke();
+    for (let j = 0; j <= count; j++) {
+      const x = lerp(-bw / 2 + 1.5, bw / 2 - 1.5, j / count);
+      g.strokeStyle = '#4d4637'; g.lineWidth = 3.3;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + upX * 6, y + upY * 6); g.stroke();
+      g.fillStyle = '#b0a08a';
+      g.fillRect(x + upX * 6 - 1.4, y + upY * 6 - 1.3, 2.8, 2.2);
+    }
+    for (const rise of [2.5, 5.1]) {
+      const railX = upX * rise, railY = y + upY * rise;
+      g.strokeStyle = '#524b40'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(-bw / 2 + railX, railY); g.lineTo(bw / 2 + railX, railY); g.stroke();
+      g.strokeStyle = '#b5a78e'; g.lineWidth = 0.72;
+      g.beginPath(); g.moveTo(-bw / 2 + railX, railY - 0.6); g.lineTo(bw / 2 + railX, railY - 0.6); g.stroke();
     }
   }
   g.restore();
@@ -2245,37 +2317,29 @@ function buildFoliagePalettes() {
   };
 }
 
-function drawTree(g, x, y, r, opts) {
-  const o = opts || {};
-  if (!foliagePal) buildFoliagePalettes();
-  const species = o.species || (Math.random() < 0.13 ? 'conifer' : Math.random() < 0.07 ? 'bare' : Math.random() < 0.10 ? 'poplar' : 'broadleaf');
-  const variant = o.variant !== undefined ? (o.variant & 15) : ((Math.random() * 16) | 0);
-  const shadow = o.shadow !== undefined ? o.shadow : true;
-  const trunkH = r * (species === 'poplar' ? 1.05 : species === 'conifer' ? 0.5 : 0.72);
+function drawTreeShadow(g, x, y, r) {
   const height = r * 2.1;
 
-  // ---- cast shadow, obeying the one sun -----------------------------------
-  if (shadow) {
-    const off = height * SUN.lenMul;
-    const sx = x + SUN.shadow.x * off;
-    const sy = y + SUN.shadow.y * off * 0.62;
-    const R = r * 1.35;
-    const grad = g.createRadialGradient(sx, sy, r * 0.15, sx, sy, R);
-    grad.addColorStop(0, 'rgba(' + SUN.shadowRGB + ',0.50)');
-    grad.addColorStop(0.55, 'rgba(' + SUN.shadowRGB + ',0.26)');
-    grad.addColorStop(1, 'rgba(' + SUN.shadowRGB + ',0)');
-    g.save();
-    g.translate(sx, sy);
-    g.scale(1, SUN.squash + 0.08);
-    g.translate(-sx, -sy);
-    g.fillStyle = grad;
-    g.beginPath();
-    g.arc(sx, sy, R, 0, 6.2831853);
-    g.fill();
-    g.restore();
-  }
+  // Cast shadow on the world plane; the crown turns independently.
+  const off = height * SUN.lenMul;
+  const sx = x + SUN.shadow.x * off;
+  const sy = y + SUN.shadow.y * off * 0.62;
+  const R = r * 1.35;
+  const grad = g.createRadialGradient(sx, sy, r * 0.15, sx, sy, R);
+  grad.addColorStop(0, 'rgba(' + SUN.shadowRGB + ',0.50)');
+  grad.addColorStop(0.55, 'rgba(' + SUN.shadowRGB + ',0.26)');
+  grad.addColorStop(1, 'rgba(' + SUN.shadowRGB + ',0)');
+  g.save();
+  g.translate(sx, sy);
+  g.scale(1, SUN.squash + 0.08);
+  g.translate(-sx, -sy);
+  g.fillStyle = grad;
+  g.beginPath();
+  g.arc(sx, sy, R, 0, 6.2831853);
+  g.fill();
+  g.restore();
 
-  // ---- contact / ambient-occlusion pool at the base ------------------------
+  // Contact darkening stays exactly under the trunk.
   const ao = g.createRadialGradient(x, y, 0, x, y, r * 0.62);
   ao.addColorStop(0, 'rgba(' + SUN.shadowRGB + ',0.42)');
   ao.addColorStop(1, 'rgba(' + SUN.shadowRGB + ',0)');
@@ -2288,6 +2352,16 @@ function drawTree(g, x, y, r, opts) {
   g.arc(x, y, r * 0.62, 0, 6.2831853);
   g.fill();
   g.restore();
+}
+
+function drawTree(g, x, y, r, opts) {
+  const o = opts || {};
+  if (!foliagePal) buildFoliagePalettes();
+  const species = o.species || (Math.random() < 0.13 ? 'conifer' : Math.random() < 0.07 ? 'bare' : Math.random() < 0.10 ? 'poplar' : 'broadleaf');
+  const variant = o.variant !== undefined ? (o.variant & 15) : ((Math.random() * 16) | 0);
+  const shadow = o.shadow !== undefined ? o.shadow : true;
+  const trunkH = r * (species === 'poplar' ? 1.05 : species === 'conifer' ? 0.5 : 0.72);
+  if (shadow) drawTreeShadow(g, x, y, r);
 
   const productionTrees = getProductionArt('countryTrees');
   if (productionTrees && species !== 'bare') {
@@ -2319,35 +2393,35 @@ function drawTree(g, x, y, r, opts) {
   g.fill();
 
   if (species === 'bare') {
-    // Winter/dead specimen: branch structure only. A strong silhouette
-    // landmark that costs almost nothing.
-    g.strokeStyle = trunk.base;
-    g.lineCap = 'round';
-    const branches = rndi(5, 8);
-    for (let i = 0; i < branches; i++) {
-      const a = -Math.PI / 2 + rnd(-1.15, 1.15);
-      const L = r * rnd(0.7, 1.25);
-      const bx = x + Math.cos(a) * L, by = y - trunkH + Math.sin(a) * L;
-      g.lineWidth = Math.max(0.9, tw * 0.45);
+    // Exposed winter wood tapers continuously into fine twigs; flat strokes
+    // of equal width at every fork looked like fencing beside the live trees.
+    const branch = (sx, sy, angle, length, radius, depth) => {
+      const bend = rnd(-0.24, 0.24), turn = angle + bend;
+      const mx = sx + Math.cos(angle) * length * 0.47, my = sy + Math.sin(angle) * length * 0.47;
+      const ex = mx + Math.cos(turn) * length * 0.53, ey = my + Math.sin(turn) * length * 0.53;
+      const nx = -Math.sin(angle), ny = Math.cos(angle);
+      const tip = radius * (depth ? 0.44 : 0.10);
+      g.fillStyle = depth > 2 ? '#564a3e' : '#62574a';
       g.beginPath();
-      g.moveTo(x, y - trunkH);
-      g.quadraticCurveTo(x + Math.cos(a) * L * 0.5 + rnd(-3, 3), y - trunkH + Math.sin(a) * L * 0.5, bx, by);
-      g.stroke();
-      g.lineWidth = Math.max(0.6, tw * 0.24);
-      for (let k = 0; k < 2; k++) {
-        const a2 = a + rnd(-0.7, 0.7);
-        g.beginPath();
-        g.moveTo(bx, by);
-        g.lineTo(bx + Math.cos(a2) * L * 0.45, by + Math.sin(a2) * L * 0.45);
-        g.stroke();
+      g.moveTo(sx + nx * radius, sy + ny * radius);
+      g.quadraticCurveTo(mx + nx * radius * 0.73, my + ny * radius * 0.73, ex + nx * tip, ey + ny * tip);
+      g.lineTo(ex - nx * tip, ey - ny * tip);
+      g.quadraticCurveTo(mx - nx * radius * 0.73, my - ny * radius * 0.73, sx - nx * radius, sy - ny * radius);
+      g.closePath(); g.fill();
+      if (depth > 1) {
+        g.strokeStyle = 'rgba(202,185,156,0.55)'; g.lineWidth = radius * 0.32;
+        g.beginPath(); g.moveTo(sx - nx * radius * 0.57, sy - ny * radius * 0.57);
+        g.quadraticCurveTo(mx - nx * radius * 0.39, my - ny * radius * 0.39, ex, ey); g.stroke();
       }
+      if (depth === 0) return;
+      branch(ex, ey, turn + rnd(-0.24, 0.26), length * rnd(0.61, 0.78), radius * 0.57, depth - 1);
+      branch(mx, my, turn + (Math.random() < 0.5 ? -1 : 1) * rnd(0.39, 0.83),
+        length * rnd(0.45, 0.65), radius * 0.44, depth - 1);
+    };
+    for (let i = 0; i < 5; i++) {
+      const angle = -Math.PI * 0.84 + i * Math.PI * 0.17 + rnd(-0.13, 0.13);
+      branch(x, y - trunkH * rnd(0.68, 0.98), angle, r * rnd(0.62, 0.91), tw * 0.34, 4);
     }
-    g.strokeStyle = T.TRUNK_LIT;
-    g.lineWidth = Math.max(0.5, tw * 0.2);
-    g.beginPath();
-    g.moveTo(x - tw * 0.2, y - trunkH);
-    g.lineTo(x - r * 0.5, y - trunkH - r * 0.7);
-    g.stroke();
     return;
   }
 
@@ -2622,6 +2696,80 @@ function drawScrub(g, x, y, r) {
   flushBatch(g, b);
 }
 
+// Upright scenery shares the actor queue. Reuse the existing 512px art
+// directly. Only bare trees and the no-art fallback need a small stamp cache.
+function prepareTerrainTrees(trees) {
+  const art = getProductionArt('countryTrees');
+  const procedural = new Map();
+  for (const tree of trees) {
+    const { species, r } = tree;
+    const variant = rndi(0, 7);
+    tree.flip = (variant & 2) !== 0;
+    if (art && species !== 'bare') {
+      tree.image = art;
+      tree.sourceSize = COUNTRY_VEGETATION_CELL;
+      tree.sourceX = (species === 'conifer' ? 2 : species === 'poplar' ? 3 : variant & 1) * tree.sourceSize;
+      tree.width = r * (species === 'poplar' ? 2.55 : species === 'conifer' ? 3.05 : 3.35);
+      tree.foot = 4;
+    } else {
+      const key = species + (variant & 3);
+      let stamp = procedural.get(key);
+      if (!stamp) {
+        stamp = document.createElement('canvas');
+        stamp.width = stamp.height = 512;
+        drawTree(stamp.getContext('2d'), 256, 488, 120, { species, variant, shadow: false });
+        procedural.set(key, stamp);
+      }
+      tree.image = stamp;
+      tree.sourceSize = stamp.width; tree.sourceX = 0;
+      tree.width = r * stamp.width / 120;
+      tree.foot = r * (stamp.height - 488) / 120;
+    }
+    // The furthest corner of the sprite, allowing any camera angle and a
+    // trunk outside the viewport whose crown still overhangs the screen.
+    tree.reach = Math.hypot(tree.width * 0.5, tree.width - tree.foot);
+  }
+  visibleTreeIndex = createTerrainTreeIndex(trees);
+}
+
+function createTerrainTreeIndex(trees) {
+  const size = 384, cols = Math.ceil(WORLD.w / size), rows = Math.ceil(WORLD.h / size);
+  const cells = Array.from({ length: cols * rows }, () => []);
+  let margin = 0;
+  for (const tree of trees) {
+    cells[Math.floor(tree.y / size) * cols + Math.floor(tree.x / size)].push(tree);
+    margin = Math.max(margin, tree.reach);
+  }
+  return function visit(bounds, callback) {
+    const x0 = Math.max(0, Math.floor((bounds.left - margin) / size));
+    const x1 = Math.min(cols - 1, Math.floor((bounds.right + margin) / size));
+    const y0 = Math.max(0, Math.floor((bounds.top - margin) / size));
+    const y1 = Math.min(rows - 1, Math.floor((bounds.bottom + margin) / size));
+    for (let row = y0; row <= y1; row++) {
+      for (let col = x0; col <= x1; col++) {
+        for (const tree of cells[row * cols + col]) {
+          if (tree.x + tree.reach >= bounds.left && tree.x - tree.reach <= bounds.right
+            && tree.y + tree.reach >= bounds.top && tree.y - tree.reach <= bounds.bottom) callback(tree);
+        }
+      }
+    }
+  };
+}
+
+function visitVisibleTerrainTrees(bounds, callback) {
+  if (visibleTreeIndex) visibleTreeIndex(bounds, callback);
+}
+
+function drawTerrainTree(g, tree, rotation) {
+  g.save();
+  g.translate(tree.x, tree.y);
+  if (rotation) g.rotate(-rotation);
+  if (tree.flip) g.scale(-1, 1);
+  g.drawImage(tree.image, tree.sourceX, 0, tree.sourceSize, tree.sourceSize,
+    -tree.width * 0.5, tree.foot - tree.width, tree.width, tree.width);
+  g.restore();
+}
+
 // ---- placement -------------------------------------------------------------
 
 function placeWoods(g, road, stream, parcels) {
@@ -2629,6 +2777,15 @@ function placeWoods(g, road, stream, parcels) {
   const forbid = function (x, y) {
     if (x < 10 || x > WORLD.w - 10 || y < 10 || y > WORLD.h - 10) return true;
     if (calmness(x, y) > 0.30) return true;
+    for (const p of parcels) {
+      // Keep agricultural headlands open. Apply the same orientation as the
+      // furrows, leaving occasional trees on the outer hedgerows.
+      const dx = x - p.cx, dy = y - p.cy;
+      if (Math.abs(dx) > p.rx + p.ry || Math.abs(dy) > p.rx + p.ry) continue;
+      const cos = Math.cos(p.ang), sin = Math.sin(p.ang);
+      if (Math.abs(dx * cos + dy * sin) < p.rx * 0.93
+        && Math.abs(dy * cos - dx * sin) < p.ry * 0.91) return true;
+    }
     if (distToPolyline(road, x, y) < 60) return true;
     if (distToPolyline(stream, x, y) < 34) return true;
     return false;
@@ -2692,12 +2849,22 @@ function placeWoods(g, road, stream, parcels) {
       rnd(34, 62), Math.random() < 0.18 ? 'poplar' : Math.random() < 0.12 ? 'bare' : 'broadleaf');
   }
 
-  // Painter's algorithm within the whole set: back to front, so every tree's
-  // cast shadow is correctly overlaid by whatever stands in front of it.
-  trees.sort(function (a, b) { return a.y - b.y; });
-  for (const t of trees) {
-    drawTree(g, t.x, t.y, t.r, { species: t.species });
+  // Leaf litter, projected shadows and small scrub belong to the ground
+  // bake. Each tall crown later enters the same depth sort as the troops.
+  for (const tree of trees) {
+    const radius = tree.r * 1.65;
+    g.save();
+    g.translate(tree.x, tree.y); g.scale(1, 0.57);
+    const litter = g.createRadialGradient(0, 0, radius * 0.12, 0, 0, radius);
+    litter.addColorStop(0, 'rgba(67,62,39,0.48)');
+    litter.addColorStop(0.58, 'rgba(98,87,49,0.24)');
+    litter.addColorStop(1, 'rgba(98,87,49,0)');
+    g.fillStyle = litter;
+    g.fillRect(-radius, -radius, radius * 2, radius * 2);
+    g.restore();
+    drawTreeShadow(g, tree.x, tree.y, tree.r);
   }
+  prepareTerrainTrees(trees);
   return trees;
 }
 
@@ -2780,87 +2947,43 @@ function placeUndergrowth(g, road, stream, trees) {
 
 // ===========================================================================
 //  L8A — BOARD AO: large-scale tonal variation with no analytic edges.
-//  A low-frequency field blurred hard, multiplied for the hollows, then its
-//  inverse screened for the sunlit crests. This is the "landform" read.
+//  Light the low-frequency height field from the same sun as the foliage.
 // ===========================================================================
 
 function paintBoardAO(g, fw, fh, seed) {
-  // 1. Raw low-frequency field.
-  const lo = document.createElement('canvas');
-  lo.width = fw; lo.height = fh;
-  const lg = lo.getContext('2d', { willReadFrequently: true });
-  const img = lg.createImageData(fw, fh);
-  const d = img.data;
-  const step = WORLD.w / fw;
-  for (let j = 0, p = 0; j < fh; j++) {
-    for (let i = 0; i < fw; i++, p += 4) {
-      const v = fbm(i * step, j * step, seed, 3, 1400, 0.5);
-      const c = clamp(v, 0, 1) * 255;
-      d[p] = c; d[p + 1] = c; d[p + 2] = c; d[p + 3] = 255;
+  const relief = document.createElement('canvas');
+  relief.width = fw; relief.height = fh;
+  const rg = relief.getContext('2d');
+  const img = rg.createImageData(fw, fh);
+  const heights = new Float32Array(fw * fh);
+  for (let y = 0; y < fh; y++) {
+    for (let x = 0; x < fw; x++) {
+      heights[y * fw + x] = fbm(x * WORLD.w / fw, y * WORLD.h / fh, seed, 3, 1150, 0.48);
     }
   }
-  lg.putImageData(img, 0, 0);
-
-  // 2. Blur it hard on the SMALL canvas. 24px here becomes ~480 world px
-  //    once upscaled, which is exactly the landform scale we want.
-  const blurred = document.createElement('canvas');
-  blurred.width = fw; blurred.height = fh;
-  const bg = blurred.getContext('2d', { willReadFrequently: true });
-  bg.filter = 'blur(24px)';
-  bg.drawImage(lo, 0, 0);
-  bg.filter = 'none';
-  const bd = bg.getImageData(0, 0, fw, fh).data;
-
-  // 3. Build the two tinted layers directly from the blurred values. Doing
-  //    this arithmetically (rather than via source-in, which preserves the
-  //    destination ALPHA and would flatten an opaque field to a solid colour)
-  //    is the only way to get a tinted *luminance* ramp out of a grey field.
-  const hollowC = document.createElement('canvas');
-  hollowC.width = fw; hollowC.height = fh;
-  const hc = hollowC.getContext('2d');
-  const hImg = hc.createImageData(fw, fh);
-  const hD = hImg.data;
-
-  const crestC = document.createElement('canvas');
-  crestC.width = fw; crestC.height = fh;
-  const cc = crestC.getContext('2d');
-  const cImg = cc.createImageData(fw, fh);
-  const cD = cImg.data;
-
-  const olive = toRGB(T.TURF_SHADE);   // multiply target for the hollows
-  const warm = toRGB('#FFE9BC');       // screen target for the sunlit crests
-
-  for (let p = 0; p < hD.length; p += 4) {
-    const v = bd[p] / 255;             // 0 = hollow, 1 = crest
-    // multiply layer: white where crest (no change), olive where hollow
-    hD[p] = lerp(olive[0], 255, v);
-    hD[p + 1] = lerp(olive[1], 255, v);
-    hD[p + 2] = lerp(olive[2], 255, v);
-    hD[p + 3] = 255;
-    // screen layer: black where hollow (no change), warm key where crest
-    cD[p] = warm[0] * v;
-    cD[p + 1] = warm[1] * v;
-    cD[p + 2] = warm[2] * v;
-    cD[p + 3] = 255;
+  for (let y = 0; y < fh; y++) {
+    for (let x = 0; x < fw; x++) {
+      const i = y * fw + x;
+      const dx = heights[y * fw + Math.min(fw - 1, x + 1)] - heights[y * fw + Math.max(0, x - 1)];
+      const dy = heights[Math.min(fh - 1, y + 1) * fw + x] - heights[Math.max(0, y - 1) * fw + x];
+      // Directional grazing light describes a hillside even when its meadow
+      // and the next hillside are the same material. The valley side takes sky fill.
+      const sun = clamp((dx * -SUN.x + dy * -SUN.y) * 7 + (heights[i] - 0.5) * 0.58, -1, 1);
+      const lit = sun > 0;
+      img.data[i * 4] = lit ? 251 : 53;
+      img.data[i * 4 + 1] = lit ? 221 : 69;
+      img.data[i * 4 + 2] = lit ? 168 : 82;
+      img.data[i * 4 + 3] = Math.round(Math.abs(sun) * 132);
+    }
   }
-  hc.putImageData(hImg, 0, 0);
-  cc.putImageData(cImg, 0, 0);
-
+  rg.putImageData(img, 0, 0);
   g.save();
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = 'high';
-  g.globalCompositeOperation = 'multiply';
-  g.globalAlpha = 0.30;
-  g.drawImage(hollowC, 0, 0, WORLD.w, WORLD.h);
-  g.globalCompositeOperation = 'screen';
-  g.globalAlpha = 0.13;
-  g.drawImage(crestC, 0, 0, WORLD.w, WORLD.h);
+  g.globalCompositeOperation = 'soft-light';
+  g.drawImage(relief, 0, 0, WORLD.w, WORLD.h);
   g.restore();
-
-  lo.width = 1; lo.height = 1;
-  blurred.width = 1; blurred.height = 1;
-  hollowC.width = 1; hollowC.height = 1;
-  crestC.width = 1; crestC.height = 1;
+  relief.width = relief.height = 1;
 }
 
 // ===========================================================================
@@ -3023,7 +3146,12 @@ function buildTerrain() {
   // ---- geometry that later layers need ------------------------------------
   const stream = buildStream();
   const road = buildRoadPath(stream);
-  const parcels = generateParcels();
+  const parcels = generateParcels(road, stream);
+
+  // ---- MEADOW FLOCK, TUFTS AND LITTER -------------------------------------------
+  paintFlock(g);
+  paintHeroTufts(g, 15000);
+  paintGroundLitter(g, 8200);
 
   // ---- L2  PLOUGHED / CROPPED / FALLOW PARCELS ----------------------------
   for (const p of parcels) paintParcel(g, p);
@@ -3041,12 +3169,7 @@ function buildTerrain() {
   paintStream(g, stream, seed + 5);
   const ford = findFord(road, stream);
   paintPuddles(g, road, seed, ford);
-  paintBridge(g, ford, road, stream);
-
-  // ---- L7  STATIC GRASS / FLOCK -------------------------------------------
-  paintFlock(g);
-  paintHeroTufts(g, 15000);
-  paintGroundLitter(g, 8200);
+  paintBridge(g, ford, seed + 5);
 
   // ---- L8  GROUND LIGHTING AND TACTILE GRAIN ------------------------------
   // These passes belong to the ground plane. Keeping them before upright
@@ -3092,6 +3215,14 @@ function buildTerrain() {
   }
   tg.drawImage(src, 0, 0, terrainCanvas.width, terrainCanvas.height);
   if (src !== big) { src.width = 1; src.height = 1; }
+
+  // The minimap is a fixed north-up view. Its photographic base keeps the
+  // tree silhouettes even though the high-resolution ground tiles omit them.
+  tg.save();
+  tg.scale(terrainCanvas.width / WORLD.w, terrainCanvas.height / WORLD.h);
+  trees.sort((a, b) => a.y - b.y);
+  for (const tree of trees) drawTerrainTree(tg, tree, 0);
+  tg.restore();
 
   // ---- slice into frustum-cullable tiles ----------------------------------
   sliceTerrain(big, bigW, bigH, S);
@@ -3169,8 +3300,8 @@ function sliceTerrain(big, bigW, bigH, S) {
 }
 
 // ===========================================================================
-//  PER-FRAME: frustum-culled tile blits. This is the ONLY hot-path code in
-//  the terrain subsystem. Typical visible tile count at zoom 0.45 with a
+//  Ground tiles are independent of the depth-sorted canopy pass.
+//  Typical visible tile count at zoom 0.45 with a
 //  1920x1080 viewport is 12; at zoom 2.4 it is 2.
 //  No state changes, no allocation, no gradients, no filters.
 // ===========================================================================
@@ -3252,5 +3383,5 @@ function buildMinimapTerrain(w, h) {
   g.strokeRect(3.5, 3.5, w - 7, h - 7);
   return c;
 }
-export { buildTerrain, drawTerrain, drawTree, buildMinimapTerrain };
+export { buildTerrain, drawTerrain, drawTree, buildMinimapTerrain, buildStream, buildRoadPath, findFord, createTerrainTreeIndex, visitVisibleTerrainTrees, drawTerrainTree };
 export function getTerrainCanvas() { return terrainCanvas; }
