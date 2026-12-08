@@ -2,7 +2,7 @@
 import { WORLD, BUILDING_TYPES } from '../config.js';
 import { shouldRenderUnitHealthBar } from '../render-performance.js';
 import { isPlayerTeam, sideFrontDirection } from '../teams.js';
-import { getWitchFlightVisual, isBroomWitch } from '../witch-flight.js';
+import { isBroomWitch, unitElevation } from '../witch-flight.js';
 let camera = { x: 0, y: 0, zoom: 1 };
 let cw = 0, ch = 0, dpr = 1;
 let mmCanvas = null, mmCtx = null, mmTerrain = null;
@@ -1149,38 +1149,24 @@ function drawSelection(ctx, units, alpha) {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   let count = 0;
 
-  if (lowZoom) {
-    const p = cmp.pip;
-    const s = 1 / z;                            // constant screen size
-    const pax = p.ax * s, pay = p.ay * s, pw = p.w * s, ph = p.h * s;
-    for (let i = 0; i < n; i++) {
-      const u = units[i];
-      if (!u.selected) continue;
-      const elevation = u.wallElevation || 0;
-      const rotation = camera.rotation || 0;
-      const ix = u.px + (u.x - u.px) * alpha - Math.sin(rotation) * elevation;
-      const iy = u.py + (u.y - u.py) * alpha - Math.cos(rotation) * elevation;
-      ctx.drawImage(p.c, ix - pax, iy - pay, pw, ph);
-      if (ix < minX) minX = ix; if (ix > maxX) maxX = ix;
-      if (iy < minY) minY = iy; if (iy > maxY) maxY = iy;
-      count++;
-    }
-  } else {
-    const rings = cmp.rings;
-    for (let i = 0; i < n; i++) {
-      const u = units[i];
-      if (!u.selected) continue;
-      const elevation = u.wallElevation || 0;
-      const rotation = camera.rotation || 0;
-      const ix = u.px + (u.x - u.px) * alpha - Math.sin(rotation) * elevation;
-      const iy = u.py + (u.y - u.py) * alpha - Math.cos(rotation) * elevation;
-      const r = u.radius | 0;
-      const g = (r >= 0 && r < 17) ? rings[r] : cmp.ringFallback;
-      ctx.drawImage(g.c, ix - g.ax, iy - g.ay, g.w, g.h);
-      if (ix < minX) minX = ix; if (ix > maxX) maxX = ix;
-      if (iy < minY) minY = iy; if (iy > maxY) maxY = iy;
-      count++;
-    }
+  if (!n) return;
+  const rotation = camera.rotation || 0, cos = Math.cos(rotation), sin = Math.sin(rotation);
+  const scale = lowZoom ? 1 / z : 1;
+  ctx.save();
+  ctx.rotate(-rotation);
+  for (let i = 0; i < n; i++) {
+    const unit = units[i];
+    if (!unit.selected) continue;
+    const x = unit.px + (unit.x - unit.px) * alpha;
+    const y = unit.py + (unit.y - unit.py) * alpha;
+    const ix = cos * x - sin * y;
+    const iy = sin * x + cos * y - (unit.wallElevation || 0);
+    const stamp = lowZoom ? cmp.pip : (cmp.rings[unit.radius | 0] || cmp.ringFallback);
+    ctx.drawImage(stamp.c, ix - stamp.ax * scale, iy - stamp.ay * scale,
+      stamp.w * scale, stamp.h * scale);
+    if (ix < minX) minX = ix; if (ix > maxX) maxX = ix;
+    if (iy < minY) minY = iy; if (iy > maxY) maxY = iy;
+    count++;
   }
 
   // Group bracket: ONE path total, regardless of how many thousand are
@@ -1200,6 +1186,7 @@ function drawSelection(ctx, units, alpha) {
     cBracketPath(ctx, x0, y0, x1, y1, arm);
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 function cBracketPath(ctx, x0, y0, x1, y1, a) {
@@ -1480,13 +1467,12 @@ function drawHealthBars(ctx, units, alpha, spritesRef) {
     const showBar = shouldRenderUnitHealthBar(u);
     if (!routing && !showBar) continue;
 
-    const elevation = u.wallElevation || 0;
+    const elevation = unitElevation(u, alpha);
     const rotation = camera.rotation || 0;
     const ix = u.px + (u.x - u.px) * alpha - Math.sin(rotation) * elevation;
-    const flightHeight = isBroomWitch(u) ? getWitchFlightVisual(u, alpha).height : 0;
-    const iy = u.py + (u.y - u.py) * alpha - Math.cos(rotation) * elevation - flightHeight;
+    const iy = u.py + (u.y - u.py) * alpha - Math.cos(rotation) * elevation;
     const sp = spritesRef[u.side][u.unitType || u.type];
-    let top = -sp.ay - 2;
+    let top = isBroomWitch(u) ? -45 : -sp.ay - 2;
     ctx.save();
     ctx.translate(ix, iy);
     ctx.rotate(-(camera.rotation || 0));

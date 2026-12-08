@@ -1,5 +1,6 @@
 // Powder smoke, muzzle flash, projectiles, blood, dust.
 import { WORLD, BUILDING_TYPES } from '../config.js';
+import { witchScreenFacing, WITCH_WAND_REACH } from '../witch-flight.js';
 import { rotatedViewHalfExtents } from '../camera.js';
 let camera = { x: 0, y: 0, zoom: 1 };
 let cw = 0, ch = 0;
@@ -1686,6 +1687,7 @@ function drawBuildingFires(ctx, world) {
 
 function drawEffects(ctx, world, alpha) {
   if (!fxTex) return;
+  const rotation = camera.rotation || 0, sin = Math.sin(rotation), cos = Math.cos(rotation);
 
   const parts = world.particles;
   const np = parts.length;
@@ -1774,11 +1776,24 @@ function drawEffects(ctx, world, alpha) {
     const tTex = fxTex.torch.tex, tc = fxTex.torch.cell;
     for (let i = 0; i < projs.length; i++) {
       const p = projs[i];
-      const ix = p.px + (p.x - p.px) * alpha;
-      const iy = p.py + (p.y - p.py) * alpha;
+      let ix = p.px + (p.x - p.px) * alpha;
+      let iy = p.py + (p.y - p.py) * alpha;
       // heading from the last sim position gives the motion-streak angle
       let vx = p.x - p.px, vy = p.y - p.py;
       if (vx === 0 && vy === 0) { vx = p.tx - p.sx; vy = p.ty - p.sy; }
+      if (p.sourceElevation !== undefined) {
+        const dz = p.elevation - p.previousElevation;
+        const lift = p.previousElevation + alpha * dz;
+        const k = Math.min(1, p.t / p.dur);
+        const dk = k - p.previousProgress;
+        const wand = p.wandHeading === undefined ? 0 : WITCH_WAND_REACH * witchScreenFacing(
+          Math.cos(p.wandHeading + rotation), Math.sin(p.wandHeading + rotation));
+        const side = wand * (1 - p.previousProgress - alpha * dk);
+        ix += cos * side - sin * lift;
+        iy -= sin * side + cos * lift;
+        vx -= cos * wand * dk + sin * dz;
+        vy += sin * wand * dk - cos * dz;
+      }
       const r = ((Math.atan2(vy, vx) * ROT_K + 16.5) | 0) & ROT_MASK;
       if (p.kind === 'arcane' || p.kind === 'spectral'
           || p.kind === 'nightmare' || p.kind === 'cotton_candy'
@@ -1961,8 +1976,11 @@ function drawEffects(ctx, world, alpha) {
       const c = set.cell;
       const r = p.a !== undefined ? ((p.a * ROT_K + 16.5) | 0) & ROT_MASK : 0;
       const d = p.size * FLASH_K;
+      const side = p.wandHeading === undefined ? 0 : WITCH_WAND_REACH * witchScreenFacing(
+        Math.cos(p.wandHeading + rotation), Math.sin(p.wandHeading + rotation));
+      const lift = p.elevation || 0;
       ctx.drawImage(set.tex, r * c, ai * c, c, c,
-        p.x - d * 0.5, p.y - d * 0.5, d, d);
+        p.x + cos * side - sin * lift - d * 0.5, p.y - sin * side - cos * lift - d * 0.5, d, d);
     } else if (k === 'ember') {
       const s = 1 - p.life / p.max;
       if (s <= 0) continue;

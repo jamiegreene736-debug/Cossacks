@@ -33,14 +33,16 @@ import { ARTILLERY_ROLL_FRAMES, getMilitaryFrame } from './military-animation.js
 import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
 import { drawFortificationGroundShadows } from './gfx/fortification-shadows.js';
-import { drawHogwartsTrain, drawRailwayEntity } from './gfx/railways.js';
+import { drawRailwayEntity } from './gfx/railways.js';
+import { drawTrainGround, drawTrainVehicle } from './gfx/train.js';
 import {
   getVisibleSettlementLanterns, drawSettlementLantern, drawSettlementPaths, resetSettlementPathCache,
 } from './gfx/settlement-paths.js';
 import {
-  getWitchFlightFrame, getWitchFlightVisual, isBroomWitch,
+  getWitchFlightFrame, getWitchFlightVisual, isBroomWitch, unitElevation, witchViewDirection,
+  WITCH_FLIGHT_FRAME, WITCH_RIDER_CHEST,
 } from './witch-flight.js';
-import { STATION_CONSTRUCTOR_TYPE, STATION_TYPE, TRACK_TYPE } from './railways.js';
+import { getTrainCarriagePoses, STATION_CONSTRUCTOR_TYPE, STATION_TYPE, TRACK_TYPE } from './railways.js';
 import {
   chooseRenderDpr, circleIntersectsBounds, getVisibleWorldBounds,
 } from './render-performance.js';
@@ -639,11 +641,66 @@ function paintFallbackWomanCannon(g, nat, pose, side) {
   g.restore();
 }
 
+// Only the cool plum wool changes between orders. Preserve the luminance of
+// the painted folds and leave skin, gold braid, leather and broom straw warm.
+// Run once while baking a pose; a battle draws the finished sprite directly.
+function tintWitchRobe(g, type) {
+  if (type !== 'witch_duelist' && type !== 'broom_rider') return;
+  g.save();
+  g.resetTransform();
+  const frame = g.getImageData(0, 0, g.canvas.width, g.canvas.height);
+  const rgba = frame.data;
+  const rider = type === 'broom_rider';
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i + 3] < 16) continue;
+    const r = rgba[i], green = rgba[i + 1], b = rgba[i + 2];
+    const chroma = r - green;
+    if (chroma < 7 || green - b > 3 || r < b + 6 || r > 170) continue;
+    const wool = chroma * Math.min(1, (b - green + 4) / 7);
+    if (rider) {
+      rgba[i] = r - wool * 0.81;
+      rgba[i + 1] = green + wool * 0.28;
+      rgba[i + 2] = b + wool * 1.15;
+    } else {
+      rgba[i] = r + wool * 0.63;
+      rgba[i + 1] = green + wool * 0.13;
+      rgba[i + 2] = b + wool * 0.11;
+    }
+  }
+  g.putImageData(frame, 0, 0);
+  g.restore();
+}
+
+// Flex the trailing cape and broom twigs in two baked travel keyframes.
+// The rider's hips, hands, face and leading shaft stay on their authored pivot.
+function paintWitchFlutter(g, image, pose, anchor, phase) {
+  const { sourceX, sourceY, sourceW, sourceH, destX, destY, destW, destH } = pose;
+  const left = Math.max(0, Math.min(destW, anchor - 9 - destX));
+  const displacement = x => phase * 1.35 * (1 - x / (left || 1)) ** 1.55;
+  for (let band = 0; left > 0 && band < 5; band++) {
+    const start = left * band / 5, end = left * (band + 1) / 5;
+    const lo = displacement(start), hi = displacement(end);
+    g.save();
+    g.translate(destX + start, destY + lo);
+    g.transform(1, (hi - lo) / (end - start), 0, 1, 0, 0);
+    g.drawImage(image, sourceX + start / destW * sourceW, sourceY,
+      (end - start) / destW * sourceW, sourceH, 0, 0, end - start, destH);
+    g.restore();
+  }
+  if (left < destW) {
+    g.drawImage(image, sourceX + left / destW * sourceW, sourceY,
+      (destW - left) / destW * sourceW, sourceH, destX + left, destY, destW - left, destH);
+  }
+}
+
+const WITCH_POSE_COUNT = WITCH_BROOM_ART_SPEC.columns * WITCH_BROOM_ART_SPEC.rows;
+const WITCH_CLOTH_POSES = [WITCH_FLIGHT_FRAME.cruise, WITCH_FLIGHT_FRAME.bank];
+
 function buildFactionCharacterDefs(nationKey, side, nat) {
   const spec = FACTION_CHARACTER_ART_SPECS[nationKey];
   const image = spec ? getProductionArt(spec.key) : null;
   const broomImage = getProductionArt(WITCH_BROOM_ART_SPEC.key);
-  if (!spec || !image) return {};
+  if (!spec) return {};
   const defs = {};
   for (const [unitType, sourceRow] of Object.entries(spec.unitRows)) {
     const presentation = getFactionCharacterPresentation(unitType);
@@ -651,12 +708,18 @@ function buildFactionCharacterDefs(nationKey, side, nat) {
       worker, broomWitch, frame, w, h, ax, ay,
       productionDestW, productionDestH,
     } = presentation;
-    const sourceFrames = getFactionCharacterFrameSources(unitType, worker);
-    const flightFrameStart = broomWitch && broomImage ? sourceFrames.length : null;
-    const frames = sourceFrames.map(sourceFrame => ['idle', 0, null, sourceFrame]);
+    const flightFrameStart = broomWitch && broomImage ? 0 : null;
+    const frames = flightFrameStart === null
+      ? getFactionCharacterFrameSources(unitType, worker).map(column => ['idle', 0, null, column])
+      : Array.from({ length: WITCH_POSE_COUNT }, (_, index) =>
+        ['idle', 0, null, index % WITCH_BROOM_ART_SPEC.columns,
+          'witch-flight', Math.floor(index / WITCH_BROOM_ART_SPEC.columns)]);
     if (flightFrameStart !== null) {
-      for (let sourceFrame = 0; sourceFrame < WITCH_BROOM_ART_SPEC.columns; sourceFrame++) {
-        frames.push(['idle', 0, null, sourceFrame, 'witch-flight']);
+      for (const index of WITCH_CLOTH_POSES) {
+        for (const phase of [-1, 1]) {
+          frames.push(['flutter', phase, null, index % WITCH_BROOM_ART_SPEC.columns,
+            'witch-flight', Math.floor(index / WITCH_BROOM_ART_SPEC.columns)]);
+        }
       }
     }
     defs[unitType] = {
@@ -665,18 +728,16 @@ function buildFactionCharacterDefs(nationKey, side, nat) {
       military: !worker,
       baseRadiusX: frame.baseRadiusX,
       baseRadiusY: frame.baseRadiusY,
-      production: {
+      production: image ? {
         image, sourceW: spec.sourceW, sourceH: spec.sourceH, sourceRow,
         destW: productionDestW,
         destH: productionDestH,
-      },
+      } : null,
       flightProduction: flightFrameStart !== null ? {
-        image: broomImage,
+        key: WITCH_BROOM_ART_SPEC.key, image: broomImage,
         sourceW: WITCH_BROOM_ART_SPEC.sourceW,
         sourceH: WITCH_BROOM_ART_SPEC.sourceH,
         sourceRow: 0,
-        destW: 96,
-        destH: 72,
       } : null,
       frames,
       painter: worker
@@ -909,7 +970,7 @@ function buildNationSprites(nationKey, side = 0) {
       // Several logical frames intentionally refer to the same painting,
       // including civilian strides and themed characters. Share both facings.
       const bakeKey = production
-        ? [sourceKind, resolvedSourceFrame, resolvedSourceRowOffset, action, pose === 'roll' ? leg : 0].join('/')
+        ? [sourceKind, resolvedSourceFrame, resolvedSourceRowOffset, action, pose === 'roll' || pose === 'flutter' ? leg : 0].join('/')
         : null;
       const cached = bakedPoses.get(bakeKey);
       if (cached) {
@@ -920,17 +981,23 @@ function buildNationSprites(nationKey, side = 0) {
       const row = (production?.sourceRow ?? 0) + resolvedSourceRowOffset;
       const poseBounds = getRegisteredCharacterPose(production?.key, row, resolvedSourceFrame, def.ax, def.ay);
       const workerTool = type === 'villager' && action && sourceKind === 'default';
-      const box = characterBakeBox(def, poseBounds, workerTool);
+      const box = characterBakeBox(def, poseBounds, workerTool || pose === 'flutter');
       const [c, g] = frameCanvas(box.w, box.h);
       g.translate(-box.x, -box.y);
       if (production) {
-        if (sourceKind !== 'witch-flight') paintProductionFooting(g, def, side);
+        const onGround = sourceKind !== 'witch-flight'
+          || row === 2 || (row === 0 && resolvedSourceFrame === 0);
+        if (onGround) paintProductionFooting(g, def, side);
         g.imageSmoothingEnabled = true;
         g.imageSmoothingQuality = 'high';
         if (poseBounds) {
           const p = poseBounds;
-          g.drawImage(production.image, p.sourceX, p.sourceY, p.sourceW, p.sourceH,
-            p.destX, p.destY, p.destW, p.destH);
+          if (pose === 'flutter') {
+            paintWitchFlutter(g, production.image, p, def.ax, leg);
+          } else {
+            g.drawImage(production.image, p.sourceX, p.sourceY, p.sourceW, p.sourceH,
+              p.destX, p.destY, p.destW, p.destH);
+          }
           if (type === 'gun' && pose === 'roll') {
             paintArtilleryWheelPhase(g, production.image, row, p, leg, ARTILLERY_ROLL_FRAMES);
           }
@@ -970,6 +1037,7 @@ function buildNationSprites(nationKey, side = 0) {
         def.painter(g, pose, leg, action);
         if (sourceKind === 'combat') paintFallbackWorkerMusket(g, action, def.w, def.h);
       }
+      if (sourceKind === 'witch-flight') tintWitchRobe(g, type);
       right.push(c);
       const reflected = mirror(c);
       left.push(reflected);
@@ -983,7 +1051,7 @@ function buildNationSprites(nationKey, side = 0) {
     out[type] = {
       w: def.w, h: def.h, ax: def.ax, ay: def.ay,
       flightFrameStart: def.flightFrameStart,
-      paintedPoses: Boolean(def.production),
+      paintedPoses: Boolean(def.production || def.flightProduction),
       frames: [right, left],
     };
   }
@@ -1043,210 +1111,73 @@ function drawAnimatedCharacterFrame(context, image, sprite, motion) {
   context.restore();
 }
 
+const witchShadowStamps = new WeakMap();
+
+function witchShadowStamp(pose, sprite) {
+  const stamp = witchShadowStamps.get(pose);
+  if (stamp) return stamp;
+  // Flatten the registered hat, cloak and broom onto the terrain in the light
+  // direction. Bake the penumbra once per pose so a flock shares the same stamp.
+  const [mask, m] = frameCanvas(98, 28);
+  m.save();
+  m.transform(0.84, 0.035, -0.17, -0.17, 46, 11);
+  m.drawImage(pose, pose.worldLeft ?? -sprite.ax, pose.worldTop ?? -sprite.ay,
+    pose.width / SCALE, pose.height / SCALE);
+  m.restore();
+  m.globalCompositeOperation = 'source-in';
+  m.fillStyle = '#1c191a';
+  m.fillRect(0, 0, 98, 28);
+  const [soft, g] = frameCanvas(98, 28);
+  g.filter = `blur(${1.65 * SCALE}px)`;
+  g.drawImage(mask, 0, 0, 98, 28);
+  witchShadowStamps.set(pose, soft);
+  return soft;
+}
+
 function drawWitchFlightShadow(context, unit, alpha, viewRotation) {
   if (!isBroomWitch(unit)) return;
-  const visual = getWitchFlightVisual(unit, alpha);
-  if (visual.height <= 0.12) return;
+  const height = unitElevation(unit, alpha);
+  if (height <= 0.12) return;
+  const sprite = sprites[unit.side][unit.unitType];
+  const dir = witchViewDirection(unit, viewRotation).facing > 0 ? 0 : 1;
+  const frame = sprite.flightFrameStart == null ? 0 : sprite.flightFrameStart + getWitchFlightFrame(unit);
+  const stamp = witchShadowStamp(sprite.frames[dir][frame], sprite);
   const x = unit.px + (unit.x - unit.px) * alpha;
   const y = unit.py + (unit.y - unit.py) * alpha;
-  const heightRatio = Math.max(0, Math.min(1, visual.height / 26));
+  const lift = Math.min(1, height / 32);
   context.save();
-  context.translate(x + 4.5 + heightRatio * 3.2, y + 2.8 + heightRatio * 2.4);
+  context.translate(x, y);
   context.rotate(-viewRotation);
-  context.scale(1 - heightRatio * 0.18, 1 - heightRatio * 0.10);
-  const shadow = context.createRadialGradient(0, 0, 1, 0, 0, 32);
-  shadow.addColorStop(0, `rgba(16,18,28,${0.36 - heightRatio * 0.12})`);
-  shadow.addColorStop(0.45, `rgba(24,28,40,${0.20 - heightRatio * 0.07})`);
-  shadow.addColorStop(1, 'rgba(24,28,40,0)');
-  context.fillStyle = shadow;
-  context.beginPath();
-  context.ellipse(0, 0, 31, 6.4, 0.08, 0, Math.PI * 2);
-  context.fill();
-  context.globalAlpha = 0.36 + visual.speedRatio * 0.16;
-  context.strokeStyle = 'rgba(83, 68, 115, 0.42)';
-  context.lineWidth = 0.8;
-  context.beginPath();
-  context.ellipse(0, 0.2, 23, 4.4, 0.08, 0, Math.PI * 2);
-  context.stroke();
+  context.translate(lift * 5, lift * 2);
+  context.scale(1 + lift * 0.07, 1 + lift * 0.13);
+  context.globalAlpha = 0.45 - lift * 0.12;
+  context.drawImage(stamp, -46, -11, 98, 28);
   context.restore();
 }
 
-function drawWitchFlightAtmospherics(context, sprite, visual, visualFacing) {
-  if (!visual || visual.airborne <= 0.05) return;
-  const facing = visualFacing >= 0 ? 1 : -1;
-  const wakeAlpha = Math.max(0, Math.min(0.72, visual.trailAlpha || 0));
-  const wakeLength = Math.max(0, visual.trailLength || 0);
-  const wakeCurl = Math.max(-0.65, Math.min(0.65, visual.motion?.wakeCurl || 0));
-  const broomY = -sprite.ay + sprite.h * 0.66;
-  const trailX = -facing * (sprite.w * 0.28);
-  const glowX = facing * (sprite.w * 0.12);
+function drawWitchFlightAtmospherics(context, sprite, visual, direction, id) {
+  if (visual.airborne < 0.1 || visual.speedRatio < 0.12) return;
+  const { motion } = visual;
+  const bx = -direction.facing * sprite.w * 0.30 * motion.scaleX, by = -10 * motion.scaleY;
+  const cos = Math.cos(motion.rotation), sin = Math.sin(motion.rotation);
+  const tailX = motion.shiftX + bx * cos - by * sin;
+  const tailY = motion.shiftY + bx * sin + by * cos;
+  const length = visual.trailLength * 0.74;
+  const intensity = visual.speedRatio * visual.airborne;
   context.save();
   context.globalCompositeOperation = 'lighter';
-
-  if (wakeLength > 2 && wakeAlpha > 0.02) {
-    for (let band = 0; band < 3; band++) {
-      const t = band / 2;
-      const bandY = broomY + (band - 1) * 2.2;
-      const grad = context.createLinearGradient(
-        trailX - facing * wakeLength,
-        bandY,
-        trailX + facing * 12,
-        bandY,
-      );
-      grad.addColorStop(0, `rgba(67, 255, 214, 0)`);
-      grad.addColorStop(0.35, `rgba(80, 236, 223, ${wakeAlpha * (0.24 - t * 0.045)})`);
-      grad.addColorStop(0.72, `rgba(180, 90, 238, ${wakeAlpha * (0.18 - t * 0.03)})`);
-      grad.addColorStop(1, 'rgba(255, 248, 190, 0)');
-      context.strokeStyle = grad;
-      context.lineWidth = 1.15 - band * 0.18;
-      context.beginPath();
-      context.moveTo(trailX - facing * wakeLength, bandY + Math.sin(band) * 1.3);
-      context.bezierCurveTo(
-        trailX - facing * wakeLength * 0.56,
-        bandY - 4 + band * 1.8 + wakeCurl * 11,
-        trailX - facing * wakeLength * 0.18,
-        bandY + 3 - band - wakeCurl * 8,
-        trailX + facing * 9,
-        bandY,
-      );
-      context.stroke();
-    }
-  }
-
-  const glowRadius = 18 + visual.airborne * 7 + visual.castGlow * 10;
-  const glow = context.createRadialGradient(glowX, broomY - 1, 1, glowX, broomY - 1, glowRadius);
-  glow.addColorStop(0, `rgba(255, 246, 177, ${0.16 + visual.castGlow * 0.2})`);
-  glow.addColorStop(0.38, `rgba(92, 234, 205, ${0.09 + visual.speedRatio * 0.08})`);
-  glow.addColorStop(0.72, `rgba(132, 78, 188, ${0.06 + visual.castGlow * 0.08})`);
-  glow.addColorStop(1, 'rgba(132, 78, 188, 0)');
-  context.fillStyle = glow;
-  context.beginPath();
-  context.ellipse(glowX, broomY - 1, glowRadius * 1.2, glowRadius * 0.42, -facing * 0.12, 0, Math.PI * 2);
-  context.fill();
-
-  context.fillStyle = `rgba(240, 246, 176, ${0.18 + visual.castGlow * 0.24})`;
-  const moteCount = 4 + Math.round(visual.speedRatio * 3);
-  for (let index = 0; index < moteCount; index++) {
-    const seed = (index * 1.618 + visual.airborne * 3.1) % 1;
-    const mx = trailX - facing * (5 + seed * Math.max(8, wakeLength));
-    const my = broomY - 7 + Math.sin(seed * Math.PI * 2) * 8;
-    const radius = 0.45 + (index % 3) * 0.16;
+  // Motes shed from the bristles and linger in the air behind the actual course.
+  for (let i = 0; i < 6; i++) {
+    const age = (visual.time * 0.87 + id * 0.271 + i / 6) % 1;
+    const wind = Math.sin(age * 5 + i * 2.39) * age * 2.5;
+    const x = tailX - direction.x * length * age - direction.y * wind;
+    const y = tailY - direction.y * length * age + direction.x * wind - age * age * 3;
+    const fade = Math.sin(Math.PI * age) * (1 - age) * intensity;
+    context.fillStyle = i % 3 ? `rgba(201,196,250,${fade * 0.85})` : `rgba(255,219,156,${fade})`;
     context.beginPath();
-    context.arc(mx, my, radius, 0, Math.PI * 2);
+    context.arc(x, y, 0.55 + fade * 0.65, 0, Math.PI * 2);
     context.fill();
   }
-  context.restore();
-}
-
-function drawWitchFlightDetailOverlay(context, sprite, visual, visualFacing) {
-  if (!visual || visual.airborne <= 0.08) return;
-  const facing = visualFacing >= 0 ? 1 : -1;
-  const alpha = Math.max(0, Math.min(0.98, visual.silhouetteAlpha || 0));
-  if (alpha <= 0.03) return;
-  const broomY = -sprite.ay + sprite.h * 0.66;
-  const motion = visual.motion;
-  const pitch = Math.max(-0.22, Math.min(0.24, motion.broomPitch || 0));
-  const flutter = Math.max(-1, Math.min(1, motion.robeFlutter || 0));
-  const noseLift = pitch * 16;
-
-  context.save();
-  context.translate(motion.shiftX, motion.shiftY);
-  context.rotate(motion.rotation);
-  context.scale(motion.scaleX, motion.scaleY);
-  context.lineCap = 'round';
-  context.lineJoin = 'round';
-  context.scale(1.22, 1.22);
-
-  context.globalAlpha = alpha * 0.96;
-  context.strokeStyle = 'rgba(12, 10, 16, 0.92)';
-  context.lineWidth = 7.8;
-  context.beginPath();
-  context.moveTo(-facing * 35, broomY + 2 + noseLift * 0.35);
-  context.bezierCurveTo(
-    -facing * 13, broomY - 3 + noseLift * 0.1,
-    facing * 11, broomY - 4 - noseLift * 0.22,
-    facing * 35, broomY - 8 - noseLift,
-  );
-  context.stroke();
-
-  const broomGlow = context.createLinearGradient(-facing * 34, broomY, facing * 36, broomY - 9);
-  broomGlow.addColorStop(0, `rgba(88, 54, 31, ${0.42 * alpha})`);
-  broomGlow.addColorStop(0.55, `rgba(188, 138, 65, ${0.78 * alpha})`);
-  broomGlow.addColorStop(1, `rgba(248, 213, 119, ${0.68 * alpha})`);
-  context.globalAlpha = 1;
-  context.strokeStyle = broomGlow;
-  context.lineWidth = 2.65;
-  context.beginPath();
-  context.moveTo(-facing * 35, broomY + 2 + noseLift * 0.35);
-  context.bezierCurveTo(
-    -facing * 13, broomY - 3 + noseLift * 0.1,
-    facing * 11, broomY - 4 - noseLift * 0.22,
-    facing * 35, broomY - 8 - noseLift,
-  );
-  context.stroke();
-
-  context.globalAlpha = alpha;
-  context.strokeStyle = 'rgba(116, 78, 42, 0.75)';
-  context.lineWidth = 1.15;
-  for (let strand = -2; strand <= 2; strand++) {
-    context.beginPath();
-    context.moveTo(-facing * (35 + Math.abs(strand) * 1.4), broomY + strand * 1.7 + noseLift * 0.35);
-    context.lineTo(-facing * (47 + Math.abs(strand) * 1.8), broomY + 2 + strand * 2.9 + flutter * 2.1);
-    context.stroke();
-  }
-
-  const cloak = context.createLinearGradient(-facing * 18, broomY - 32, facing * 23, broomY - 5);
-  cloak.addColorStop(0, `rgba(10, 10, 16, ${alpha})`);
-  cloak.addColorStop(0.55, `rgba(26, 22, 42, ${alpha})`);
-  cloak.addColorStop(1, `rgba(76, 35, 91, ${0.9 * alpha})`);
-  context.fillStyle = cloak;
-  context.strokeStyle = `rgba(219, 198, 139, ${0.28 * alpha})`;
-  context.lineWidth = 1;
-  context.beginPath();
-  context.moveTo(facing * 14, broomY - 34 - pitch * 5);
-  context.bezierCurveTo(
-    facing * 5, broomY - 37 - pitch * 4,
-    -facing * (11 + flutter * 1.4), broomY - 31 + flutter * 2,
-    -facing * (25 + flutter * 4.5), broomY - 17 + flutter * 3.2,
-  );
-  context.bezierCurveTo(
-    -facing * (13 + flutter * 2), broomY - 9 + flutter * 1.7,
-    facing * 7, broomY - 8 - pitch * 2,
-    facing * 22, broomY - 15 - pitch * 5,
-  );
-  context.bezierCurveTo(facing * 25, broomY - 24 - pitch * 6, facing * 21, broomY - 31 - pitch * 6, facing * 14, broomY - 34 - pitch * 5);
-  context.fill();
-  context.stroke();
-
-  context.fillStyle = `rgba(20, 18, 25, ${alpha})`;
-  context.strokeStyle = `rgba(202, 176, 116, ${0.36 * alpha})`;
-  context.beginPath();
-  context.ellipse(facing * 12, broomY - 31, 7.2, 8.6, -facing * 0.14, 0, Math.PI * 2);
-  context.fill();
-  context.stroke();
-
-  context.fillStyle = `rgba(22, 19, 31, ${alpha})`;
-  context.strokeStyle = `rgba(187, 156, 94, ${0.34 * alpha})`;
-  context.beginPath();
-  context.moveTo(facing * 4, broomY - 38);
-  context.lineTo(facing * 13, broomY - 56);
-  context.lineTo(facing * 22, broomY - 38);
-  context.quadraticCurveTo(facing * 13, broomY - 34, facing * 4, broomY - 38);
-  context.fill();
-  context.stroke();
-
-  context.fillStyle = `rgba(245, 220, 138, ${0.58 * alpha})`;
-  context.beginPath();
-  context.ellipse(facing * 17.5, broomY - 33.5, 1.55, 1.1, -facing * 0.2, 0, Math.PI * 2);
-  context.fill();
-
-  context.strokeStyle = `rgba(101, 234, 210, ${0.22 * alpha + visual.castGlow * 0.24})`;
-  context.lineWidth = 0.9;
-  context.beginPath();
-  context.moveTo(-facing * 15, broomY - 14);
-  context.bezierCurveTo(-facing * 7, broomY - 19, facing * 10, broomY - 19, facing * 25, broomY - 26);
-  context.stroke();
-
   context.restore();
 }
 
@@ -1336,6 +1267,32 @@ function drawResourceHover(target, zoom, kind = 'resource') {
   ctx.restore();
 }
 
+function drawWitchTarget(unit, alpha, rotation, zoom) {
+  if (!unit.alive) return;
+  const lift = unitElevation(unit, alpha), motion = getWitchFlightVisual(unit, alpha).motion;
+  ctx.save();
+  ctx.translate(unit.px + (unit.x - unit.px) * alpha - Math.sin(rotation) * lift,
+    unit.py + (unit.y - unit.py) * alpha - Math.cos(rotation) * lift);
+  ctx.rotate(-rotation);
+  ctx.translate(motion.shiftX, motion.shiftY);
+  ctx.rotate(motion.rotation);
+  ctx.scale(motion.scaleX, motion.scaleY);
+  ctx.translate(0, -WITCH_RIDER_CHEST);
+  ctx.beginPath();
+  for (const side of [-1, 1]) for (const end of [-1, 1]) {
+    ctx.moveTo(side * 11, end * 21);
+    ctx.lineTo(side * 17, end * 21);
+    ctx.lineTo(side * 17, end * 15);
+  }
+  ctx.lineWidth = 3 / zoom;
+  ctx.strokeStyle = 'rgba(46,20,24,.8)';
+  ctx.stroke();
+  ctx.lineWidth = 1.4 / zoom;
+  ctx.strokeStyle = '#ffd1c7';
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawMovePreview(preview, zoom, time) {
   if (!preview) return;
   const s = 1 / Math.max(0.62, Math.min(1.45, zoom));
@@ -1393,16 +1350,17 @@ function queueSceneItem(kind, entity, depth, support = null) {
 function drawUnit(u, alpha, rotation, hoverKind) {
   const unitType = u.unitType || u.type;
   const sp = sprites[u.side][unitType];
-  const wallElevation = u.wallElevation || 0;
-  // Elevation is screen-vertical, not map-north. Counter-rotate the lift into
-  // world space so troops remain on the firing walk in every camera view.
-  const ix = u.px + (u.x - u.px) * alpha - Math.sin(rotation) * wallElevation;
+  const elevation = unitElevation(u, alpha);
+  const ix = u.px + (u.x - u.px) * alpha - Math.sin(rotation) * elevation;
+  const iy = u.py + (u.y - u.py) * alpha - Math.cos(rotation) * elevation;
   const witchVisual = isBroomWitch(u) ? getWitchFlightVisual(u, alpha) : null;
-  const iy = u.py + (u.y - u.py) * alpha
-    - Math.cos(rotation) * wallElevation - (witchVisual?.height || 0);
   let frame;
-  if (witchVisual && sp.flightFrameStart !== null) {
-    frame = sp.flightFrameStart + getWitchFlightFrame(u);
+  if (witchVisual && Number.isInteger(sp.flightFrameStart)) {
+    const pose = getWitchFlightFrame(u);
+    const clothPose = WITCH_CLOTH_POSES.indexOf(pose);
+    const flutter = witchVisual.robeFlutter;
+    frame = sp.flightFrameStart + (clothPose >= 0 && Math.abs(flutter) > 0.4
+      ? WITCH_POSE_COUNT + 2 * clothPose + (flutter > 0 ? 1 : 0) : pose);
   } else if (unitType === 'woman_villager') {
     frame = getWomanVillagerFrame(u, hoverKind === 'attack' && u.selected);
   } else if (u.type === 'villager') {
@@ -1412,26 +1370,15 @@ function drawUnit(u, alpha, rotation, hoverKind) {
   }
   const rearView = viewMirrorsHorizontalFacing(rotation);
   const facingValue = u.moving && Number.isFinite(u.visualFacing) ? u.visualFacing : u.facing;
-  const dir = (facingValue >= 0) !== rearView ? 0 : 1;
-  const visualFacing = dir === 0 ? 1 : -1;
+  const flightDirection = witchVisual && witchViewDirection(u, rotation);
+  const visualFacing = flightDirection?.facing ?? ((facingValue >= 0) !== rearView ? 1 : -1);
+  const dir = visualFacing > 0 ? 0 : 1;
   ctx.save();
   ctx.translate(ix, iy);
   ctx.rotate(-rotation);
-  if (witchVisual) drawWitchFlightAtmospherics(ctx, sp, witchVisual, visualFacing);
-  if (witchVisual && witchVisual.airborne > 0.12) {
-    ctx.save();
-    ctx.globalAlpha = 0.16 + witchVisual.speedRatio * 0.05;
-    drawAnimatedCharacterFrame(ctx, sp.frames[dir][frame], sp, witchVisual.motion);
-    ctx.restore();
-    drawWitchFlightDetailOverlay(ctx, sp, witchVisual, visualFacing);
-  } else {
-    drawAnimatedCharacterFrame(
-      ctx,
-      sp.frames[dir][frame],
-      sp,
-      witchVisual?.motion || getCharacterMotion(u, visualFacing),
-    );
-  }
+  if (witchVisual) drawWitchFlightAtmospherics(ctx, sp, witchVisual, flightDirection, u.id);
+  drawAnimatedCharacterFrame(ctx, sp.frames[dir][frame], sp,
+    witchVisual?.motion || getCharacterMotion(u, visualFacing));
   drawThrowingTorch(u, 0, 0, visualFacing);
   drawStarWarsEnergyBlade(u, visualFacing);
   ctx.restore();
@@ -1556,8 +1503,11 @@ export function draw(
     }
   }
   for (const train of world.trains || []) {
-    if (circleIntersectsBounds(train, visibleWorld, 180)) {
-      queueSceneItem('train', train, depthAt(train.x, train.y));
+    if (!circleIntersectsBounds(train, visibleWorld, 255)) continue;
+    const poses = getTrainCarriagePoses(world, train);
+    drawTrainGround(ctx, poses, rotation);
+    for (const pose of poses) {
+      queueSceneItem('trainCar', pose, depthAt(pose.x, pose.y), train);
     }
   }
   for (const model of world.printedModels || []) {
@@ -1609,20 +1559,22 @@ export function draw(
         if (support && isFortificationType(support.type)) drawRampartCover(entity, support, alpha);
         break;
       case 'building':
-        if (RAILWAY_BUILDING_TYPES.has(entity.type)) drawRailwayEntity(ctx, entity, world.time);
+        if (RAILWAY_BUILDING_TYPES.has(entity.type)) drawRailwayEntity(ctx, entity, world.time, rotation);
         else drawBuilding(entity, world);
         break;
       case 'resource': drawResourceNode(entity); break;
       case 'terrainTree': drawTerrainTree(ctx, entity, rotation); break;
       case 'lantern': drawSettlementLantern(ctx, entity, world.time, rotation); break;
       case 'crop': drawFarmForeground(entity); break;
-      case 'train': drawHogwartsTrain(ctx, entity, world.time); break;
+      case 'trainCar': drawTrainVehicle(ctx, entity, support, world.time, rotation); break;
       case 'model': drawPrintedModel(ctx, entity, world.time); break;
       case 'collapse': drawBuildingCollapse(entity, world.time); break;
     }
   }
 
-  drawResourceHover(resourceHover, z, hoverKind);
+  const witchTarget = hoverKind === 'attack' && isBroomWitch(resourceHover) ? resourceHover
+    : movePreview?.kind === 'attack' && isBroomWitch(movePreview.target) ? movePreview.target : null;
+  if (resourceHover !== witchTarget) drawResourceHover(resourceHover, z, hoverKind);
 
   if (placementPreview) {
     const def = BUILDING_TYPES[placementPreview.type];
@@ -1729,7 +1681,8 @@ export function draw(
     }
   }
 
-  drawMovePreview(movePreview, z, world.time);
+  if (witchTarget) drawWitchTarget(witchTarget, alpha, rotation, z);
+  else drawMovePreview(movePreview, z, world.time);
   drawOrderFlags(ctx, world);
 
   drawBuildingFires(ctx, world);

@@ -10,7 +10,7 @@ import {
 } from '../js/economy.js';
 import {
   STATION_CONSTRUCTOR_TYPE, STATION_TYPE, TRACK_LENGTH, TRACK_TYPE,
-  trackEndpoints,
+  getTrainCarriagePoses, stepTrains, trackEndpoints, validateTrackPlacement,
 } from '../js/railways.js';
 import {
   RAILWAY_AI_CONFIG, RAILWAY_AI_STATES,
@@ -321,4 +321,54 @@ test('railway AI commander state survives save and resume', () => {
   assert.equal(restored.railway.state, RAILWAY_AI_STATES.INSPECT_STATION);
   assert.deepEqual(restored.railway.inspectedStationIds, [station.id]);
   assert.equal(restored.railway.nextTrackAt, 123);
+});
+
+function rail(id, x, y, rotation = 0) {
+  return { id, type: TRACK_TYPE, side: 0, x, y, rotation, alive: true, complete: true };
+}
+
+test('both outer endpoints accept extensions and a reversed duplicate is rejected', () => {
+  const world = { buildings: [rail(1, 600, 600)] };
+  assert.equal(validateTrackPlacement(world, 0, 504, 600).x, 504);
+  assert.equal(validateTrackPlacement(world, 0, 696, 600).x, 696);
+  assert.equal(validateTrackPlacement(world, 0, 600, 600, { rotation: Math.PI }).ok, false);
+  const corner = validateTrackPlacement(world, 0, 552, 552, { rotation: Math.PI / 2 });
+  assert.equal(corner.ok, true);
+  assert.equal(corner.x, 552);
+  assert.equal(corner.y, 552);
+});
+
+test('a coach spanning a right angle keeps its bogies on both rails at the modeled wheelbase', () => {
+  const world = { buildings: [rail(1, -48, 0), rail(2, 0, 48, -Math.PI / 2)] };
+  const train = { trackId: 2, trackDirection: -1, previousTrackId: 1, progress: 0,
+    x: 0, y: 0, rotation: Math.PI / 2, carriages: [{ role: 'coach', offset: 0 }] };
+  const [pose] = getTrainCarriagePoses(world, train);
+  assert.ok(Math.abs(pose.rearBogie.y) < 1e-5 && pose.rearBogie.x < 0);
+  assert.ok(Math.abs(pose.frontBogie.x) < 1e-5 && pose.frontBogie.y > 0);
+  assert.ok(Math.abs(Math.hypot(pose.frontBogie.x - pose.rearBogie.x, pose.frontBogie.y - pose.rearBogie.y) - 47) < 0.05);
+  assert.ok(Math.abs(pose.rotation - Math.PI / 4) < 0.001);
+  const [standalone] = getTrainCarriagePoses(null, train);
+  assert.equal(standalone.x, 0);
+  assert.equal(standalone.y, 0);
+  assert.ok(Math.abs(standalone.frontCoupler.y - 36.5) < 1e-6);
+});
+
+test('a train follows reversed track, waits with its buffers over rail and resumes after extension', () => {
+  const track = rail(1, 48, 0), reversed = rail(2, 144, 0, Math.PI);
+  const train = { trackId: 1, progress: 0, x: 0, y: 0, rotation: 0, carriages: [{ role: 'coach', offset: 0 }] };
+  const world = { buildings: [track, reversed], trains: [train] };
+  for (let i = 0; i < 400; i++) stepTrains(world, 1 / 30);
+  assert.equal(train.trackId, 2);
+  assert.equal(train.trackDirection, -1);
+  assert.deepEqual(train.railHistory, [1]);
+  assert.ok(train.paused && train.awaitingTrack);
+  assert.equal(train.visualSpeed, 0);
+  assert.ok(Math.abs(getTrainCarriagePoses(world, train)[0].frontCoupler.x - 192) < 0.001);
+  const distance = train.distanceTravelled;
+  stepTrains(world, 1);
+  assert.equal(train.distanceTravelled, distance);
+  world.buildings.push(rail(3, 240, 0));
+  for (let i = 0; i < 40; i++) stepTrains(world, 1 / 30);
+  assert.equal(train.paused, false);
+  assert.ok(train.distanceTravelled > distance && train.visualSpeed > 0);
 });

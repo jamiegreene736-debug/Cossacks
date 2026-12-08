@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 
+import { applyAttackOrder } from '../js/formations.js';
+import { OPENING_PEACE_SECONDS } from '../js/truce.js';
 import { Commander } from '../js/ai.js';
 import { WITCH_BROOM_ART_SPEC } from '../js/gfx/art-assets.js';
 import { createGameSnapshot, restoreGameSnapshot } from '../js/savegame.js';
@@ -9,7 +11,8 @@ import { createWorld, spawnUnit, step } from '../js/sim.js';
 import {
   WITCH_BANK_LIMIT, WITCH_FLIGHT_FRAME, WITCH_FLIGHT_HEIGHT,
   getWitchFlightFrame, getWitchFlightVisual, isBroomWitch, isWitchGrounded,
-  moveBroomWitch, smoothDamp, stepWitchFlight,
+  moveBroomWitch, smoothDamp, stepWitchFlight, unitElevation, witchViewDirection,
+  WITCH_RIDER_CHEST, WITCH_WAND_HEIGHT,
 } from '../js/witch-flight.js';
 
 function factionWorld() {
@@ -251,10 +254,80 @@ test('legacy witch saves receive safe grounded flight defaults', () => {
   assert.equal(restored.flightState, 'grounded');
 });
 
-test('the broom atlas contains eight substantial high-resolution production cells', async () => {
-  assert.equal(WITCH_BROOM_ART_SPEC.columns, 8);
-  assert.equal(WITCH_BROOM_ART_SPEC.sourceW, 272);
-  assert.equal(WITCH_BROOM_ART_SPEC.sourceH, 724);
-  const asset = await stat(new URL('../assets/units/witch-broom-flight.webp', import.meta.url));
-  assert.ok(asset.size > 150_000);
+test('the registered witch atlas contains an isolated cell for every flight and work pose', async () => {
+  const spec = WITCH_BROOM_ART_SPEC;
+  assert.equal(spec.columns * spec.rows, Object.keys(WITCH_FLIGHT_FRAME).length);
+  const asset = await readFile(new URL('../assets/units/witch-broom-flight.webp', import.meta.url));
+  assert.equal(asset.toString('ascii', 12, 16), 'VP8L');
+  const size = asset.readUInt32LE(21);
+  assert.equal((size & 0x3fff) + 1, spec.sourceW * spec.columns);
+  assert.equal(((size >>> 14) & 0x3fff) + 1, spec.sourceH * spec.rows);
+  const { getRegisteredCharacterPose } = await import('../js/gfx/character-registration.js');
+  for (const frame of Object.values(WITCH_FLIGHT_FRAME)) {
+    const col = frame % spec.columns, row = Math.floor(frame / spec.columns);
+    const pose = getRegisteredCharacterPose(spec.key, row, col, 48, 65);
+    assert.ok(pose.sourceX >= col * spec.sourceW && pose.sourceX + pose.sourceW <= (col + 1) * spec.sourceW);
+    assert.ok(pose.sourceY >= row * spec.sourceH && pose.sourceY + pose.sourceH <= (row + 1) * spec.sourceH);
+    assert.ok(pose.destW > 25 && pose.destH > 29);
+  }
+});
+
+test('a grounded witch alternates gathering and repair gestures without mounting the broom', () => {
+  const unit = { unitType: 'witch_worker', flightState: 'grounded', state: 'work', flightTime: 0, workAction: 'mine' };
+  assert.equal(getWitchFlightFrame(unit), WITCH_FLIGHT_FRAME.gatherReach);
+  unit.flightTime = 0.61;
+  assert.equal(getWitchFlightFrame(unit), WITCH_FLIGHT_FRAME.gatherLift);
+  unit.workAction = 'build';
+  assert.equal(getWitchFlightFrame(unit), WITCH_FLIGHT_FRAME.craftCast);
+  unit.flightTime = 1.2;
+  assert.equal(getWitchFlightFrame(unit), WITCH_FLIGHT_FRAME.craftReady);
+  unit.flightState = 'land';
+  assert.equal(getWitchFlightFrame(unit), WITCH_FLIGHT_FRAME.land);
+});
+
+test('flight headings, spell aim and visual altitude survive each camera turn', () => {
+  const witch = { unitType: 'witch_worker', x: 30, y: 60, flightVx: 40, flightVy: 30,
+    pFlightHeight: 12, flightHeight: 28, wallElevation: 6, facing: 1 };
+  assert.equal(unitElevation(witch, 0.25), 22);
+  const expected = [1, -1, -1, 1];
+  for (let turn = 0; turn < 4; turn++) {
+    const rotation = turn * Math.PI / 2;
+    witch.fireT = 0;
+    const dir = witchViewDirection(witch, rotation);
+    assert.equal(dir.facing, expected[turn]);
+    assert.ok(Math.abs(Math.hypot(dir.x, dir.y) - 1) < 1e-8);
+    witch.fireT = 0.2;
+    witch.target = { alive: true, x: -10, y: 30 };
+    assert.equal(witchViewDirection(witch, rotation).facing, -expected[turn]);
+  }
+});
+
+test('a spell reaches a moving airborne rider and its splash uses her ground position', () => {
+  const world = factionWorld();
+  world.time = OPENING_PEACE_SECONDS;
+  const caster = spawnUnit(world, 2, 'witch_worker', 1600, 2200);
+  const target = spawnUnit(world, 1, 'broom_rider', 1710, 2200);
+  Object.assign(caster, { flightHeight: 28, reload: 0, acc: 4 });
+  Object.assign(target, { flightHeight: 28, reload: 90 });
+  applyAttackOrder([caster], target);
+  step(world, 1 / 30);
+  const shot = world.projectiles.find(p => p.attackerId === caster.id);
+  assert.ok(shot);
+  assert.equal(shot.sy, 2200);
+  assert.ok(Math.abs(shot.sourceElevation - 28 - WITCH_WAND_HEIGHT) < 1);
+  assert.ok(Math.abs(shot.targetElevation - 28 - WITCH_RIDER_CHEST) < 1);
+  shot.hit = true;
+  shot.splash = 24;
+  target.x += 18;
+  const neighbor = spawnUnit(world, 1, 'musk', target.x + 11, target.y);
+  const distant = spawnUnit(world, 1, 'musk', target.x, target.y - 52);
+  const hp = target.hp;
+  step(world, 1 / 30);
+  assert.equal(shot.tx, target.x);
+  assert.equal(shot.ty, target.y);
+  assert.equal(shot.targetElevation, unitElevation(target) + WITCH_RIDER_CHEST);
+  for (let i = 0; i < 26 && world.projectiles.includes(shot); i++) step(world, 1 / 30);
+  assert.ok(target.hp < hp);
+  assert.ok(neighbor.hp < neighbor.maxHp);
+  assert.equal(distant.hp, distant.maxHp);
 });

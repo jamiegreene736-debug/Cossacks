@@ -394,7 +394,7 @@ function setupLocalHogwartsStationPreview(activeWorld) {
     activeWorld.buildings.push(track);
   }
 
-  selectEntitiesById(generated?.station ? [generated.station.id] : []);
+  selectEntitiesById(activeWorld, generated?.station ? [generated.station.id] : []);
   camera.x = 1360;
   camera.y = 1510;
   camera.zoom = 1.25;

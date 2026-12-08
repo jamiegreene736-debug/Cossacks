@@ -64,8 +64,8 @@ const FACTION_CHARACTER_ART_SPECS = Object.freeze({
 });
 
 const WITCH_BROOM_ART_SPEC = Object.freeze({
-  key: 'witchBroomFlight', file: 'witch-broom-flight.webp', columns: 8, rows: 1,
-  sourceW: 272, sourceH: 724,
+  key: 'witchBroomFlight', file: 'witch-broom-flight.webp', columns: 4, rows: 3,
+  sourceW: 640, sourceH: 432,
 });
 
 const WALK_ART_SPECS = Object.freeze({
@@ -251,6 +251,9 @@ const ART_URLS = Object.freeze({
   englishWomanVillager: new URL('../../assets/units/english-woman-villager.webp', import.meta.url).href,
   ottomanWomanVillager: new URL('../../assets/units/ottoman-woman-villager.webp', import.meta.url).href,
   womanVillagerCannon: new URL('../../assets/units/woman-villager-cannon.webp', import.meta.url).href,
+  hogwartsLocomotive: new URL('../../assets/railway/hogwarts-locomotive.webp', import.meta.url).href,
+  hogwartsPassengerCoach: new URL('../../assets/railway/passenger-coach.webp', import.meta.url).href,
+  hogwartsCoalTender: new URL('../../assets/railway/coal-tender.webp', import.meta.url).href,
   hogwartsMagic: new URL('../../assets/units/hogwarts-magic.webp', import.meta.url).href,
   witchBroomFlight: new URL('../../assets/units/witch-broom-flight.webp', import.meta.url).href,
   starwarsCitizens: new URL('../../assets/units/starwars-citizens.webp', import.meta.url).href,

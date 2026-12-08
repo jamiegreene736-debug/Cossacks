@@ -21,6 +21,7 @@ import {
   readThreeFingerViewGesture, readTrackpadViewGesture,
 } from './view-gesture.js';
 import { clampCameraZoom } from './camera.js';
+import { getWitchFlightVisual, isBroomWitch, unitElevation, WITCH_RIDER_CHEST } from './witch-flight.js';
 import { areHostileSides, isPlayerTeam } from './teams.js';
 
 let getWorld = () => null;
@@ -320,16 +321,39 @@ function visibleWallAt(world, x, y, side) {
   return best;
 }
 
-export function findPlayerSelectableEntityAt(world, x, y) {
+function elevatedUnitAt(world, x, y) {
   const sin = Math.sin(camera.rotation || 0), cos = Math.cos(camera.rotation || 0);
-  let defender = null, nearest = Infinity;
+  let best = null, bestDistance = Infinity;
   for (const unit of world.units) {
-    if (!unit.wallElevation || !canPlayerSelectEntity(world, unit)) continue;
-    const lift = unit.wallElevation + 5;
-    const distance = Math.hypot(unit.x - sin * lift - x, unit.y - cos * lift - y);
-    if (distance < unit.radius + 7 && distance < nearest) { defender = unit; nearest = distance; }
+    if (!unit.alive) continue;
+    const witch = isBroomWitch(unit);
+    if (!witch && !unit.wallElevation) continue;
+    const dx = x - unit.x, dy = y - unit.y;
+    let across = dx * cos - dy * sin;
+    let down = dx * sin + dy * cos + unitElevation(unit);
+    if (witch) {
+      if (Math.abs(across) > 48 || Math.abs(down + WITCH_RIDER_CHEST) > 44) continue;
+      const { motion } = getWitchFlightVisual(unit);
+      const bx = across - motion.shiftX, by = down - motion.shiftY;
+      const bankCos = Math.cos(motion.rotation), bankSin = Math.sin(motion.rotation);
+      across = (bankCos * bx + bankSin * by) / motion.scaleX;
+      down = (-bankSin * bx + bankCos * by) / motion.scaleY + WITCH_RIDER_CHEST;
+    } else {
+      down += 5;
+    }
+    const radius = unit.radius + 7;
+    const distance = (across / (witch ? 15 : radius)) ** 2 + (down / (witch ? 21 : radius)) ** 2;
+    if (distance <= 1 && distance < bestDistance) { best = unit; bestDistance = distance; }
   }
-  const entity = defender || visibleWallAt(world, x, y) || findEntityAt(world, x, y);
+  return best;
+}
+
+function visibleEntityAt(world, x, y) {
+  return elevatedUnitAt(world, x, y) || visibleWallAt(world, x, y) || findEntityAt(world, x, y);
+}
+
+export function findPlayerSelectableEntityAt(world, x, y) {
+  const entity = visibleEntityAt(world, x, y);
   return canPlayerSelectEntity(world, entity) ? entity : null;
 }
 
@@ -393,8 +417,20 @@ function finishSelect(additive) {
   } else {
     const left = Math.min(start.x, end.x), right = Math.max(start.x, end.x);
     const top = Math.min(start.y, end.y), bottom = Math.max(start.y, end.y);
-    picked = world.units.filter(unit => unit.alive && unit.side === controlledSide
-      && unit.x >= left && unit.x <= right && unit.y >= top && unit.y <= bottom);
+    const sin = Math.sin(camera.rotation || 0), cos = Math.cos(camera.rotation || 0);
+    picked = world.units.filter(unit => {
+      if (!unit.alive || unit.side !== controlledSide) return false;
+      let lift = unitElevation(unit), across = 0;
+      if (isBroomWitch(unit)) {
+        const { motion } = getWitchFlightVisual(unit);
+        const chest = WITCH_RIDER_CHEST * motion.scaleY;
+        lift += Math.cos(motion.rotation) * chest - motion.shiftY;
+        across = Math.sin(motion.rotation) * chest + motion.shiftX;
+      }
+      const x = unit.x + cos * across - sin * lift;
+      const y = unit.y - sin * across - cos * lift;
+      return x >= left && x <= right && y >= top && y <= bottom;
+    });
   }
   if (additive) picked = getSelection().concat(picked.filter(entity => !entity.selected));
   setSelection(picked);
@@ -416,7 +452,7 @@ function issueOrder(screenX, screenY) {
   const selectedBuildings = selected.filter(entity => entity.entityKind === 'building'
     && entity.side === controlledSide);
 
-  const enemy = findEntityAt(world, point.x, point.y, 1);
+  const enemy = visibleEntityAt(world, point.x, point.y);
   if (enemy && attackUnits(world, units, enemy)) return;
 
   const ownEntity = visibleWallAt(world, point.x, point.y, controlledSide)
@@ -637,7 +673,7 @@ export function issuePrimaryUnitCommand(world, selected, x, y, formation = 'line
   const units = selected.filter(entity => entity.alive && entity.side === side
     && entity.entityKind !== 'building');
   if (!world || units.length === 0) return false;
-  const enemy = findEntityAt(world, x, y);
+  const enemy = visibleEntityAt(world, x, y);
   if (enemy && !areHostileSides(world, units[0].side, enemy.side)) return false;
   if (enemy) return attackUnits(world, units, enemy);
   if (!isOpenGroundMoveTarget(world, x, y)) return false;
@@ -649,6 +685,7 @@ function hoverableWorkerTargetAt(screenX, screenY) {
   const workers = getSelection().filter(entity => entity.type === 'villager');
   if (!world || placement || workers.length === 0) return null;
   const point = screenToWorld(screenX, screenY);
+  if (elevatedUnitAt(world, point.x, point.y)) return null;
   const construction = findEntityAt(world, point.x, point.y, controlledSide);
   if (construction?.entityKind === 'building' && !construction.complete) return construction;
   if (isRepairableBuilding(construction, workers[0].side)) return construction;
@@ -671,7 +708,7 @@ export function getVillagerAttackTargetAt(world, selected, x, y) {
   if (!world || isPeaceTime(world) || workers.length === 0) return null;
   const side = workers[0].side;
   if (workers.some(worker => worker.side !== side)) return null;
-  const target = findEntityAt(world, x, y);
+  const target = visibleEntityAt(world, x, y);
   return target?.alive && areHostileSides(world, side, target.side) ? target : null;
 }
 
@@ -709,10 +746,10 @@ function updateResourceHover(screenX, screenY) {
     && entity.entityKind !== 'building');
   const point = !target && hasMobileSelection
     ? screenToWorld(screenX, screenY) : null;
-  const enemy = point ? findEntityAt(getWorld(), point.x, point.y) : null;
+  const enemy = point ? visibleEntityAt(getWorld(), point.x, point.y) : null;
   const hostileEnemy = enemy && areHostileSides(getWorld(), controlledSide, enemy.side) ? enemy : null;
   movePreview = hostileEnemy
-    ? { kind: 'attack', x: hostileEnemy.x, y: hostileEnemy.y, radius: hostileEnemy.radius }
+    ? { kind: 'attack', x: hostileEnemy.x, y: hostileEnemy.y, radius: hostileEnemy.radius, target: hostileEnemy }
     : point && isOpenGroundMoveTarget(getWorld(), point.x, point.y)
       ? { kind: 'move', x: point.x, y: point.y }
       : null;
