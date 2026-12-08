@@ -1,5 +1,5 @@
 import { BUILDING_TYPES, WORLD } from '../config.js';
-import { getBuildingPresentation } from './buildings.js';
+import { drawBuildingCourtyard, getBuildingPresentation } from './buildings.js';
 
 const PATHABLE_TYPES = new Set(Object.keys(BUILDING_TYPES).filter(type => (
   type !== 'farm'
@@ -11,7 +11,7 @@ const PATHABLE_TYPES = new Set(Object.keys(BUILDING_TYPES).filter(type => (
   && !type.startsWith('hogwarts_station')
 )));
 const MIN_PATH_RADIUS = 42;
-const BASE_PATH_WIDTH = 46;
+const BASE_PATH_WIDTH = 34;
 const MAX_LINK_DISTANCE = 760;
 const MAX_NEIGHBORS = 3;
 const LANTERN_INTERVAL = 178;
@@ -21,6 +21,7 @@ let pathCanvas = null;
 let pathCtx = null;
 let cachedSignature = '';
 let cachedLanterns = [];
+let cachedCourtyards = [];
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -63,7 +64,7 @@ function rgba(hex, alpha) {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
-export function getSettlementPathNodes(buildings = []) {
+export function getSettlementPathNodes(buildings = [], sides = []) {
   return buildings
     .filter(building => (
       building?.alive
@@ -73,13 +74,14 @@ export function getSettlementPathNodes(buildings = []) {
     ))
     .map(building => {
       const def = BUILDING_TYPES[building.type];
-      const presentation = getBuildingPresentation(building.type, def, building.nation);
+      const nation = building.nation || sides[building.side]?.nation || '';
+      const presentation = getBuildingPresentation(building.type, def, nation);
       const rx = Math.max(MIN_PATH_RADIUS, presentation.apronRx || def.w * 0.9);
       const ry = Math.max(MIN_PATH_RADIUS * 0.55, presentation.apronRy || def.h * 0.58);
       return {
         id: building.id,
         type: building.type,
-        nation: building.nation || '',
+        nation,
         side: building.side,
         x: building.x,
         y: building.y + (presentation.pavingCenterY || def.h * 0.22),
@@ -112,7 +114,7 @@ function lineDistanceToPoint(ax, ay, bx, by, px, py) {
   };
 }
 
-function endpointOnPaving(node, toward, overshoot = 8) {
+function endpointOnPaving(node, toward, overshoot = BASE_PATH_WIDTH * 0.55) {
   const dx = toward.x - node.x;
   const dy = toward.y - node.y;
   const len = Math.hypot(dx, dy) || 1;
@@ -152,8 +154,8 @@ function routeControlPoints(a, b, nodes) {
   ];
 }
 
-export function buildSettlementPathNetwork(buildings = []) {
-  const nodes = getSettlementPathNodes(buildings);
+export function buildSettlementPathNetwork(buildings = [], sides = []) {
+  const nodes = getSettlementPathNodes(buildings, sides);
   if (nodes.length < 2) return { nodes, links: [] };
   const candidates = [];
   for (let left = 0; left < nodes.length; left++) {
@@ -189,7 +191,8 @@ export function buildSettlementPathNetwork(buildings = []) {
     if (used.has(key)) return false;
     const start = endpointOnPaving(candidate.a, candidate.b);
     const end = endpointOnPaving(candidate.b, candidate.a);
-    const controls = routeControlPoints(candidate.a, candidate.b, nodes);
+    const controls = routeControlPoints({ ...start, id: candidate.a.id },
+      { ...end, id: candidate.b.id }, nodes);
     links.push({ key, a: candidate.a.id, b: candidate.b.id, start, end, controls, width: BASE_PATH_WIDTH });
     used.add(key);
     return true;
@@ -212,9 +215,13 @@ export function buildSettlementPathNetwork(buildings = []) {
 }
 
 function networkSignature(world) {
-  return getSettlementPathNodes(world?.buildings || []).map(node => (
-    `${node.id}:${node.type}:${node.side}:${Math.round(node.x)}:${Math.round(node.y)}:${Math.round(node.rx)}:${Math.round(node.ry)}`
-  )).join('|');
+  let key = '';
+  for (const b of world?.buildings || []) {
+    if (b.alive && b.complete && PATHABLE_TYPES.has(b.type)) {
+      key += `|${b.id}:${b.type}:${b.side}:${b.nation || world.sides?.[b.side]?.nation || ''}:${b.x}:${b.y}`;
+    }
+  }
+  return key;
 }
 
 function ensureCanvas() {
@@ -345,7 +352,7 @@ function drawPathStroke(g, link, width) {
   g.moveTo(link.start.x, link.start.y);
   g.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, link.end.x, link.end.y);
   g.lineWidth = width;
-  g.lineCap = 'round';
+  g.lineCap = 'butt';
   g.lineJoin = 'round';
   g.stroke();
 }
@@ -355,13 +362,13 @@ function drawLanternLightPool(g, lantern) {
   g.globalCompositeOperation = 'screen';
   const glow = g.createRadialGradient(lantern.baseX, lantern.baseY, 1, lantern.baseX, lantern.baseY,
     lantern.glowRadius);
-  glow.addColorStop(0, 'rgba(255,204,118,.24)');
-  glow.addColorStop(0.34, 'rgba(234,154,63,.15)');
-  glow.addColorStop(0.72, 'rgba(171,93,35,.055)');
+  glow.addColorStop(0, 'rgba(255,204,118,.085)');
+  glow.addColorStop(0.34, 'rgba(234,154,63,.045)');
+  glow.addColorStop(0.72, 'rgba(171,93,35,.01)');
   glow.addColorStop(1, 'rgba(110,54,18,0)');
   g.fillStyle = glow;
   g.beginPath();
-  g.ellipse(lantern.baseX, lantern.baseY, lantern.glowRadius * 1.08, lantern.glowRadius * 0.58,
+  g.ellipse(lantern.baseX, lantern.baseY, lantern.glowRadius * 0.81, lantern.glowRadius * 0.43,
     Math.atan2(lantern.tangent.y, lantern.tangent.x), 0, Math.PI * 2);
   g.fill();
   g.restore();
@@ -373,101 +380,75 @@ function drawCobblestonePath(g, link) {
   const rnd = seeded(seed);
   const width = link.width;
   g.save();
-  g.shadowColor = 'rgba(31,23,14,.26)';
-  g.shadowBlur = 9;
-  g.shadowOffsetY = 5;
-  g.strokeStyle = 'rgba(45,35,24,.30)';
-  drawPathStroke(g, link, width + 13);
-  g.shadowColor = 'transparent';
-  g.strokeStyle = 'rgba(83,72,58,.76)';
-  drawPathStroke(g, link, width + 5);
-  g.strokeStyle = 'rgba(121,111,92,.62)';
-  drawPathStroke(g, link, width - 1);
+  g.strokeStyle = 'rgba(83,66,46,.28)';
+  drawPathStroke(g, link, width + 7);
+  g.strokeStyle = '#81735c';
+  drawPathStroke(g, link, width + 1);
+  g.strokeStyle = '#635e50';
+  drawPathStroke(g, link, width - 3);
 
-  g.save();
-  drawPathStroke(g, link, width);
+  // clip() fills the current path; an open cubic clips to its closing chord.
+  // Build the road's two shoulders explicitly so cobbles cover straight roads
+  // and follow the outside of tight bends too.
+  const polyline = linkPolyline(link);
+  const edge = sign => polyline.points.map(p => {
+    const dir = cubicTangent(link.start, c1, c2, link.end, p.t);
+    return { x: p.x - dir.y * width * 0.5 * sign, y: p.y + dir.x * width * 0.5 * sign };
+  });
+  const outline = [...edge(1), ...edge(-1).reverse()];
+  g.beginPath();
+  g.moveTo(outline[0].x, outline[0].y);
+  for (const point of outline.slice(1)) g.lineTo(point.x, point.y);
+  g.closePath();
   g.clip();
-  g.globalCompositeOperation = 'source-over';
-  g.strokeStyle = 'rgba(41,35,27,.56)';
-  g.lineWidth = 1.35;
-  const palette = ['#756C5D', '#91856E', '#665F55', '#88725B', '#A09278', '#5C5B56', '#7C766A'];
-  const count = Math.max(46, Math.round(Math.hypot(link.end.x - link.start.x, link.end.y - link.start.y) / 5.6));
-  for (let index = 0; index < count; index++) {
-    const t = (index + 0.5) / count;
-    const p = sampleCubic(link.start, c1, c2, link.end, t);
-    const ahead = sampleCubic(link.start, c1, c2, link.end, clamp(t + 0.015, 0, 1));
-    const dx = ahead.x - p.x;
-    const dy = ahead.y - p.y;
-    const len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len;
-    const ny = dx / len;
-    const columns = 4 + (index % 3 === 0 ? 1 : 0);
-    for (let col = 0; col < columns; col++) {
-      const lane = (col - (columns - 1) / 2) / columns;
-      const jitter = rnd(-0.23, 0.23);
-      const x = p.x + nx * (lane + jitter) * width * 0.74 + rnd(-1.8, 1.8);
-      const y = p.y + ny * (lane + jitter) * width * 0.74 + rnd(-1.2, 1.2);
-      const stoneW = rnd(6.0, 11.4) * (1 - Math.abs(lane) * 0.12);
-      const stoneH = rnd(4.8, 8.6);
-      const angle = Math.atan2(dy, dx) + rnd(-0.42, 0.42);
-      const color = mix(palette[Math.floor(rnd(0, palette.length))], '#5E4C37', rnd(0, 0.18));
-      g.save();
-      g.translate(x, y);
-      g.rotate(angle);
-      g.beginPath();
-      const bevel = rnd(1.0, 2.2);
-      g.moveTo(-stoneW / 2 + bevel, -stoneH / 2);
-      g.lineTo(stoneW / 2 - bevel, -stoneH / 2 + rnd(-0.5, 0.5));
-      g.lineTo(stoneW / 2, stoneH / 2 - bevel);
-      g.lineTo(-stoneW / 2 + rnd(-0.4, 0.4), stoneH / 2);
-      g.lineTo(-stoneW / 2, -stoneH / 2 + bevel);
-      g.closePath();
-      g.fillStyle = color;
-      g.fill();
-      g.strokeStyle = 'rgba(30,25,20,.62)';
-      g.lineWidth = 0.95;
-      g.stroke();
-      g.strokeStyle = rgba(mix(color, '#F0E3C0', 0.46), 0.44);
-      g.lineWidth = 0.55;
-      g.beginPath();
-      g.moveTo(-stoneW * 0.28, -stoneH * 0.30);
-      g.lineTo(stoneW * 0.25, -stoneH * 0.18);
-      g.stroke();
-      if (rnd(0, 1) < 0.30) {
-        g.strokeStyle = 'rgba(40,34,27,.22)';
-        g.lineWidth = 0.45;
-        g.beginPath();
-        g.moveTo(rnd(-stoneW * 0.32, stoneW * 0.02), rnd(-stoneH * 0.10, stoneH * 0.20));
-        g.lineTo(rnd(0, stoneW * 0.36), rnd(-stoneH * 0.22, stoneH * 0.24));
-        g.stroke();
-      }
-      if (rnd(0, 1) < 0.08) {
-        g.fillStyle = 'rgba(64,86,42,.34)';
-        g.beginPath();
-        g.ellipse(rnd(-stoneW * 0.42, stoneW * 0.42), rnd(-stoneH * 0.42, stoneH * 0.42),
-          rnd(0.8, 1.8), rnd(0.35, 0.85), rnd(0, Math.PI), 0, Math.PI * 2);
-        g.fill();
-      }
-      g.restore();
-    }
-  }
-  g.restore();
 
-  g.globalCompositeOperation = 'source-over';
-  g.strokeStyle = 'rgba(236,220,174,.18)';
-  g.lineWidth = 2.1;
-  drawPathStroke(g, link, width * 0.38);
+  const palette = ['#787466', '#8e846e', '#716d61', '#837a68', '#918b78', '#787366'];
+  const count = Math.max(1, Math.ceil(polyline.length / 6.4));
+  const rowHeight = polyline.length / count;
+  for (let row = 0; row < count; row++) {
+    const t = tAtDistance(polyline, (row + 0.5) * rowHeight);
+    const p = sampleCubic(link.start, c1, c2, link.end, t);
+    const tangent = cubicTangent(link.start, c1, c2, link.end, t);
+    g.save();
+    g.translate(p.x, p.y);
+    g.rotate(Math.atan2(tangent.y, tangent.x));
+    // Broken bond: successive rows of setts stagger by half a stone.
+    let across = -width * 0.5 - (row % 2) * 4.2;
+    while (across < width * 0.5) {
+      const span = rnd(6.5, 10.5);
+      const x = -rowHeight * 0.45 + rnd(-0.21, 0.21);
+      const y = across + 0.4;
+      const h = rowHeight * 0.88, w = span - 0.7;
+      const shoulder = Math.abs(across + span * 0.5) / (width * 0.5);
+      const stone = palette[Math.floor(rnd(0, palette.length))];
+      g.fillStyle = mix(stone, '#685a44', shoulder * 0.19);
+      g.beginPath();
+      g.moveTo(x + 0.8, y); g.lineTo(x + h - 0.7, y + 0.2);
+      g.lineTo(x + h, y + 0.8); g.lineTo(x + h - 0.3, y + w - 0.5);
+      g.lineTo(x + h - 1.2, y + w); g.lineTo(x + 0.6, y + w - 0.2);
+      g.lineTo(x, y + w - 1); g.lineTo(x + 0.2, y + 0.7);
+      g.closePath(); g.fill();
+      g.strokeStyle = rgba(mix(stone, '#efe5c5', 0.49), 0.54);
+      g.lineWidth = 0.62;
+      g.beginPath(); g.moveTo(x + 0.7, y + w - 1.1);
+      g.lineTo(x + 0.6, y + 1); g.lineTo(x + h - 1.2, y + 0.7); g.stroke();
+      across += span;
+    }
+    g.restore();
+  }
   g.restore();
 }
 
-function drawLanternPost(g, lantern, time = 0) {
-  const sway = Math.sin(time * 1.7 + hashString(lantern.key) * 0.001) * 0.45;
-  const postTopY = lantern.y - lantern.height;
-  const armDir = lantern.side > 0 ? -1 : 1;
-  const lanternX = lantern.x + armDir * 12;
-  const lanternY = postTopY + 7 + sway;
+export function drawSettlementLantern(g, lantern, time = 0, rotation = 0) {
   g.save();
   g.translate(lantern.x, lantern.y);
+  g.rotate(-rotation);
+  const sway = Math.sin(time * 1.7 + hashString(lantern.key) * 0.001) * 0.45;
+  const postTopY = -lantern.height;
+  const armDir = lantern.side > 0 ? -1 : 1;
+  const lanternX = armDir * 12;
+  const lanternY = postTopY + 7 + sway;
+  g.save();
   g.shadowColor = 'rgba(22,17,12,.32)';
   g.shadowBlur = 5;
   g.shadowOffsetY = 4;
@@ -564,14 +545,15 @@ function drawLanternPost(g, lantern, time = 0) {
   g.ellipse(-1.6, -2.4, 1.2, 2.1, -0.4, 0, Math.PI * 2);
   g.fill();
   g.restore();
+  g.restore();
 }
 
 function redrawPathCanvas(world) {
   ensureCanvas();
   pathCtx.clearRect(0, 0, WORLD.w, WORLD.h);
-  const network = buildSettlementPathNetwork(world?.buildings || []);
+  const network = buildSettlementPathNetwork(world?.buildings || [], world?.sides || []);
+  cachedCourtyards = network.nodes;
   cachedLanterns = buildSettlementLanterns(network);
-  for (const lantern of cachedLanterns) drawLanternLightPool(pathCtx, lantern);
   for (const link of network.links) drawCobblestonePath(pathCtx, link);
   for (const lantern of cachedLanterns) drawLanternLightPool(pathCtx, lantern);
 }
@@ -579,6 +561,7 @@ function redrawPathCanvas(world) {
 export function resetSettlementPathCache() {
   cachedSignature = '';
   cachedLanterns = [];
+  cachedCourtyards = [];
   if (pathCtx) pathCtx.clearRect(0, 0, WORLD.w, WORLD.h);
 }
 
@@ -597,10 +580,16 @@ export function drawSettlementPaths(ctx, world, visibleWorld) {
   const width = Math.max(1, right - left);
   const height = Math.max(1, bottom - top);
   ctx.drawImage(pathCanvas, left, top, width, height, left, top, width, height);
+  for (const node of cachedCourtyards) {
+    if (node.x + node.rx * 1.3 >= left && node.x - node.rx * 1.3 <= right
+      && node.y + node.ry * 1.3 >= top && node.y - node.ry * 1.3 <= bottom) {
+      drawBuildingCourtyard(ctx, node);
+    }
+  }
 }
 
-export function drawSettlementLanterns(ctx, world, visibleWorld, time = 0) {
-  if (!ctx || !world) return;
+export function getVisibleSettlementLanterns(world, visibleWorld) {
+  if (!world) return [];
   ensureCanvas();
   const signature = networkSignature(world);
   if (signature !== cachedSignature) {
@@ -611,9 +600,14 @@ export function drawSettlementLanterns(ctx, world, visibleWorld, time = 0) {
   const right = visibleWorld?.right ?? WORLD.w;
   const top = visibleWorld?.top ?? 0;
   const bottom = visibleWorld?.bottom ?? WORLD.h;
-  const visibleLanterns = cachedLanterns
+  return cachedLanterns
     .filter(lantern => lantern.x >= left - 64 && lantern.x <= right + 64
-      && lantern.y >= top - 86 && lantern.y <= bottom + 24)
-    .sort((a, b) => a.y - b.y);
-  for (const lantern of visibleLanterns) drawLanternPost(ctx, lantern, time);
+      && lantern.y >= top - 86 && lantern.y <= bottom + 86);
+}
+
+export function drawSettlementLanterns(ctx, world, visibleWorld, time = 0) {
+  if (!ctx) return;
+  const lanterns = getVisibleSettlementLanterns(world, visibleWorld);
+  lanterns.sort((a, b) => a.y - b.y);
+  for (const lantern of lanterns) drawSettlementLantern(ctx, lantern, time);
 }

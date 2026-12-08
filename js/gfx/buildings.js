@@ -6,8 +6,8 @@
 // baking would quantise the one value the art exists to show.
 import { BUILDING_TYPES, NATIONS } from '../config.js';
 import {
-  fortificationAxis, fortificationEndpoints, fortificationInteriorSide,
-  fortificationsShareEndpoint, getGateOpenProgress, isFortificationType,
+  fortificationAxis, fortificationInteriorSide,
+  gateDeckElevation, GATE_WALK_ELEVATION, getGateOpenProgress, isFortificationType,
   isWallSegmentType, normalizeFortificationOrientation, WALL_WALK_ELEVATION,
 } from '../fortifications.js';
 import {
@@ -659,29 +659,23 @@ function getBuildingPavingLayout(rx, ry, seed) {
     });
   }
 
-  // The alternating diagonal pair is a repeating V. Successive offset rows
-  // lock into those Vs, giving a legible herringbone even on the smallest hut.
-  const diagonal = brickLength / Math.SQRT2;
-  const pairAdvance = diagonal * 2;
-  const rowStep = diagonal + joint * 0.48;
-  const rowLimit = Math.ceil(fieldRadius / rowStep) + 2;
-  const pairLimit = Math.ceil(fieldRadius * 2 / pairAdvance) + 3;
-  for (let row = -rowLimit; row <= rowLimit; row++) {
-    const baseline = row * rowStep - diagonal * 0.5;
-    const phase = Math.abs(row) % 2 ? diagonal : 0;
-    for (let pair = -pairLimit; pair <= pairLimit; pair++) {
-      const start = pair * pairAdvance + phase;
-      const centerY = baseline + diagonal * 0.5;
-      const candidates = [
-        { x: start + diagonal * 0.5, angle: Math.PI / 4 },
-        { x: start + diagonal * 1.5, angle: -Math.PI / 4 },
-      ];
-      for (let index = 0; index < candidates.length; index++) {
-        const candidate = candidates[index];
-        if (Math.hypot(candidate.x, centerY) <= fieldRadius - brickWidth * 0.24) {
-          addPaver('field', candidate.x, centerY, candidate.angle, brickLength, brickWidth);
-        }
-      }
+  // Lay 2:1 bricks on a square lattice before rotating the bond 45 degrees.
+  // Four diagonal bands form the repeat: the first two cells hold a stretcher
+  // across X, the other two a stretcher across Y. Every interior cell is
+  // occupied once, leaving only the thin mortar joint between neighbors.
+  const module = brickWidth + joint;
+  const limit = Math.ceil(fieldRadius / module) + 2;
+  for (let row = -limit; row <= limit; row++) {
+    for (let column = -limit; column <= limit; column++) {
+      const band = (row + column + 4 * limit) % 4;
+      if (band !== 0 && band !== 2) continue;
+      const along = (column + (band === 0 ? 1 : 0.5)) * module;
+      const across = (row + (band === 0 ? 0.5 : 1)) * module;
+      const x = (along - across) / Math.SQRT2;
+      const y = (along + across) / Math.SQRT2;
+      if (Math.hypot(x, y) > fieldRadius) continue;
+      addPaver('field', x, y, band === 0 ? Math.PI / 4 : -Math.PI / 4,
+        2 * module - joint, brickWidth);
     }
   }
 
@@ -842,7 +836,7 @@ export function getBuildingPavingStyle(nation = null) {
  * so individual pavers add no per-frame rendering cost.
  *
  * Under destination-over, calls are deliberately made from visual foreground
- * to background: moss/chips/bevels, joint shadows, brick bodies, mortar, then
+ * to background: moss/chips/bevels, brick bodies, joint shadows, mortar, then
  * the earth feather. This preserves real recessed joints without ever drawing
  * paving over the building artwork.
  */
@@ -974,17 +968,6 @@ function bdPassGroundApron(g, cx, cy, rx, sideHex, options) {
     });
   }
 
-  // Slightly enlarged dark silhouettes form narrow, consistently recessed
-  // joints. They are separate from the mortar bed so every brick has depth.
-  for (let index = 0; index < layout.pavers.length; index++) {
-    const paver = layout.pavers[index];
-    bdAtPaver(g, paver, function () {
-      g.fillStyle = bdRgba(jointShadow, paver.kind === 'border' ? 0.92 : 0.84);
-      bdPaverPath(g, paver, layout.joint * 0.54);
-      g.fill();
-    });
-  }
-
   // Individual clay bodies provide the muted red/brown variation seen in worn
   // historic paving. Only the border receives a tiny side-colour trace.
   for (let index = 0; index < layout.pavers.length; index++) {
@@ -995,6 +978,17 @@ function bdPassGroundApron(g, cx, cy, rx, sideHex, options) {
         : paverPalette[paver.tone];
       g.fillStyle = bdRgba(clay, 0.97);
       bdPaverPath(g, paver, 0);
+      g.fill();
+    });
+  }
+
+  // Slightly enlarged dark silhouettes form narrow, consistently recessed
+  // joints. They are separate from the mortar bed so every brick has depth.
+  for (let index = 0; index < layout.pavers.length; index++) {
+    const paver = layout.pavers[index];
+    bdAtPaver(g, paver, function () {
+      g.fillStyle = bdRgba(jointShadow, paver.kind === 'border' ? 0.92 : 0.84);
+      bdPaverPath(g, paver, layout.joint * 0.54);
       g.fill();
     });
   }
@@ -4361,23 +4355,19 @@ function bdFortTexturedStoneFace(
   const right = along + halfLength;
   // Continuous world-space UVs: adjacent modules sample a strip that abuts
   // exactly, so rubble cells never jump or repeat at the snap socket.
-  const worldUnits = Math.max(0.5, halfLength * 2);
-  const texelsPerWorld = imgW / 176; // 8 m of wall wraps the sheet once
-  const sourceWidth = Math.min(imgW, Math.max(48, worldUnits * texelsPerWorld));
+  const texelsPerWorld = imgW / 88; // One material tile per full curtain module.
   const sourceHeight = Math.min(
     imgH,
-    Math.max(48, imgH * bdClamp(height / 36, 0.22, 0.78)),
+    Math.max(2, height * texelsPerWorld),
   );
   const worldOrigin = Number.isFinite(worldUvAlong)
-    ? worldUvAlong + (along - halfLength)
+    ? worldUvAlong + fullHalfLength + along - halfLength
     : (Math.abs(seed | 0) % 997);
   let sourceX = worldOrigin * texelsPerWorld;
   sourceX = ((sourceX % imgW) + imgW) % imgW;
   // Keep the source rect fully inside the bitmap — out-of-bounds source
   // rectangles throw in Safari and abort the fortification bake.
-  const maxSourceY = Math.max(0, imgH - sourceHeight);
-  const sourceY = Math.min(maxSourceY, Math.max(0,
-    imgH - sourceHeight - ((Math.abs(seed | 0) % 5) * 3)));
+  const sourceY = Math.max(0, imgH - sourceHeight - Math.min(baseElevation * texelsPerWorld, imgH - sourceHeight));
 
   function blitStrip(srcX, srcW, destLeft, destRight) {
     const safeW = Math.min(srcW, imgW - srcX);
@@ -4405,25 +4395,29 @@ function bdFortTexturedStoneFace(
       dLeft.y,
     );
     try {
-      // Soft-light keeps rubble pores without flattening the procedural stones
-      // into a muddy multiply card. Fall back to a light overlay if needed.
-      g.globalCompositeOperation = 'soft-light';
-      g.globalAlpha = 0.78;
+      // The scan already contains directional stone relief. A nearly opaque
+      // albedo coat prevents the fallback mortar pattern doubling every joint.
+      g.globalAlpha = 0.95;
       g.drawImage(image, srcX, sourceY, safeW, sourceHeight, 0, 0, safeW, sourceHeight);
-      g.globalCompositeOperation = 'overlay';
-      g.globalAlpha = 0.22;
-      g.drawImage(image, srcX, sourceY, safeW, sourceHeight, 0, 0, safeW, sourceHeight);
+      const shade = g.createLinearGradient(0, 0, 0, sourceHeight);
+      shade.addColorStop(0, 'rgba(34,30,23,0.16)');
+      shade.addColorStop(0.13, 'rgba(34,30,23,0)');
+      shade.addColorStop(0.78, 'rgba(34,30,23,0.02)');
+      shade.addColorStop(1, 'rgba(31,31,24,0.25)');
+      g.fillStyle = shade;
+      g.fillRect(0, 0, safeW, sourceHeight);
     } catch (_) {
       // Ignore a single failed strip rather than aborting the whole wall bake.
     }
     g.restore();
   }
 
-  const firstW = Math.min(sourceWidth, imgW - sourceX);
-  const firstUnits = worldUnits * (firstW / Math.max(1, sourceWidth));
-  blitStrip(sourceX, firstW, left, left + firstUnits);
-  if (firstW < sourceWidth - 1) {
-    blitStrip(0, sourceWidth - firstW, left + firstUnits, right);
+  for (let start = left; start < right - 0.001;) {
+    const width = Math.min(imgW - sourceX, (right - start) * texelsPerWorld);
+    const next = start + width / texelsPerWorld;
+    blitStrip(sourceX, width, start, next);
+    start = next;
+    sourceX = 0;
   }
 }
 
@@ -4729,18 +4723,14 @@ function bdFortTexturedTopSurface(
   g.restore();
 }
 
-function bdFortCrenels(g, axis, normal, centers, across, halfThickness,
-  elevation, side, seed) {
-  const stone = bdRamp(BMAT.STONE);
-  for (let index = 0; index < centers.length; index++) {
-    bdFortBlock(g, axis, normal, centers[index], across, 4.2, halfThickness,
-      8.2 + (index + seed) % 2 * 0.7, elevation, stone,
-      { lineW: 0.72, litW: 0.58 });
-  }
-  const pennant = bdFortPoint(axis, normal, centers[0], across, elevation + 8);
-  if (centers.length <= 3) {
-    bdBanner(g, pennant.x, pennant.y + 2, 14, side,
-      { w: 9, h: 6.5, dir: side === 0 ? 1 : -1 });
+function bdFortCrenels(g, axis, normal, centers, across, halfThickness, elevation) {
+  const stone = bdRamp('#777465');
+  const coping = bdRamp('#918e7d');
+  for (const along of centers) {
+    bdFortBlock(g, axis, normal, along, across, 3.35, halfThickness,
+      4.9, elevation, stone, { lineW: 0.35, litW: 0.38, topMaterial: coping });
+    bdFortBlock(g, axis, normal, along, across, 3.6, halfThickness + 0.25,
+      0.75, elevation + 4.8, coping, { lineW: 0.32, litW: 0.28 });
   }
 }
 
@@ -4764,7 +4754,7 @@ function bdFortWallCrown(
   const crownHalfLength = Math.max(3, halfLength * built);
   const dressed = bdRamp('#5C5B52');
   const capStone = bdRamp('#817E70');
-  const walkway = bdRamp('#3B3B35');
+  const walkway = bdRamp('#625e50');
   const rr = bdRnd(seed ^ 0x0c071);
   // Which across side faces the camera in this view. The crown paints its
   // parapets far-to-near so the walk floor and both parapet faces stack the
@@ -4777,7 +4767,7 @@ function bdFortWallCrown(
   function paintParapet(edge) {
     const across = edge * (halfThickness - 2.15);
     const isInterior = edge === interiorSide;
-    const parapetHeight = isInterior ? 2.35 : 10.4;
+    const parapetHeight = isInterior ? 2.35 : 5.5;
     const parapetHalfThickness = isInterior ? 1.4 : 2.2;
     bdFortBlock(g, axis, normal, 0, across, crownHalfLength, 1.85,
       parapetHeight, elevation, dressed, {
@@ -4829,6 +4819,17 @@ function bdFortWallCrown(
       g.lineWidth = 0.52;
       g.beginPath(); g.moveTo(back.x, back.y); g.lineTo(front.x, front.y); g.stroke();
     }
+    if (!isInterior && built > 0.85) {
+      const merlons = [];
+      const pitch = 14;
+      // The run's world position sets the pitch, including half-length fillers.
+      const start = Math.ceil((worldUvAlong + 3.6) / pitch) * pitch - worldUvAlong;
+      for (let x = start; x < 2 * crownHalfLength - 3.6; x += pitch) {
+        merlons.push(x - crownHalfLength);
+      }
+      merlons.sort((a, b) => (a - b) * axis.y);
+      bdFortCrenels(g, axis, normal, merlons, across, parapetHalfThickness, elevation + parapetHeight);
+    }
   }
 
   // Far parapet first, then the recessed terreplein walk, then the near
@@ -4837,12 +4838,21 @@ function bdFortWallCrown(
 
   bdFortBlock(g, axis, normal, 0, 0, crownHalfLength, halfThickness - 3.2,
     1.25, elevation - 0.15, walkway, {
-      lineW: 0.42, litW: 0.32, endPlane: false, topMaterial: bdRamp('#454540'),
+      lineW: 0.42, litW: 0.32, endPlane: false, topMaterial: bdRamp('#827e6e'),
     });
   if (!lite) {
     bdFortTexturedTopSurface(g, axis, normal, 0, 0,
       crownHalfLength - 0.25, halfThickness - 3.4, elevation + 1.05,
       0.34, 0.28);
+  }
+  // Transverse flagstones keep the width of the walking surface legible at normal zoom.
+  for (let joint = -crownHalfLength + 5; joint < crownHalfLength; joint += 8.8) {
+    const across = halfThickness - 3.5;
+    const a = bdFortPoint(axis, normal, joint, -across, elevation + 1.15);
+    const b = bdFortPoint(axis, normal, joint + 0.35, across, elevation + 1.15);
+    g.strokeStyle = 'rgba(44,40,31,0.42)';
+    g.lineWidth = 0.55;
+    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
   }
   // Gentle camber highlight down the walk centre.
   const camberA = bdFortPoint(axis, normal, -crownHalfLength + 1, 0, elevation + 1.15);
@@ -4917,61 +4927,79 @@ function bdFortArrowSlit(g, axis, normal, along, across, elevation, height, outS
  * Leaves swing about their outer hinge so they can be re-skinned or driven by
  * a future skeletal animation without touching the stone gatehouse.
  */
-function bdFortGateLeaf(g, axis, normal, sideSign, front, seed, openProgress = 0, outSign = 1) {
-  const out = outSign === -1 ? -1 : 1;
-  const hingeAlong = sideSign * 22.2;
-  const closedCenter = sideSign * 15.5;
-  const half = 6.6;
-  const bottom = 3.5;
-  const top = 27;
-  const swing = bdClamp(openProgress, 0, 1);
-  // Ease the leaf toward the flank and slightly into the passage depth so an
-  // open gate reads as a true door, not a vanishing texture.
-  const center = closedCenter + sideSign * swing * 5.8;
-  const depth = front + (0.5 + swing * 4.2) * out;
-  const foreshorten = 1 - swing * 0.62;
-  const leafHalf = half * foreshorten;
-  if (leafHalf < 0.55) return;
-
-  const T = bdRamp(BMAT.DOOR);
-  const I = bdRamp(BMAT.IRON);
-  const points = [
-    bdFortPoint(axis, normal, center - leafHalf, depth, bottom),
-    bdFortPoint(axis, normal, center + leafHalf, depth, bottom),
-    bdFortPoint(axis, normal, center + leafHalf, depth, top),
-    bdFortPoint(axis, normal, center - leafHalf, depth, top),
-  ];
-  bdPoly(g, bdFortFlat(points), T, { litW: 0.6, edge: true, lineW: 0.78 });
-  for (let plank = -2; plank <= 2; plank++) {
-    const s = center + plank * leafHalf * 0.38;
-    const a = bdFortPoint(axis, normal, s, depth + 0.12 * out, bottom + 1);
-    const b = bdFortPoint(axis, normal, s, depth + 0.12 * out, top - 1);
-    g.strokeStyle = bdRgba(T.shade, 0.72); g.lineWidth = 0.56;
-    g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+function bdFortGateLeaf(g, axis, normal, sign, hingeAcross, open, inward) {
+  const timber = bdRamp('#74543a');
+  const iron = bdRamp('#42403b');
+  const clear = 16.5;
+  const turn = open * Math.PI / 2;
+  // Hinges stay at the jamb. Each board swings in depth around the same pin.
+  const leaf = (u, z) => bdFortPoint(axis, normal, sign * (clear - Math.cos(turn) * u),
+    hingeAcross + inward * Math.sin(turn) * u, z);
+  const top = u => 21.4 + 9.9 * Math.sqrt(Math.max(0, 1 - (1 - u / clear) ** 2));
+  for (let plank = 0; plank < 6; plank++) {
+    const a = plank * clear / 6, b = (plank + 1) * clear / 6;
+    bdPoly(g, bdFortFlat([leaf(a, 0.5), leaf(b, 0.5), leaf(b, top(b)), leaf(a, top(a))]),
+      timber, { litW: 0.38, edge: true, edgeW: 0.25, lineW: 0.44 });
   }
-  // Iron strap hinges, bolts and studs — period hardware, not fantasy braces.
-  for (const elevation of [7.5, 14.5, 21.5]) {
-    const a = bdFortPoint(axis, normal, center - leafHalf + 0.6, depth + 0.22 * out, elevation);
-    const b = bdFortPoint(axis, normal, center + leafHalf - 0.6, depth + 0.22 * out, elevation);
-    bdBeam(g, I, a.x, a.y, b.x, b.y, 1.15, { cap: 'butt', edgeA: 0.7 });
-    for (let stud = -2; stud <= 2; stud++) {
-      const studPoint = bdFortPoint(axis, normal,
-        center + stud * leafHalf * 0.32, depth + 0.34 * out, elevation);
-      g.fillStyle = I.lit;
-      g.beginPath(); g.arc(studPoint.x, studPoint.y, 0.55, 0, BD_TAU); g.fill();
-      g.fillStyle = I.shade;
-      g.beginPath(); g.arc(studPoint.x + 0.15, studPoint.y + 0.12, 0.28, 0, BD_TAU); g.fill();
+  for (const z of [5, 16.5, 21]) {
+    const a = leaf(0.3, z), b = leaf(clear - 1.1, z);
+    bdBeam(g, iron, a.x, a.y, b.x, b.y, 1.05, { cap: 'butt' });
+    for (const u of [1, 7, 13]) {
+      const stud = leaf(u, z);
+      g.fillStyle = '#ada18a';
+      g.beginPath(); g.arc(stud.x, stud.y - 0.14, 0.36, 0, BD_TAU); g.fill();
     }
   }
-  const hinge = bdFortPoint(axis, normal, hingeAlong, depth + 0.3 * out, 14);
-  g.fillStyle = I.base;
-  g.beginPath(); g.arc(hinge.x, hinge.y, 1.45 + (seed & 1) * 0.1, 0, BD_TAU); g.fill();
-  g.fillStyle = I.lit;
-  g.beginPath(); g.arc(hinge.x - 0.25, hinge.y - 0.2, 0.55, 0, BD_TAU); g.fill();
-  if (swing < 0.35) {
-    const bolt = bdFortPoint(axis, normal, center - sideSign * leafHalf * 0.15, depth + 0.4 * out, 15);
-    bdRect(g, bolt.x - 1.6, bolt.y - 0.7, 3.2, 1.4, I, { litW: 0.45, edge: true, lineW: 0.4 });
+  const ring = leaf(clear - 2.7, 12.8);
+  g.strokeStyle = '#393126'; g.lineWidth = 0.68;
+  g.beginPath(); g.ellipse(ring.x, ring.y, 0.7, 1.1, 0, 0, BD_TAU); g.stroke();
+}
+
+function bdFortGatePassage(g, axis, normal, depth, facing, open, stone) {
+  const clear = 16.5;
+  const inside = bdRamp('#555047');
+  // The extruded vault leaves actual transparent space below the arch.
+  for (let index = 0; index < 14; index++) {
+    const a = index * Math.PI / 14, b = (index + 1) * Math.PI / 14;
+    const point = (angle, across) => bdFortPoint(axis, normal, clear * Math.cos(angle),
+      across, 22 + 10.5 * Math.sin(angle));
+    bdPoly(g, bdFortFlat([point(a, -facing * depth), point(b, -facing * depth),
+      point(b, facing * depth), point(a, facing * depth)]), inside,
+    { litW: 0.18, edge: true, edgeW: 0.18, lineW: 0.33 });
   }
+  for (const sign of [-1, 1]) {
+    bdFortGateLeaf(g, axis, normal, sign, facing * (depth - 3), open, -facing);
+  }
+
+  // Only the part of the grille below the vault is exposed. The raised bars
+  // retract into the bridge rather than floating in front of its masonry.
+  const iron = bdRamp('#373a38');
+  const lip = x => 22 + 10.5 * Math.sqrt(Math.max(0, 1 - (x / clear) ** 2));
+  const bottom = 0.7 + open * 33;
+  const barPoint = (x, z) => bdFortPoint(axis, normal, x, facing * (depth - 0.7), z);
+  for (let x = -15; x <= 15; x += 3.75) {
+    if (lip(x) <= bottom) continue;
+    const tip = barPoint(x, bottom), head = barPoint(x, lip(x));
+    bdBeam(g, iron, tip.x, tip.y, head.x, head.y, 0.84, { cap: 'butt' });
+  }
+  for (let z = bottom + 4; z < 32; z += 6.5) {
+    const extent = clear * Math.sqrt(Math.max(0, 1 - (Math.max(0, z - 22) / 10.5) ** 2));
+    const a = barPoint(-extent, z), b = barPoint(extent, z);
+    bdBeam(g, iron, a.x, a.y, b.x, b.y, 0.7, { cap: 'butt' });
+  }
+  // Spandrels meet the arched voussoirs and fill the space to the bridge.
+  for (let index = 0; index < 12; index++) {
+    const a = index * Math.PI / 12, b = (index + 1) * Math.PI / 12;
+    const alongA = 22 * Math.cos(a), alongB = 22 * Math.cos(b);
+    const front = facing * depth;
+    bdPoly(g, bdFortFlat([
+      bdFortPoint(axis, normal, alongA, front, 38),
+      bdFortPoint(axis, normal, alongB, front, 38),
+      bdFortPoint(axis, normal, alongB, front, 22 + 15.5 * Math.sin(b)),
+      bdFortPoint(axis, normal, alongA, front, 22 + 15.5 * Math.sin(a)),
+    ]), stone, { edge: false, shade: false, litW: 0.22, lineW: 0.3 });
+  }
+  bdFortArch(g, axis, normal, facing * depth, 0, facing);
 }
 
 function bdFortArch(g, axis, normal, front, seed, outSign = 1) {
@@ -5190,9 +5218,10 @@ function bdPaintWallStairs(g, building, progress, construction) {
   if (faceSign === 1) paintLanding();
 
   const completedSteps = built * steps;
-  for (let index = 0; index < steps; index++) {
+  for (let n = 0; n < steps; n++) {
+    const index = faceSign === 1 ? steps - 1 - n : n;
     const completion = bdClamp(completedSteps - index, 0, 1);
-    if (completion <= 0) break;
+    if (completion <= 0) continue;
     const across = run * 0.5 - (index + 0.5) * tread;
     const height = rise * (index + completion);
     const material = index % 4 === 0 ? limestone : index % 3 === 0 ? rough : stone;
@@ -5343,6 +5372,42 @@ function bdPaintWallStairs(g, building, progress, construction) {
   return { axis, normal, halfWidth, run };
 }
 
+// A bend has an exposed wedge between the two square-cut curtain ends. Build
+// one bevel from the physical outgoing directions, with the same stone floor
+// and cap as the adjoining wall walks. Collinear runs and tees need no bevel.
+function bdFortCorner(g, axis, normal, sign, turn, halfLength, thickness, height, interiorSide, seed) {
+  const origin = { x: sign * axis.x * halfLength, y: sign * axis.y * halfLength };
+  const outside = -Math.sign(turn) * sign;
+  const n0 = { x: normal.x * outside, y: normal.y * outside };
+  const n1 = { x: n0.x * Math.cos(turn) - n0.y * Math.sin(turn),
+    y: n0.x * Math.sin(turn) + n0.y * Math.cos(turn) };
+  const a = { x: n0.x * thickness, y: n0.y * thickness };
+  const b = { x: n1.x * thickness, y: n1.y * thickness };
+  const width = Math.hypot(b.x - a.x, b.y - a.y);
+  if (width < 0.5) return;
+  const edge = { x: (b.x - a.x) / width, y: (b.y - a.y) / width };
+  const across = { x: -edge.y, y: edge.x };
+  const outward = Math.sign((a.x + b.x) * across.x + (a.y + b.y) * across.y);
+  g.save();
+  g.translate(origin.x, origin.y);
+  if (outward * across.y > 0) {
+    g.save();
+    g.translate((a.x + b.x) / 2, (a.y + b.y) / 2);
+    bdFortBlock(g, edge, across, 0, -outward * 0.5, width / 2, 0.5, height, 0,
+      bdRamp('#757263'), { endPlane: false });
+    bdFortTexturedStoneFace(g, edge, across, 0, 0, width / 2, width / 2,
+      0, height, seed, null, outward);
+    g.restore();
+  }
+  bdPoly(g, [0, -height, a.x, a.y - height, b.x, b.y - height], bdRamp('#8c8878'),
+    { edge: false, litW: 0.3, lineW: 0.35, shade: false });
+  g.translate((a.x + b.x) / 2, (a.y + b.y) / 2);
+  bdFortBlock(g, edge, across, 0, -outward * 1.1, width / 2, 1.25,
+    outside === interiorSide ? 2.35 : 5.5, height, bdRamp('#787568'),
+    { lineW: 0.36, litW: 0.33 });
+  g.restore();
+}
+
 function bdPaintFortification(
   g, type, side, orientation, progress, seed, construction, joinedEnds = [false, false],
   interiorSide = 1, gateOpenProgress = 1, nation = 'england', topology = null,
@@ -5359,7 +5424,7 @@ function bdPaintFortification(
   // camera directions instead of only from the default South view.
   const facing = normal.y >= 0 ? 1 : -1;
   const isGate = type === 'gate';
-  const nominalHalfLength = BUILDING_TYPES[type].w * 0.5;
+  const nominalHalfLength = (topology?.width ?? BUILDING_TYPES[type].w) * 0.5;
   const connectedWall = !isGate && joinedEnds.some(Boolean);
   const stampLayers = getFortificationStampLayerProfile(type, joinedEnds);
   const detail = getFortificationMasonryDetailProfile(type, joinedEnds, topology);
@@ -5367,8 +5432,11 @@ function bdPaintFortification(
   // by WALL_KIT_SEAM_OVERLAP painted two opaque curtains into every joint and
   // read as cascading card-deck segments. Faces get a thin splice; crowns mitre.
   const halfLength = nominalHalfLength;
-  const faceSeam = (!isGate && connectedWall) ? Math.min(2.8, WALL_KIT_SEAM_OVERLAP) : 0;
-  const crownSeam = (!isGate && connectedWall && !construction) ? WALL_KIT_SEAM_OVERLAP : 0;
+  const faceSeam = (!isGate && connectedWall) ? 0.6 : 0;
+  // A subpixel splice hides raster antialiasing. A bend needs more coverage only at its joined end.
+  const crownOffsets = joinedEnds.map((joined, i) => !joined || construction ? 0
+    : Math.min(WALL_KIT_SEAM_OVERLAP, 0.45 + Math.abs(topology?.bendRadians?.[i] || 0) * 4));
+  const crownSeam = (crownOffsets[0] + crownOffsets[1]) * 0.5;
   const halfThickness = BUILDING_TYPES[type].h * 0.5;
   const p = bdClamp(progress == null ? 1 : progress, 0, 1);
   const ottoman = nation === 'ottoman';
@@ -5402,8 +5470,9 @@ function bdPaintFortification(
     const footing = bdRamp(ottoman ? '#5A564C' : '#4B4A43');
     const footRnd = bdRnd(seed ^ 0x51f1);
     for (let index = 0; index < 7; index++) {
-      bdFortBlock(g, axis, normal,
-        footRnd(-halfLength * 0.9, halfLength * 0.9),
+      const along = footRnd(-halfLength * 0.9, halfLength * 0.9);
+      if (isGate && Math.abs(along) < 20) continue;
+      bdFortBlock(g, axis, normal, along,
         facing * (halfThickness + footRnd(2.5, 6.5)),
         footRnd(1.1, 2.4), footRnd(0.8, 1.5), footRnd(0.55, 1.2),
         0, footing, { lineW: 0.28, litW: 0.22, endPlane: false });
@@ -5415,11 +5484,19 @@ function bdPaintFortification(
       ? getFortificationConstructionStage(p)
       : { length: 1, height: 1, scaffold: 1, crown: 1 };
     const masonryHalfLength = halfLength * stage.length;
-    const builtHeight = masonryHalfLength > 0.5 ? 2.2 + 29.8 * stage.height : 0;
+    const builtHeight = masonryHalfLength > 0.5 ? 2.2 + (WALL_WALK_ELEVATION - 3.3) * stage.height : 0;
     // Suppress end planes at every occupied socket so mitred joins never flash
     // a bright vertical cut through the curtain.
     const endPlanes = [!joinedEnds[0], !joinedEnds[1]];
     if (masonryHalfLength > 0.5) {
+      if (!construction) {
+        for (let i = 0; i < 2; i++) {
+          if (!topology?.cornerOwners?.[i]) continue;
+          const sign = i ? 1 : -1;
+          bdFortCorner(g, axis, normal, sign, sign * topology.bendRadians[i], halfLength,
+            halfThickness, WALL_WALK_ELEVATION, interiorSide, seed);
+        }
+      }
       bdFortBlock(g, axis, normal, 0, 0, masonryHalfLength, halfThickness,
         Math.min(5.5, builtHeight), 0, rough, {
           endPlanes,
@@ -5461,9 +5538,10 @@ function bdPaintFortification(
             Math.max(0.8, masonryHalfLength - 0.5 + faceSeam * 0.5),
             halfThickness, builtHeight, faceSeed ^ 0x684f, facing);
         }
-        bdFortMasonryRelief(g, axis, normal,
-          Math.max(0.8, masonryHalfLength - 0.5 + faceSeam * 0.5),
-          halfThickness, builtHeight, faceSeed ^ 0x13579, detail, facing);
+        if (!getProductionArt(bdFortificationMaterialKey)) {
+          bdFortMasonryRelief(g, axis, normal, Math.max(0.8, masonryHalfLength - 0.5),
+            halfThickness, builtHeight, faceSeed ^ 0x13579, detail, facing);
+        }
       }
       // Lite construction frames skip patina — the bright moss ellipses read as
       // neon patches when the rubble face is still sparse.
@@ -5561,10 +5639,21 @@ function bdPaintFortification(
           });
       }
     }
+    if (!construction && Math.abs(axis.y) > 0.03) {
+      const end = axis.y > 0 ? 1 : -1;
+      if (!joinedEnds[end > 0 ? 1 : 0]) {
+        bdFortTexturedStoneFace(g, normal, axis, 0, end * (masonryHalfLength + 0.3),
+          halfThickness, halfThickness, 0, builtHeight, seed, worldUvAlong, end);
+      }
+    }
+    const crownCenter = (crownOffsets[1] - crownOffsets[0]) * 0.5;
+    g.save();
+    g.translate(axis.x * crownCenter, axis.y * crownCenter);
     bdFortWallCrown(g, axis, normal, masonryHalfLength + crownSeam, halfThickness,
       builtHeight, stage.crown, side, seed, interiorSide, worldUvAlong, {
         lite: Boolean(construction),
       });
+    g.restore();
     if (builtHeight > 16) {
       for (const along of [-26, 0, 26]) {
         if (Math.abs(along) < masonryHalfLength - 3) {
@@ -5581,107 +5670,80 @@ function bdPaintFortification(
   }
 
   const rise = construction ? bdClamp((p - 0.04) / 0.78, 0, 1) : 1;
-  const towerHeight = 5 + 47 * rise;
-  for (const along of [-37, 37]) {
-    bdFortBlock(g, axis, normal, along, 0, 15, halfThickness, Math.min(6, towerHeight), 0, rough);
-    if (towerHeight > 5) {
-      bdFortBlock(g, axis, normal, along, facing * -0.4, 13.8, halfThickness - 1.4,
-        towerHeight - 4.5, 4.5, stone);
-      bdFortStoneFace(g, axis, normal, along, facing * (halfThickness - 1.5), 13.8,
-        4.5, towerHeight - 4.5, seed ^ (along < 0 ? 0x9421 : 0x4291), true,
-        { outSign: facing });
-      bdFortTexturedStoneFace(g, axis, normal, along, facing * (halfThickness - 1.35),
-        13.4, 13.4, 4.5, towerHeight - 4.5,
-        seed ^ (along < 0 ? 0x18d3 : 0x6a91), null, facing);
-      bdFortMasonryRelief(g, axis, normal, 13.0, halfThickness,
-        towerHeight - 4.5, seed ^ (along < 0 ? 0x64af : 0x48d2), detail, facing);
-      bdFortFacePatina(g, axis, normal, 13.0, facing * (halfThickness - 1.2),
-        4.5, towerHeight - 4.5, seed ^ (along < 0 ? 0x77c1 : 0x1ad5), 1, facing);
-    }
-    bdFortBlock(g, axis, normal, along, facing * 2.8, 3.8, halfThickness + 3,
-      Math.max(4, towerHeight - 2), 0, rough, { lineW: 0.65, litW: 0.5 });
-    // Tower end slabs carry masonry whenever the camera looks down the gate
-    // axis; without it an end-on gatehouse read as smooth cast concrete.
-    const towerEndSign = axis.y > 0.3 ? 1 : axis.y < -0.3 ? -1 : 0;
-    if (towerEndSign && towerHeight > 9) {
-      bdFortStoneFace(g, normal, axis, 0, along + towerEndSign * 13.9,
-        halfThickness - 1.2, 4.5, Math.max(1, towerHeight - 6),
-        seed ^ (along < 0 ? 0x3d21 : 0x7b43), true, { outSign: towerEndSign });
-    }
-    if (towerHeight > 27) bdFortArrowSlit(g, axis, normal, along,
-      facing * (halfThickness + 0.5), Math.min(towerHeight - 9, 30), 8, facing);
-  }
-
+  const towerHeight = 3 + (GATE_WALK_ELEVATION - 4.1) * rise;
+  const bridgeBase = 37;
+  const wingLength = halfLength - 32;
   const archReady = construction ? bdClamp((p - 0.55) / 0.30, 0, 1) : 1;
-  if (archReady > 0) {
-    const bridgeHeight = 15 * archReady;
-    bdFortBlock(g, axis, normal, 0, facing * -0.5, 21, halfThickness - 1,
-      bridgeHeight, 37, stone, { lineW: 0.72, litW: 0.58 });
-    bdFortStoneFace(g, axis, normal, 0, facing * (halfThickness - 1.4), 21,
-      37, bridgeHeight, seed ^ 0x2017, true, { outSign: facing });
-    bdFortTexturedStoneFace(g, axis, normal, 0, facing * (halfThickness - 1.25),
-      20.5, 20.5, 37, bridgeHeight, seed ^ 0x4b17, null, facing);
-    bdFortMasonryRelief(g, axis, normal, 20.4, halfThickness,
-      bridgeHeight, seed ^ 0x3105, detail, facing);
-    // The bridge over the arch also shows a broad end slab when the camera
-    // looks down the gate axis — same swapped-basis masonry as the towers.
-    const bridgeEndSign = axis.y > 0.3 ? 1 : axis.y < -0.3 ? -1 : 0;
-    if (bridgeEndSign && bridgeHeight > 3) {
-      bdFortStoneFace(g, normal, axis, 0, bridgeEndSign * 20.6,
-        halfThickness - 1.3, 37, bridgeHeight, seed ^ 0x59c3, true,
-        { outSign: bridgeEndSign });
-    }
-    bdFortArch(g, axis, normal, facing * (halfThickness + 0.2), seed, facing);
+  const face = facing * halfThickness;
 
-    // A restrained classical pediment and projecting cornice distinguish the
-    // gatehouse from an enlarged wall opening without turning it into fantasy
-    // castle architecture.
-    const gateFront = facing * (halfThickness + 0.72);
-    const pediment = [
-      bdFortPoint(axis, normal, -24, gateFront, 50),
-      bdFortPoint(axis, normal, 0, gateFront, 63),
-      bdFortPoint(axis, normal, 24, gateFront, 50),
-    ];
-    bdPoly(g, bdFortFlat(pediment), bdRamp('#70736C'), {
-      litW: 0.48, edge: true, edgeW: 0.36, lineW: 0.72,
-    });
-    bdFortBlock(g, axis, normal, 0, facing * (halfThickness - 0.2),
-      26, 2.2, 2.2, 48.4, bdRamp('#85877F'), {
-        lineW: 0.52, litW: 0.46, topMaterial: bdRamp('#A0A198'),
-      });
+  function paintWing(sign) {
+    // Each socket starts at the adjacent curtain's elevation. The stone treads
+    // follow the same rise used by a soldier walking onto the gate roof.
+    const steps = 5;
+    const tread = wingLength / steps;
+    for (let i = 0; i < steps; i++) {
+      const index = sign * axis.y > 0 ? i : steps - 1 - i;
+      const along = sign * (32 + (index + 0.5) * tread);
+      const height = (gateDeckElevation(halfLength, along) - 0.8) * rise;
+      if (height < 1) continue;
+      bdFortBlock(g, axis, normal, along, 0, tread * 0.5 + 0.05, halfThickness - 0.6,
+        height, 0, stone, { lineW: 0.42, topMaterial: bdRamp('#888576') });
+      bdFortTexturedStoneFace(g, axis, normal, along, facing * (halfThickness - 0.54),
+        tread * 0.5, halfLength, 0, height, seed, worldUvAlong, facing);
+      bdFortTexturedTopSurface(g, axis, normal, along, 0, tread * 0.5,
+        halfThickness - 1.15, height + 0.02, 0.23 + index * 0.07, 0.11);
+      bdFortBlock(g, axis, normal, along, -interiorSide * (halfThickness - 2),
+        tread * 0.5, 1.65, 4.2, height - 0.1, rough, { lineW: 0.38 });
+    }
+  }
+  function paintPier(sign) {
+    const along = sign * 24.25, width = 7.75;
+    bdFortBlock(g, axis, normal, along, 0, width, halfThickness, towerHeight, 0, stone,
+      { topMaterial: bdRamp('#8c8a7b'), lineW: 0.52 });
+    bdFortStoneFace(g, axis, normal, along, face, width, 0, towerHeight,
+      seed ^ (sign < 0 ? 0x9421 : 0x4291), true, { outSign: facing, lite: construction });
+    bdFortTexturedStoneFace(g, axis, normal, along, face, width, halfLength,
+      0, towerHeight, seed, worldUvAlong, facing);
+    const end = axis.y >= 0 ? 1 : -1;
+    if (Math.abs(axis.y) > 0.25) {
+      bdFortStoneFace(g, normal, axis, 0, along + end * width, halfThickness,
+        0, towerHeight, seed ^ sign, true, { outSign: end, lite: construction });
+    }
+    for (let course = 0; course < 5 && course * 4.4 < towerHeight; course++) {
+      bdFortBlock(g, axis, normal, sign * 18.8, face, course % 2 ? 2.35 : 2.75, 1.1,
+        Math.min(4.1, towerHeight - course * 4.4), course * 4.4, bdRamp('#8b887a'),
+        { lineW: 0.35, litW: 0.35 });
+    }
+    if (towerHeight > 32) bdFortArrowSlit(g, axis, normal, along + sign * 2,
+      face + facing * 0.3, 27, 7, facing);
+  }
+  const far = axis.y >= 0 ? -1 : 1;
+  paintWing(far);
+  paintPier(far);
+  if (archReady > 0) {
+    const bridgeHeight = (GATE_WALK_ELEVATION - 1.1 - bridgeBase) * archReady;
+    bdFortBlock(g, axis, normal, 0, 0, 16.55, halfThickness,
+      bridgeHeight, bridgeBase, stone, { lineW: 0.52, litW: 0.46 });
+    bdFortTexturedStoneFace(g, axis, normal, 0, face, 16.55, halfLength,
+      bridgeBase, bridgeHeight, seed ^ 0x2017, worldUvAlong, facing);
+    bdFortGatePassage(g, axis, normal, halfThickness, facing,
+      construction ? 1 : bdClamp(gateOpenProgress, 0, 1), stone);
+  }
+  paintPier(-far);
+  if (archReady > 0 && Math.abs(normal.y) > 0.18) {
+    // A painted heraldic panel beneath the projecting string course marks the
+    // gateway in a long curtain. It stays clear of the moving doors and grille.
+    const shield = [[-3.1, 48], [3.1, 48], [2.8, 43.2], [0, 40.5], [-2.8, 43.2]]
+      .map(([x, z]) => bdFortPoint(axis, normal, x, face + facing * 0.8, z));
+    bdPoly(g, bdFortFlat(shield), bdRamp(BD_SIDE[side]?.rim || '#3e5464'),
+      { edge: true, edgeW: 0.42, litW: 0.38, lineW: 0.55 });
   }
   if (!construction || p > 0.90) {
-    bdFortWallCrown(g, axis, normal, halfLength - 2, halfThickness,
-      towerHeight, 1, side, seed ^ 0x7a51, interiorSide, worldUvAlong, {
-        lite: Boolean(construction),
-      });
+    bdFortWallCrown(g, axis, normal, 32, halfThickness, towerHeight, 1,
+      side, seed ^ 0x7a51, interiorSide, worldUvAlong + wingLength, { lite: construction });
   }
-  if (!construction || p > 0.86) {
-    // Timber leaves are a separate animatable layer from the stone shell and
-    // iron portcullis. openProgress 0 = barred, 1 = swung clear of the passage.
-    const leafOpen = bdClamp(gateOpenProgress, 0, 1);
-    bdFortGateLeaf(g, axis, normal, -1, facing * (halfThickness + 0.4), seed, leafOpen, facing);
-    bdFortGateLeaf(g, axis, normal, 1, facing * (halfThickness + 0.4), seed + 1, leafOpen, facing);
-    // The heavy portcullis travels vertically into the gatehouse. Its lower
-    // teeth remain readable at both limits and during the drop.
-    const iron = bdRamp(BMAT.IRON);
-    const lift = leafOpen;
-    const bottomElevation = 3.5 + lift * 25.5;
-    const topElevation = bottomElevation + 25;
-    for (let along = -13; along <= 13; along += 4.3) {
-      const top = bdFortPoint(axis, normal, along, facing * (halfThickness + 1.1), topElevation);
-      const bottom = bdFortPoint(axis, normal, along, facing * (halfThickness + 1.1),
-        bottomElevation - Math.abs(along) * 0.08);
-      bdBeam(g, iron, top.x, top.y, bottom.x, bottom.y, 0.9, { cap: 'butt', edgeA: 0.65 });
-    }
-    for (let elevation = bottomElevation + 5; elevation < topElevation - 2; elevation += 6.2) {
-      const left = bdFortPoint(axis, normal, -14, facing * (halfThickness + 1.2), elevation);
-      const right = bdFortPoint(axis, normal, 14, facing * (halfThickness + 1.2), elevation);
-      bdBeam(g, iron, left.x, left.y, right.x, right.y, 0.72, {
-        cap: 'butt', edgeA: 0.58,
-      });
-    }
-  }
+  paintWing(-far);
+
   if (construction) {
     bdFortConstructionDressing(g, axis, normal, type, halfLength, halfThickness,
       towerHeight, p, side, seed, facing);
@@ -5764,6 +5826,7 @@ function bdBake(box, scale, paint) {
 }
 
 const bdBuildingCache = new Map();
+const bdCourtyardCache = new Map();
 const bdFarmCache = new Map();
 const bdFarmForegroundCache = new Map();
 const bdResourceCache = new Map();
@@ -5772,6 +5835,7 @@ const bdFortFoundationCache = new Map();
 /** Called from startBattle(). Frees every baked surface between battles. */
 function bdResetCaches() {
   bdBuildingCache.clear();
+  bdCourtyardCache.clear();
   bdFarmCache.clear();
   bdFarmForegroundCache.clear();
   bdResourceCache.clear();
@@ -5905,7 +5969,24 @@ const BD_BUILDING_ART_BY_NATION = Object.freeze({
   nightmare_circus: BD_CIRCUS_BUILDING_ART,
 });
 
+const BD_HOUSE_ART = {
+  england: [BD_ENGLISH_BUILDING_ART.house, { key: 'englishGabledHouse' }, { key: 'englishAshlarHouse' }],
+  ottoman: [BD_OTTOMAN_BUILDING_ART.house, { key: 'ottomanOrielHouse' }, { key: 'ottomanMerchantHouse' }],
+};
+
+function bdVisualVariant(building, nation) {
+  const count = building.type === 'house'
+    ? BD_HOUSE_ART[nation]?.length || 1
+    : BD_VARIANTS[building.type] || 1;
+  const source = Number.isInteger(building.visualVariant) ? building.visualVariant : building.id;
+  return ((source % count) + count) % count;
+}
+
 export function getBuildingProductionArtSpec(nation, type, variant = 0) {
+  if (type === 'house' && BD_HOUSE_ART[nation]) {
+    const houses = BD_HOUSE_ART[nation];
+    return houses[variant % houses.length] || houses[0];
+  }
   if (type === 'park') return BD_WORLD_PARK_ART[variant % BD_WORLD_PARK_ART.length];
   if (type === 'playground') return { key: 'worldPlayground' };
   if (type === 'printer_shop') return { key: 'universalPrinterShop' };
@@ -6072,7 +6153,9 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   };
   const nationProfile = BD_NATION_PRESENTATION_SCALE[nation];
   const nationScale = nationProfile?.[type] ?? nationProfile?.default ?? 1;
-  const visualScale = Math.max(1, (def.visualScale || 1) * nationScale);
+  // Sockets, stairs and defending troops all use these modules in world units.
+  const visualScale = def.fortification || def.wallAttachment
+    ? 1 : Math.max(1, (def.visualScale || 1) * nationScale);
   const artWidth = def.w * profile.artWidthScale;
   const minimumHumanHeights = BD_NATION_MINIMUM_HUMAN_HEIGHTS[nation]?.[type]
     ?? BD_MINIMUM_HUMAN_HEIGHTS[type] ?? 0;
@@ -6218,7 +6301,7 @@ function bdDrawHorizontalSheetCell(g, image, index, x, y, width, height, alpha, 
 }
 
 function bdTargetConstructionArtWidth(building, nation) {
-  const variant = Number.isInteger(building.visualVariant) ? building.visualVariant : 0;
+  const variant = bdVisualVariant(building, nation);
   const completedSpec = getBuildingProductionArtSpec(nation, building.type, variant);
   const completedImage = completedSpec ? getProductionArt(completedSpec.key) : null;
   return getBuildingConstructionArtWidth(
@@ -6243,97 +6326,35 @@ function bdDrawConstructionSheet(g, image, building, nation, alpha) {
   }
 }
 
-function bdFortificationArtGeometry(building) {
-  const isGate = building.type === 'gate';
-  const artWidth = building.w * (isGate ? 1.72 : 1.78);
-  const ground = building.h * 0.52 + (isGate ? 11 : 8);
-  const anchor = isGate ? 0.90 : 0.84;
-  return { artWidth, top: ground - artWidth * anchor };
-}
-
-function bdFortificationArtView(building) {
-  const rearView = viewMirrorsHorizontalFacing(camera.rotation);
-  if (building.orientation === 'diagonal') {
-    return { orientationIndex: 1, mirror: rearView };
-  }
-  if (!Number.isFinite(building.orientation)) {
-    return { orientationIndex: 0, mirror: rearView };
-  }
-  let angle = normalizeFortificationOrientation(building.orientation);
-  if (angle > Math.PI / 2) angle -= Math.PI;
-  if (angle <= -Math.PI / 2) angle += Math.PI;
-  const diagonal = Math.abs(angle) > 0.27;
-  return { orientationIndex: diagonal ? 1 : 0, mirror: (angle < -0.27) !== rearView };
-}
-
-function bdDrawProductionFortification(g, building, image, closedImage, alpha) {
-  const { orientationIndex, mirror } = bdFortificationArtView(building);
-  const index = building.type === 'gate' ? 2 + orientationIndex : orientationIndex;
-  const geometry = bdFortificationArtGeometry(building);
-  if (building.type === 'gate' && building.gateOpen === false) {
-    if (closedImage) {
-      bdDrawHorizontalSheetCell(g, closedImage, orientationIndex,
-        -geometry.artWidth / 2, geometry.top,
-        geometry.artWidth, geometry.artWidth, alpha == null ? 1 : alpha, mirror);
-      return;
-    }
-  }
-  bdDrawArchitectureCell(g, image, index, -geometry.artWidth / 2, geometry.top,
-    geometry.artWidth, geometry.artWidth, alpha == null ? 1 : alpha, mirror);
-}
-
-function bdDrawProductionFortificationConstruction(
-  g,
-  building,
-  image,
-  completedImage,
-  closedImage,
-) {
-  const isGate = building.type === 'gate';
-  const early = isGate ? 2 : 0;
-  const late = early + 1;
-  const geometry = bdFortificationArtGeometry(building);
-  const p = bdClamp(building.progress, 0, 1);
-  const transition = bdClamp((p - 0.42) / 0.28, 0, 1);
-  const mix = transition * transition * (3 - 2 * transition);
-  const finish = completedImage && p > 0.80 ? bdClamp((p - 0.80) / 0.20, 0, 1) : 0;
-  const constructionAlpha = 1 - finish;
-  const mirror = bdFortificationArtView(building).mirror;
-  bdDrawArchitectureCell(g, image, early, -geometry.artWidth / 2, geometry.top,
-    geometry.artWidth, geometry.artWidth, (1 - mix) * constructionAlpha, mirror);
-  bdDrawArchitectureCell(g, image, late, -geometry.artWidth / 2, geometry.top,
-    geometry.artWidth, geometry.artWidth, mix * constructionAlpha, mirror);
-
-  // The authored late construction state hands off to the exact finished
-  // fortification during the final fifth, preventing a one-frame silhouette
-  // swap when the building becomes complete.
-  if (completedImage && finish > 0) {
-    bdDrawProductionFortification(g, building, completedImage, closedImage, finish);
-  }
-}
-
 export function usesFixedFortificationFrameArt(building) {
   return !Number.isFinite(normalizeFortificationOrientation(building?.orientation));
 }
 
-function bdJoinedFortificationEnds(building, world, includeIncomplete = false) {
-  const endpoints = fortificationEndpoints(building);
-  if (!world || endpoints.length !== 2) return [false, false];
-  const neighbors = world.buildings.filter(candidate => candidate !== building
-    && candidate.alive && (includeIncomplete || candidate.complete)
-    && candidate.side === building.side
-    && isFortificationType(candidate.type));
-  return endpoints.map(endpoint => neighbors.some(neighbor => fortificationEndpoints(neighbor)
-    .some(candidate => Math.hypot(candidate.x - endpoint.x, candidate.y - endpoint.y) <= 3.5)));
-}
+const fortificationProfiles = new WeakMap();
 
-export function getFortificationRenderProfile(building, world) {
-  const topology = classifyWallKitTopology(building, world);
-  const joinedEnds = topology?.joinedEnds || bdJoinedFortificationEnds(building, world);
+export function getFortificationRenderProfile(building, world, includeIncomplete = false) {
+  // Real battles increment the scene revision on construction, conversion,
+  // completion and destruction. A preview without a version is cheap to compute
+  // directly and can mutate freely while the pointer is moving.
+  let cache;
+  if (world && Number.isFinite(world.navigationVersion) && building?.id != null) {
+    let entry = fortificationProfiles.get(world);
+    if (!entry || entry.version !== world.navigationVersion
+      || entry.buildings !== world.buildings || entry.count !== world.buildings.length) {
+      entry = { version: world.navigationVersion, buildings: world.buildings,
+        count: world.buildings.length, complete: new WeakMap(), foundations: new WeakMap() };
+      fortificationProfiles.set(world, entry);
+    }
+    cache = includeIncomplete ? entry.foundations : entry.complete;
+    const existing = cache.get(building);
+    if (existing) return existing;
+  }
+  const topology = classifyWallKitTopology(building, world, { includeIncomplete });
+  const joinedEnds = topology?.joinedEnds || [false, false];
   const nation = world?.sides?.[building?.side]?.nation;
   const connectedWall = isWallSegmentType(building?.type) && joinedEnds.some(Boolean);
   const uv = wallKitWorldUvOrigin(building);
-  return {
+  const profile = {
     joinedEnds,
     topology,
     worldUvAlong: uv.along,
@@ -6347,6 +6368,8 @@ export function getFortificationRenderProfile(building, world) {
     connectedWall,
     pieceId: topology?.pieceId || null,
   };
+  cache?.set(building, profile);
+  return profile;
 }
 
 export function quantizeFortificationVisualOrientation(orientation) {
@@ -6361,7 +6384,7 @@ export function quantizeFortificationVisualOrientation(orientation) {
 }
 
 export function getFortificationStampLayerProfile(type, joinedEnds = [false, false]) {
-  const connectedWall = isWallSegmentType(type) && joinedEnds.some(Boolean);
+  const connectedWall = isFortificationType(type) && joinedEnds.some(Boolean);
   return {
     drawGrounding: !connectedWall,
     drawSilhouetteLining: !connectedWall,
@@ -6408,140 +6431,187 @@ function bdPaintProductionDamage(g, left, top, imageW, imageH, damageStage, seed
   g.restore();
 }
 
-function bdHouseVariantPlan(def, image, variant) {
-  const presentation = getBuildingPresentation('house', def);
-  const baseW = presentation.artWidth;
-  const bottom = def.h * 0.48 + 8;
-  const flavor = variant % 8;
-  const mansionTint = 'rgba(23,22,28,0.32)';
-  const estateTint = 'rgba(73,64,56,0.10)';
-  const part = (cx, width, bottomOffset = 0, opts = {}) => ({
-    cx, width, bottom: bottom + bottomOffset,
-    alpha: opts.alpha == null ? 1 : opts.alpha,
-    tint: opts.tint || null,
-  });
-  const plans = [
-    { apron: 1.00, shadow: 1.00, parts: [part(0, baseW)] },
-    { apron: 0.96, shadow: 0.92, parts: [part(0, baseW * 0.92, 1)] },
-    {
-      apron: 1.34, shadow: 1.16,
-      parts: [
-        part(-baseW * 0.28, baseW * 0.78, 2),
-        part(baseW * 0.28, baseW * 0.78, 0),
-      ],
-    },
-    {
-      apron: 1.62, shadow: 1.34,
-      parts: [
-        part(-baseW * 0.52, baseW * 0.68, 5, { tint: estateTint }),
-        part(baseW * 0.52, baseW * 0.68, 5, { tint: estateTint }),
-        part(0, baseW * 1.14, 0),
-      ],
-    },
-    {
-      apron: 1.78, shadow: 1.44,
-      parts: [
-        part(-baseW * 0.62, baseW * 0.76, 7, { tint: estateTint }),
-        part(baseW * 0.62, baseW * 0.76, 7, { tint: estateTint }),
-        part(0, baseW * 1.28, 0),
-      ],
-    },
-    {
-      apron: 1.86, shadow: 1.48,
-      parts: [
-        part(-baseW * 0.66, baseW * 0.78, 7, { tint: mansionTint }),
-        part(baseW * 0.66, baseW * 0.78, 7, { tint: mansionTint }),
-        part(0, baseW * 1.30, 0, { tint: mansionTint }),
-      ],
-    },
-    {
-      apron: 2.05, shadow: 1.62,
-      parts: [
-        part(-baseW * 0.82, baseW * 0.72, 9, { tint: estateTint }),
-        part(baseW * 0.82, baseW * 0.72, 9, { tint: estateTint }),
-        part(-baseW * 0.34, baseW * 0.82, 4),
-        part(baseW * 0.34, baseW * 0.82, 4),
-        part(0, baseW * 1.36, 0),
-      ],
-    },
-    { apron: 0.86, shadow: 0.82, parts: [part(0, baseW * 0.82, 2)] },
-  ];
-  const plan = plans[flavor];
-  const aspect = image.naturalHeight / image.naturalWidth;
-  const parts = plan.parts.map(entry => ({
-    ...entry,
-    height: entry.width * aspect,
-    left: entry.cx - entry.width / 2,
-    right: entry.cx + entry.width / 2,
-    top: entry.bottom - entry.width * aspect,
-  }));
-  return {
-    apron: plan.apron,
-    shadow: plan.shadow,
-    parts,
-    bounds: {
-      left: Math.min(...parts.map(entry => entry.left)),
-      right: Math.max(...parts.map(entry => entry.right)),
-      top: Math.min(...parts.map(entry => entry.top)),
-      bottom: Math.max(...parts.map(entry => entry.bottom)),
-    },
-    presentation,
-  };
+/** Courtyards share their world-space footprint with road endpoints. They are
+ * drawn below every standing object, independent of a building's art scale. */
+export function drawBuildingCourtyard(g, node) {
+  const key = [node.type, node.nation, node.side, node.rx, node.ry].join('|');
+  let sprite = bdCourtyardCache.get(key);
+  if (!sprite) {
+    const width = Math.ceil(node.rx * 2.55);
+    const height = Math.ceil(node.ry * 2.55);
+    const box = [-width / 2, -height / 2, width, height];
+    const seed = 1 + Math.round(node.rx * 71 + node.ry * 131);
+    sprite = bdBake(box, 2, ctx => {
+      bdPassGroundApron(ctx, 0, 0, node.rx, (BD_SIDE[node.side] || BD_SIDE[0]).rim, {
+        ry: node.ry, seed, nation: node.nation,
+      });
+    });
+    bdCourtyardCache.set(key, sprite);
+  }
+  g.drawImage(sprite.c, node.x + sprite.x, node.y + sprite.y, sprite.w, sprite.h);
 }
 
-function bdDrawProductionHousePart(g, image, part) {
+// Project the painted roofline onto the ground. Work on a small alpha mask
+// once per bake so fine spires and chimneys cast the same light as the facade.
+function bdProductionShadow(g, image, source, width, height, bottom) {
+  const mask = document.createElement('canvas');
+  mask.width = Math.max(1, Math.ceil(width));
+  mask.height = Math.max(1, Math.ceil(height));
+  const m = mask.getContext('2d');
+  m.drawImage(image, source.x, source.y, source.width, source.height,
+    0, 0, mask.width, mask.height);
+  m.globalCompositeOperation = 'source-in';
+  m.fillStyle = '#272a31';
+  m.fillRect(0, 0, mask.width, mask.height);
+
   g.save();
-  g.globalAlpha *= part.alpha;
-  g.drawImage(image, part.left, part.top, part.width, part.height);
-  if (part.tint) {
-    g.globalCompositeOperation = 'source-atop';
-    g.fillStyle = part.tint;
-    g.fillRect(part.left, part.top, part.width, part.height);
+  g.translate(0, bottom - height * 0.065);
+  g.transform(0.91, 0, -0.38, -0.16, 0, 0);
+  g.globalAlpha = 0.24;
+  g.drawImage(mask, -width / 2, -height, width, height);
+  g.restore();
+}
+
+// Small rectangular kitchen plots sit in the same three-quarter perspective
+// as the houses. Earth shows between herbs, flowers and the timber edging.
+function bdKitchenGarden(g, cx, y, width, seed) {
+  const rr = bdRnd(seed);
+  const depth = width * 0.28;
+  const skew = depth * 0.88;
+  g.save();
+  g.translate(cx, y);
+  g.transform(1, 0.15, -skew / depth, 0.62, 0, 0);
+  g.fillStyle = '#453e32';
+  g.fillRect(-width / 2 + 0.7, -depth / 2 + 1.6, width, depth);
+  g.fillStyle = '#8b7760';
+  g.fillRect(-width / 2, -depth / 2, width, depth);
+  g.fillStyle = '#43392e';
+  g.fillRect(-width / 2 + 0.85, -depth / 2 + 0.8, width - 1.7, depth - 1.6);
+  const leaves = ['#59633c', '#687442', '#7b854e', '#86905d', '#485836'];
+  for (let row = 0; row < 2; row++) {
+    for (let x = -width * 0.40; x <= width * 0.42; x += 2.25) {
+      const bedY = (row - 0.5) * depth * 0.40 + rr(-0.42, 0.42);
+      g.fillStyle = leaves[Math.floor(rr(0, leaves.length))];
+      g.beginPath();
+      g.ellipse(x, bedY, rr(1.05, 1.55), rr(1.45, 2.25), rr(-0.95, 0.95), 0, BD_TAU);
+      g.fill();
+      if (rr(0, 1) > 0.34) {
+        g.fillStyle = rr(0, 1) > 0.5 ? '#c2ae73' : '#c4c0a3';
+        g.beginPath(); g.arc(x - 0.22, bedY - 1.12, 0.50, 0, BD_TAU); g.fill();
+      }
+    }
   }
   g.restore();
 }
 
-function bdProductionHouseSprite(def, image, side, variant, damageStage, seed) {
-  const plan = bdHouseVariantPlan(def, image, variant);
-  const { presentation, bounds } = plan;
-  const apronRx = presentation.apronRx * plan.apron;
-  const apronRy = presentation.apronRy * Math.min(1.55, 0.88 + plan.apron * 0.28);
-  const boxLeft = Math.min(bounds.left - 24, -apronRx * 1.18 - 4);
-  const boxRight = Math.max(bounds.right + 24, apronRx * 1.18 + 4);
-  const boxBottom = Math.max(
-    bounds.bottom + 60,
-    presentation.pavingCenterY + apronRy * 1.20 + 8,
-  );
-  const box = [boxLeft, bounds.top - 18, boxRight - boxLeft, boxBottom - (bounds.top - 18)];
-
-  return bdBake(box, BD_SCALE, function (g) {
-    for (const entry of plan.parts) bdDrawProductionHousePart(g, image, entry);
-    for (let index = 0; index < plan.parts.length; index++) {
-      const entry = plan.parts[index];
-      bdPaintProductionDamage(
-        g, entry.left, entry.top, entry.width, entry.height,
-        damageStage, seed + index * 92821,
-      );
-    }
-
-    g.save();
-    g.globalCompositeOperation = 'destination-over';
-    for (const entry of plan.parts) {
-      bdContactShadow(g, entry.cx, entry.bottom - 8,
-        def.w * 0.44 * plan.shadow, def.h * 0.46, 0.54);
-    }
-    g.restore();
-
-    bdPassGroundApron(g, 0, presentation.pavingCenterY,
-      apronRx, BD_SIDE[side].rim, {
-      ry: apronRy,
-      seed,
-    });
-  });
+function bdMarketStall(g, cx, y, seed) {
+  const rr = bdRnd(seed);
+  const timber = bdRamp('#6d543a');
+  const linen = ['#bcaa8a', '#8b5946', '#c1b296', '#925f4c', '#c7ba9c', '#8c5949'];
+  g.save(); g.translate(cx, y);
+  bdContactShadow(g, 0, 0, 14, 12, 0.70);
+  bdBeam(g, timber, -11, -3, -11, -16, 1.1);
+  bdBeam(g, timber, 10, -1, 10, -14, 1.1);
+  bdPoly(g, [-12, -7, 8, -5, 14, -9, -6, -11], timber, { litW: 0.5 });
+  bdPoly(g, [-12, -7, 8, -5, 8, 0, -12, -2], timber, { litW: 0.5 });
+  bdPoly(g, [8, -5, 14, -9, 14, -4, 8, 0], bdRamp('#584733'), { litW: 0.4 });
+  for (let i = 0; i < 22; i++) {
+    const t = rr(0, 1), depth = rr(0, 1);
+    const x = -10 + 17 * t + 4 * depth, yy = -7.4 + 2 * t - 3.4 * depth;
+    g.fillStyle = t < 0.33 ? '#a7794c' : t < 0.65 ? '#939254' : '#8c5440';
+    g.beginPath(); g.ellipse(x, yy, 0.83, 0.70, 0, 0, BD_TAU); g.fill();
+  }
+  // The valance follows the front beam, with a slight sag between uprights.
+  for (let i = 0; i < linen.length; i++) {
+    const x = -14 + i * 3.8, dy = i * 0.34;
+    g.fillStyle = linen[i];
+    g.beginPath(); g.moveTo(x + 7, -21 + dy); g.lineTo(x + 10.9, -20.65 + dy);
+    g.lineTo(x + 3.9, -15.6 + dy); g.lineTo(x + 3.8, -13.5 + dy);
+    g.quadraticCurveTo(x + 1.6, -12.7 + dy, x, -14 + dy);
+    g.lineTo(x, -16 + dy); g.closePath(); g.fill();
+  }
+  bdBeam(g, timber, -12, -15.4, -12, 0.2, 0.85);
+  bdBeam(g, timber, 8.1, -13.6, 8.1, 2.1, 0.85);
+  g.restore();
 }
 
-function bdProductionBuildingSprite(type, def, image, nation, side, damageStage, seed) {
-  const presentation = getBuildingPresentation(type, def, nation);
+// Leave the centre of the forecourt unobstructed. At the scale of these
+// miniatures a trough, flowerbed or cart gives the doorway a human measure.
+function bdProductionYard(g, type, nation, width, bottom, seed) {
+  if (nation !== 'england' && nation !== 'ottoman') return;
+  const left = -width * 0.38, right = width * 0.36;
+  const y = bottom + 2;
+  switch (type) {
+    case 'town_center':
+    case 'english_mansion':
+      bdKitchenGarden(g, left, y, 23, seed);
+      bdKitchenGarden(g, right, y, 23, seed + 17);
+      break;
+    case 'house':
+    case 'english_townhouse':
+    case 'english_cottage':
+      bdKitchenGarden(g, right, y + 1, 19, seed);
+      bdBarrel(g, left, y - 2, 4.4, 6.6);
+      break;
+    case 'mill':
+      bdSack(g, right, y, 6, 8, seed);
+      bdSack(g, right + 4.5, y + 1, 5.5, 6, seed + 1);
+      break;
+    case 'lumber_camp':
+      bdLogPile(g, right, y, 15, 3, seed);
+      break;
+    case 'stable':
+      bdTrough(g, left, y + 1, 15);
+      break;
+    case 'marketplace':
+      bdMarketStall(g, left, y + 1, seed);
+      bdCart(g, right - 12, y + 3, 0.42, seed);
+      bdCrate(g, right, y, 8, 6, seed + 1);
+      bdBarrel(g, right + 7, y + 1, 6, 9);
+      break;
+    case 'foundry':
+      bdToolRack(g, right, y, 0.47);
+      break;
+  }
+}
+
+// Flue centres measured in the source artwork. Smoke comes from the same roof
+// even when the rendering scale changes between building types.
+const BD_FLUES = {
+  englishHouse: [0.239, 0.010], englishCottage: [0.182, 0.052],
+  englishTownhouse: [0.300, 0.013], englishFoundry: [0.572, 0.017],
+  englishGabledHouse: [0.763, 0.012], englishAshlarHouse: [0.316, 0.014],
+  ottomanHouse: [0.247, 0.047], ottomanFoundry: [0.548, 0.025],
+  ottomanMerchantHouse: [0.773, 0.036],
+};
+
+let hearthSmoke = null;
+function bdDrawHearthSmoke(g, flue, time, id) {
+  if (!hearthSmoke) {
+    hearthSmoke = bdBake([-1, -1, 2, 2], 24, c => {
+      const cloud = c.createRadialGradient(-0.14, -0.18, 0.05, 0, 0, 1);
+      cloud.addColorStop(0, 'rgba(193,187,172,0.88)');
+      cloud.addColorStop(0.42, 'rgba(152,151,142,0.64)');
+      cloud.addColorStop(1, 'rgba(129,133,130,0)');
+      c.fillStyle = cloud;
+      c.fillRect(-1, -1, 2, 2);
+    }).c;
+  }
+  g.save();
+  const phase = time * 0.38 + id * 0.287;
+  for (let i = 0; i < 7; i++) {
+    const age = (phase + i / 7) % 1;
+    const width = flue.size * (0.07 + age * 0.25);
+    const drift = age * age * flue.size * 0.81 + age * Math.sin(phase * 3 + age * 4);
+    const x = flue.x + drift;
+    const y = flue.y - age * flue.size;
+    g.globalAlpha = 0.34 * Math.sin(Math.PI * age);
+    g.drawImage(hearthSmoke, x - width, y - width * 0.78, 2 * width, width * 1.56);
+  }
+  g.restore();
+}
+
+function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStage, seed) {
   const visible = getProductionBuildingVisibleSize(
     type,
     nation,
@@ -6554,15 +6624,12 @@ function bdProductionBuildingSprite(type, def, image, nation, side, damageStage,
   const bottom = def.h * 0.48 + 8;
   const left = -imageW / 2;
   const top = bottom - imageH;
-  const boxLeft = Math.min(left - 24, -presentation.apronRx * 1.18 - 4);
-  const boxRight = Math.max(left + imageW + 24, presentation.apronRx * 1.18 + 4);
-  const boxBottom = Math.max(
-    bottom + 60,
-    presentation.pavingCenterY + presentation.apronRy * 1.20 + 8,
-  );
+  const boxLeft = left - 18;
+  const boxRight = imageW * 0.5 + imageH * 0.38 + 10;
+  const boxBottom = bottom + Math.max(24, imageH * 0.17);
   const box = [boxLeft, top - 18, boxRight - boxLeft, boxBottom - (top - 18)];
 
-  return bdBake(box, BD_SCALE, function (g) {
+  const sprite = bdBake(box, BD_SCALE, function (g) {
     g.drawImage(
       image,
       source.x, source.y, source.width, source.height,
@@ -6579,15 +6646,24 @@ function bdProductionBuildingSprite(type, def, image, nation, side, damageStage,
     g.save();
     g.globalCompositeOperation = 'destination-over';
     bdContactShadow(g, 0, bottom - 8, def.w * 0.58, def.h * 0.54, 0.74);
+    bdProductionShadow(g, image, source, imageW, imageH, bottom);
     g.restore();
 
-    bdPassGroundApron(g, 0, presentation.pavingCenterY,
-      presentation.apronRx, BD_SIDE[side].rim, {
-      ry: presentation.apronRy,
-      seed,
-      nation,
-    });
+    bdProductionYard(g, type, nation, imageW, bottom, seed);
   });
+  if (artKey === 'englishTownCenter') {
+    // Foot of the mast sits on the masonry of the right-hand roof parapet.
+    // Keep its socket in sprite coordinates for every scale and view transform.
+    sprite.flag = { x: left + imageW * 0.838, y: top + imageH * 0.356, scale: imageW * 0.0043 };
+  }
+  const flue = BD_FLUES[artKey];
+  if (flue) {
+    sprite.flue = {
+      x: left + imageW * flue[0], y: top + imageH * flue[1],
+      size: imageH * (type === 'foundry' ? 0.29 : 0.25),
+    };
+  }
+  return sprite;
 }
 
 function bdLoop(value) {
@@ -6921,13 +6997,13 @@ function bdBuildingSprite(type, def, side, nation, natRoof, variant, damageStage
   const image = art ? getProductionArt(art.key) : null;
   const frame = type === 'mill' && !image ? (animFrame || 0) : 0;
   const damage = damageStage || 0;
-  const key = type + '|' + side + '|' + nation + '|' + variant + '|' + damage + '|' + frame;
+  const key = type + '|' + side + '|' + nation + '|' + variant + '|' + damage + '|' + frame + '|' + (image ? art.key : 'paint');
   let s = bdBuildingCache.get(key);
   if (s) return s;
 
   if (image) {
     const seed = variant * 7919 + side * 104729 + 1;
-    s = bdProductionBuildingSprite(type, def, image, nation, side, damage, seed);
+    s = bdProductionBuildingSprite(type, def, image, art.key, nation, damage, seed);
     bdBuildingCache.set(key, s);
     return s;
   }
@@ -6963,13 +7039,7 @@ function bdBuildingSprite(type, def, side, nation, natRoof, variant, damageStage
     g.globalCompositeOperation = 'destination-over';
     bdCastShadow(g, bdShellSilhouette(G), G.height);
     g.restore();
-    // trodden apron + soft bed, beneath everything
-    const presentation = getBuildingPresentation(type, def);
-    bdPassGroundApron(g, 0, presentation.pavingCenterY,
-      presentation.apronRx, BD_SIDE[side].rim, {
-      ry: presentation.apronRy,
-      seed,
-    });
+
   });
   bdBuildingCache.set(key, s);
   return s;
@@ -6979,8 +7049,9 @@ function bdFortificationDamage(g, structure, stage, seed) {
   if (!stage) return;
   const rr = bdRnd(seed ^ (stage * 0x45d9f3b));
   const { axis, normal, halfLength, halfThickness, height } = structure;
-  const front = halfThickness + 0.9;
+  const front = (normal.y < 0 ? -1 : 1) * (halfThickness + 0.9);
   g.save();
+  g.globalCompositeOperation = 'source-atop';
   g.strokeStyle = bdShadow(stage === 1 ? 0.62 : 0.82);
   g.lineWidth = stage === 1 ? 0.72 : 1.05;
   const cracks = stage === 1 ? 3 : 7;
@@ -7019,13 +7090,15 @@ function bdFortificationSprite(
   const orientation = bdFortViewAngle(building.orientation);
   const stampLayers = getFortificationStampLayerProfile(type, joinedEnds);
   const variant = ((building.id % 3) + 3) % 3;
-  const joinMask = joinedEnds.map(joined => Number(Boolean(joined))).join('');
+  const joinMask = joinedEnds.map((joined, i) => joined
+    ? [topology?.gateJoinedEnds?.[i] ? 'g' : 'w', Math.round((topology?.bendRadians?.[i] || 0) * 100), topology?.cornerOwners?.[i] ? 'c' : ''].join('')
+    : '-').join('/');
   const gateFrame = type === 'gate' ? Math.round(bdClamp(gateOpenProgress, 0, 1) * 10) : 10;
   const pieceId = topology?.pieceId || 'straight';
   // Quantize world UV so the cache stays bounded while neighbouring modules
   // that share an endpoint still sample continuous rubble texture.
-  const uvBin = Math.round(worldUvAlong / 4);
-  const key = `fort-v9|${nation}|${type}|${pieceId}|${building.side}|${orientation}|${variant}|${damageStage}|${joinMask}|${interiorSide}|${gateFrame}|${uvBin}`;
+  const uvBin = Math.round(((worldUvAlong % 88) + 88) % 88 / 2);
+  const key = `fort-v10|${nation}|${type}|${building.w}|${pieceId}|${building.side}|${orientation}|${variant}|${damageStage}|${joinMask}|${interiorSide}|${gateFrame}|${uvBin}`;
   let sprite = bdBuildingCache.get(key);
   if (sprite) return sprite;
   const box = bdBoxFor(type, def);
@@ -7047,6 +7120,9 @@ function bdFortificationSprite(
         bdPassLining(g, scale, bdRamp(BMAT.STONE_ROUGH).line);
       }
 
+      // Neighbouring pieces already cover this footprint. A shadow baked into
+      // the next stamp would land on the previous wall or cover the open arch.
+      if (joinedEnds.some(Boolean)) return;
       const axis = structure.axis, normal = structure.normal;
       const corners = [
         bdFortPoint(axis, normal, -structure.halfLength, -structure.halfThickness, 0),
@@ -7615,10 +7691,7 @@ function bdConstructionSprite(building, nation, worldTime) {
   }
 
   const nat = NATIONS[nation] || NATIONS.england;
-  const variants = BD_VARIANTS[building.type] || 1;
-  const variant = Number.isInteger(building.visualVariant)
-    ? ((building.visualVariant % variants) + variants) % variants
-    : ((building.id % variants) + variants) % variants;
+  const variant = bdVisualVariant(building, nation);
   const animFrame = building.type === 'mill'
     ? Math.floor(((worldTime || 0) * 0.18 + building.id * 0.17) * BD_MILL_FRAMES) % BD_MILL_FRAMES
     : 0;
@@ -7835,9 +7908,9 @@ function bdDrawFarmFoundation(g, building, sprite) {
 
 function bdDrawFortificationFoundation(g, building, world) {
   const def = BUILDING_TYPES[building.type];
-  const axis = fortificationAxis(building.orientation);
+  const axis = fortificationAxis(bdFortViewAngle(building.orientation));
   const normal = { x: -axis.y, y: axis.x };
-  const halfLength = def.w * 0.5, halfThickness = def.h * 0.5;
+  const halfLength = (building.w ?? def.w) * 0.5, halfThickness = def.h * 0.5;
   const earth = bdRamp(bdLawful(BT.EARTH));
   const timber = bdRamp(BMAT.TIMBER);
   const corners = [
@@ -7864,19 +7937,14 @@ function bdDrawFortificationFoundation(g, building, world) {
 
   // Quantize progress and topology so rising walls share cached sprites instead
   // of re-running the rubble packer on every animation frame.
-  const constructionTopology = classifyWallKitTopology(building, world, {
-    includeIncomplete: true,
-  });
-  const constructionUv = wallKitWorldUvOrigin(building);
-  const joinedEnds = constructionTopology?.joinedEnds
-    || bdJoinedFortificationEnds(building, world, true);
+  const { topology: constructionTopology, worldUvAlong, joinedEnds, interiorSide, nation }
+    = getFortificationRenderProfile(building, world, true);
   const progressBin = Math.round(bdClamp(building.progress, 0, 1) * 20);
   const orientation = bdFortViewAngle(building.orientation);
-  const nation = world?.sides?.[building.side]?.nation || 'england';
   const joinMask = joinedEnds.map(joined => Number(Boolean(joined))).join('');
   const pieceId = constructionTopology?.pieceId || 'straight';
-  const uvBin = Math.round(constructionUv.along / 4);
-  const cacheKey = `ff-v4|${nation}|${building.type}|${pieceId}|${building.side}|${orientation}|${progressBin}|${joinMask}|${uvBin}`;
+  const uvBin = Math.round(worldUvAlong / 4);
+  const cacheKey = `ff-v5|${nation}|${building.type}|${building.w}|${pieceId}|${building.side}|${orientation}|${interiorSide}|${progressBin}|${joinMask}|${uvBin}`;
   let sprite = bdFortFoundationCache.get(cacheKey);
   if (!sprite) {
     const box = bdBoxFor(building.type, def);
@@ -7891,11 +7959,11 @@ function bdDrawFortificationFoundation(g, building, world) {
           (building.id * 2654435761) | 0,
           true,
           joinedEnds,
-          fortificationInteriorSide(world, building),
+          interiorSide,
           1,
           nation,
           constructionTopology,
-          constructionUv.along,
+          worldUvAlong,
         );
       });
     } catch (error) {
@@ -7922,11 +7990,11 @@ function bdDrawFortificationFoundation(g, building, world) {
       (building.id * 2654435761) | 0,
       true,
       joinedEnds,
-      fortificationInteriorSide(world, building),
+      interiorSide,
       1,
       nation,
       constructionTopology,
-      constructionUv.along,
+      worldUvAlong,
     );
   } catch (error) {
     console.warn('Fortification foundation paint failed', building.type, error);
@@ -7956,19 +8024,6 @@ function drawFoundation(building, nation, worldTime, world) {
     return;
   }
   if (isFortificationType(building.type)) {
-    const artSpec = getArchitectureProductionArtSpec(nation);
-    const constructionArt = artSpec ? getProductionArt(artSpec.fortificationConstruction) : null;
-    const completedArt = artSpec ? getProductionArt(artSpec.fortifications) : null;
-    const closedGateArt = artSpec ? getProductionArt(artSpec.gateClosed) : null;
-    // England's rebuilt fieldstone system must be visible from the first
-    // course onward, including legacy saves whose wall orientation is stored
-    // as a fixed frame name. Ottoman construction retains its authored sheet.
-    if (nation !== 'england' && constructionArt && usesFixedFortificationFrameArt(building)) {
-      bdDrawProductionFortificationConstruction(
-        g, building, constructionArt, completedArt, closedGateArt,
-      );
-      return;
-    }
     bdDrawFortificationFoundation(g, building, world);
     return;
   }
@@ -8124,10 +8179,10 @@ function drawFarmForeground(building) {
 }
 
 /** COMPLETED BUILDINGS — one blit, plus the two live overlays. */
-function bdDrawWavingBritishFlag(g, worldTime) {
-  const poleX = 72;
-  const poleBaseY = -94;
-  const poleTopY = -170;
+function bdDrawWavingBritishFlag(g, worldTime, socket) {
+  const poleX = 0;
+  const poleBaseY = 0;
+  const poleTopY = -56;
   const clothX = poleX + 1;
   const clothY = poleTopY + 5;
   const clothW = 32;
@@ -8138,6 +8193,8 @@ function bdDrawWavingBritishFlag(g, worldTime) {
   const tipX = clothX + clothW - 1.2 + Math.sin(phase * 0.73) * 1.4;
 
   g.save();
+  g.translate(socket.x, socket.y);
+  g.scale(socket.scale, socket.scale);
   const pole = g.createLinearGradient(poleX - 2, 0, poleX + 2, 0);
   pole.addColorStop(0, '#574527');
   pole.addColorStop(0.42, '#C4A664');
@@ -8219,6 +8276,8 @@ function bdDrawWavingBritishFlag(g, worldTime) {
   g.restore();
 }
 
+const visibleRampartStamps = new WeakMap();
+
 function drawCompleteBuilding(building, nation, worldTime, world = null) {
   const def = BUILDING_TYPES[building.type];
   if (building.type === 'farm') { drawFarm(building); return; }
@@ -8231,16 +8290,7 @@ function drawCompleteBuilding(building, nation, worldTime, world = null) {
     return;
   }
   if (isFortificationType(building.type)) {
-    const artSpec = getArchitectureProductionArtSpec(nation);
-    const productionArt = artSpec ? getProductionArt(artSpec.fortifications) : null;
-    const closedGateArt = artSpec ? getProductionArt(artSpec.gateClosed) : null;
     const renderProfile = getFortificationRenderProfile(building, world);
-    // Never fall back to the old pale English sheet: existing saved straight
-    // walls should receive the same deep masonry as newly placed curved walls.
-    if (nation !== 'england' && productionArt && renderProfile.useProductionFrame) {
-      bdDrawProductionFortification(ctx, building, productionArt, closedGateArt, 1);
-      return;
-    }
     const gateOpenProgress = building.type === 'gate'
       ? getGateOpenProgress(building, worldTime)
       : 1;
@@ -8255,6 +8305,9 @@ function drawCompleteBuilding(building, nation, worldTime, world = null) {
       renderProfile.worldUvAlong,
     );
     if (fortification) {
+      if (visibleRampartStamps.get(building)?.sprite !== fortification) {
+        visibleRampartStamps.set(building, { sprite: fortification, interiorSide: renderProfile.interiorSide });
+      }
       ctx.drawImage(fortification.c, fortification.x, fortification.y,
         fortification.w, fortification.h);
     } else {
@@ -8265,14 +8318,14 @@ function drawCompleteBuilding(building, nation, worldTime, world = null) {
         const orientation = bdFortViewAngle(building.orientation);
         const axis = fortificationAxis(orientation);
         const normal = { x: -axis.y, y: axis.x };
-        const halfLength = (BUILDING_TYPES[building.type]?.w || building.w) * 0.5;
+        const halfLength = (building.w ?? BUILDING_TYPES[building.type]?.w) * 0.5;
         const halfThickness = (BUILDING_TYPES[building.type]?.h || building.h) * 0.5;
         const stone = bdRamp('#5D5C52');
-        bdFortBlock(ctx, axis, normal, 0, 0, halfLength, halfThickness, 18, 0, stone, {
+        bdFortBlock(ctx, axis, normal, 0, 0, halfLength, halfThickness, WALL_WALK_ELEVATION - 1, 0, stone, {
           endPlanes: [!renderProfile.joinedEnds[0], !renderProfile.joinedEnds[1]],
           topMaterial: bdRamp('#6E6C61'),
         });
-        bdFortBlock(ctx, axis, normal, 0, 0, halfLength, halfThickness - 3.2, 1.2, 17.5,
+        bdFortBlock(ctx, axis, normal, 0, 0, halfLength, halfThickness - 3.2, 1.2, WALL_WALK_ELEVATION - 1,
           bdRamp('#43423B'), { endPlane: false, topMaterial: bdRamp('#4C4B44') });
       } catch (_) { /* never freeze the frame on a missing stamp */ }
     }
@@ -8280,10 +8333,7 @@ function drawCompleteBuilding(building, nation, worldTime, world = null) {
   }
 
   const nat = NATIONS[nation];
-  const variants = BD_VARIANTS[building.type] || 1;
-  const variant = Number.isInteger(building.visualVariant)
-    ? ((building.visualVariant % variants) + variants) % variants
-    : ((building.id % variants) + variants) % variants;
+  const variant = bdVisualVariant(building, nation);
   const animFrame = building.type === 'mill'
     ? Math.floor(((worldTime || 0) * 0.42 + building.id * 0.17) * BD_MILL_FRAMES) % BD_MILL_FRAMES
     : 0;
@@ -8291,11 +8341,13 @@ function drawCompleteBuilding(building, nation, worldTime, world = null) {
     (nat && nat.roof) || BMAT.SLATE, variant, damageStage, animFrame);
   if (s) ctx.drawImage(s.c, s.x, s.y, s.w, s.h);
 
+  if (s?.flue && building.alive && damageStage < 2) {
+    bdDrawHearthSmoke(ctx, s.flue, worldTime || 0, building.id);
+  }
+
   bdDrawWizardPlaygroundChildren(ctx, building, worldTime || 0);
 
-  if (building.type === 'town_center' && nation === 'england') {
-    bdDrawWavingBritishFlag(ctx, worldTime || 0);
-  }
+  if (s?.flag) bdDrawWavingBritishFlag(ctx, worldTime || 0, s.flag);
 
   // Live overlay: the training queue. Kept OUT of the bake because it changes
   // every tick. Drawn in the reserved UI parchment/gold family so it never
@@ -8312,50 +8364,44 @@ function drawCompleteBuilding(building, nation, worldTime, world = null) {
   }
 }
 
-function bdDrawFortificationJunctions(building, world) {
-  if (!building.complete || !isFortificationType(building.type)) return;
-  // Connected wall sprites overlap their body and walk at the exact shared
-  // endpoint, so adding another pier here would reintroduce a visible break.
-  if (isWallSegmentType(building.type) && bdJoinedFortificationEnds(building, world).some(Boolean)) return;
-  const nation = world?.sides?.[building.side]?.nation;
-  const artSpec = getArchitectureProductionArtSpec(nation);
-  if (nation !== 'england' && artSpec && getProductionArt(artSpec.fortifications)
-      && usesFixedFortificationFrameArt(building)) return;
-  const neighbors = world.buildings.filter(candidate => candidate !== building
-    && candidate.alive && candidate.complete && candidate.side === building.side
-    && isFortificationType(candidate.type)
-    && fortificationsShareEndpoint(building, candidate, 3.5));
-  if (!neighbors.length) return;
-  const worldAxis = fortificationAxis(building.orientation);
+// Restore the camera-facing parapet over a defender's boots. Reuse the stamp
+// already drawn for this exact wall this frame, including its damage and gate state.
+export function drawRampartCover(unit, building, alpha) {
+  const cover = visibleRampartStamps.get(building);
+  if (!cover || !unit.wallElevation) return;
+  const rotation = camera.rotation || 0;
   const axis = fortificationAxis(bdFortViewAngle(building.orientation));
   const normal = { x: -axis.y, y: axis.x };
   const facing = normal.y >= 0 ? 1 : -1;
-  const halfThickness = building.h * 0.5;
-  const height = building.type === 'gate' ? 47 : 32;
-  const rough = bdRamp(BMAT.STONE_ROUGH);
-  const stone = bdRamp(BMAT.STONE);
-  const endpoints = fortificationEndpoints(building);
-
-  for (const endpoint of endpoints) {
-    const joined = neighbors.some(neighbor => fortificationEndpoints(neighbor)
-      .some(candidate => Math.hypot(candidate.x - endpoint.x, candidate.y - endpoint.y) <= 3.5));
-    if (!joined) continue;
-    // The along coordinate is measured against the WORLD axis; painting then
-    // projects it along the view axis so the pier lands on the shared socket
-    // in every camera direction.
-    const along = (endpoint.x - building.x) * worldAxis.x + (endpoint.y - building.y) * worldAxis.y;
-    bdFortBlock(ctx, axis, normal, along, 0, 7.5, halfThickness + 2.4,
-      height, 0, rough, { lineW: 0.68, litW: 0.52 });
-    bdFortStoneFace(ctx, axis, normal, along, facing * (halfThickness + 2.45), 7.1,
-      3, height - 3, (building.id * 4099 + Math.round(along) * 131) | 0, true,
-      { outSign: facing });
-    bdFortBlock(ctx, axis, normal, along, 0, 8.2, halfThickness + 3,
-      2.2, height - 0.4, stone, { lineW: 0.5, litW: 0.46 });
-    for (const offset of [-4.5, 4.5]) {
-      bdFortBlock(ctx, axis, normal, along + offset, 0, 1.8, halfThickness + 3.4,
-        4.8, height + 1.2, rough, { lineW: 0.46, litW: 0.4 });
-    }
+  const dx = (unit.px + (unit.x - unit.px) * alpha) - building.x;
+  const dy = (unit.py + (unit.y - unit.py) * alpha) - building.y;
+  const x = Math.cos(rotation) * dx - Math.sin(rotation) * dy;
+  const y = Math.sin(rotation) * dx + Math.cos(rotation) * dy - unit.wallElevation;
+  const length = building.w * 0.5;
+  const thickness = building.h * 0.5;
+  const parapet = cover.interiorSide === facing ? 2.35 : 5.5;
+  const gate = building.type === 'gate';
+  const sectionEnds = gate ? [-length, -32, 32, length] : [-length, length];
+  ctx.save();
+  ctx.translate(building.x, building.y);
+  ctx.rotate(-rotation);
+  ctx.beginPath(); ctx.rect(x - 12, y - 9, 24, 15); ctx.clip();
+  ctx.beginPath();
+  for (let n = 1; n < sectionEnds.length; n++) {
+    const a = sectionEnds[n - 1], b = sectionEnds[n];
+    const za = gate ? gateDeckElevation(length, a) : WALL_WALK_ELEVATION;
+    const zb = gate ? gateDeckElevation(length, b) : WALL_WALK_ELEVATION;
+    const left = bdFortPoint(axis, normal, a, facing * (thickness - 4.1), za + parapet);
+    const right = bdFortPoint(axis, normal, b, facing * (thickness - 4.1), zb + parapet);
+    const footR = bdFortPoint(axis, normal, b, facing * thickness, 0);
+    const footL = bdFortPoint(axis, normal, a, facing * thickness, 0);
+    ctx.moveTo(left.x, left.y); ctx.lineTo(right.x, right.y);
+    ctx.lineTo(footR.x, footR.y); ctx.lineTo(footL.x, footL.y); ctx.closePath();
   }
+  ctx.clip();
+  const { c, x: sx, y: sy, w, h } = cover.sprite;
+  ctx.drawImage(c, sx, sy, w, h);
+  ctx.restore();
 }
 
 /**
@@ -8446,7 +8492,8 @@ function drawBuilding(building, world) {
 
   const baseRotation = building.type !== 'farm' ? -(camera.rotation || 0) : 0;
   if (baseRotation) ctx.rotate(baseRotation);
-  const buildingRotation = Number.isFinite(building.rotation) ? building.rotation : 0;
+  const buildingRotation = isFortificationType(building.type) || building.type === 'wall_stairs'
+    ? 0 : Number.isFinite(building.rotation) ? building.rotation : 0;
 
   // Gameplay footprints stay compact enough for mass-army pathfinding, while
   // the painted architecture is enlarged around its contact line. Scaling
@@ -8466,7 +8513,6 @@ function drawBuilding(building, world) {
   if (building.complete) drawCompleteBuilding(building, nation, world.time, world);
   else drawFoundation(building, nation, world.time, world);
   if (building.complete) bdDrawRepairOverlay(building, world.time);
-  bdDrawFortificationJunctions(building, world);
   ctx.restore();
 
   if (building.selected || building.hp < building.maxHp || !building.complete) {

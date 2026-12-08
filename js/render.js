@@ -2,7 +2,8 @@
 // terrain and corpse-decal canvases, camera transform, effects, and minimap.
 
 import { WORLD, NATIONS, UNIT_TYPES, BUILDING_TYPES } from './config.js';
-import { buildTerrain, drawTerrain, drawTree, buildMinimapTerrain } from './gfx/terrain.js';
+import { buildTerrain, drawTerrain, drawTree, buildMinimapTerrain, visitVisibleTerrainTrees, drawTerrainTree } from './gfx/terrain.js';
+import { characterBakeBox, getRegisteredCharacterPose } from './gfx/character-registration.js';
 import { drawSoldier, INF_W, INF_H, INF_AX, INF_AY } from './gfx/infantry.js';
 import {
   setDecalCtx, buildDecalStamps, paintDecal, decalOpacity, isDecalExpired,
@@ -12,7 +13,7 @@ import { setEffectsCamera, setEffectsView, buildParticleTextures,
          drawEffects } from './gfx/effects.js';
 import { getTerrainCanvas } from './gfx/terrain.js';
 import { getTrampleCanvas } from './gfx/decals.js';
-import { drawCavalry, drawCannon } from './gfx/mounted.js';
+import { drawCavalry, drawCannon, paintArtilleryWheelPhase } from './gfx/mounted.js';
 import { drawWorker, VL_W, VL_H, VL_AX, VL_AY } from './gfx/villager.js';
 import {
   MILITARY_ART_ROWS,
@@ -28,12 +29,12 @@ import {
 } from './gfx/art-assets.js';
 import { fortificationCorners, isFortificationType } from './fortifications.js';
 import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
-import { getMilitaryFrame } from './military-animation.js';
+import { ARTILLERY_ROLL_FRAMES, getMilitaryFrame } from './military-animation.js';
 import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
 import { drawHogwartsTrain, drawRailwayEntity } from './gfx/railways.js';
 import {
-  drawSettlementLanterns, drawSettlementPaths, resetSettlementPathCache,
+  getVisibleSettlementLanterns, drawSettlementLantern, drawSettlementPaths, resetSettlementPathCache,
 } from './gfx/settlement-paths.js';
 import {
   getWitchFlightFrame, getWitchFlightVisual, isBroomWitch,
@@ -45,12 +46,12 @@ import {
 import {
   clampCameraZoom, normalizeViewRotation, rotatedViewHalfExtents, screenPointToWorld,
   screenVectorToWorld, stepCameraZoom, turnView as nextViewRotation,
-  viewMirrorsHorizontalFacing, worldViewDepth,
+  viewMirrorsHorizontalFacing,
 } from './camera.js';
 import { playerTeam } from './teams.js';
 import { setBuildingRefs, bdResetCaches, drawResourceNode, drawFarm,
          drawFarmForeground, drawFoundation, drawCompleteBuilding, drawBuilding,
-         drawBuildingCollapse } from './gfx/buildings.js';
+         drawBuildingCollapse, drawRampartCover } from './gfx/buildings.js';
 import { setCompositeRefs, setCompositeView, setCompositeTrampleLayer,
          buildCompositeTextures, buildMinimapBase, drawLightingPass,
          drawTowerAttackRanges, drawSelection, drawHealthBars, drawOrderFlags, drawDragRect,
@@ -93,7 +94,11 @@ let decalCanvas = null, decalCtx = null;
 let nextDecalFadeRepaintAt = 0;
 let mmTerrain = null;
 let sprites = null; // sprites[side][type] = {frames: [dir][frame], w,h,ax,ay}
-const buildingSortBuf = [];
+const visibleBuildings = [];
+const sceneItems = [];
+const scenePool = [];
+const visibleSupports = new Map();
+const raisedSelection = [null];
 let victoryRainbowKey = '';
 let victoryRainbowStartedAt = 0;
 
@@ -431,10 +436,18 @@ function mirror(c) {
   return m;
 }
 
-const PRODUCTION_TOOL_CLEAR = Object.freeze({
-  england: [[6.8, 4.5], [30.2, 23.6]],
-  ottoman: [[6.7, 4.8], [14.5, 25.0]],
-});
+// Measured on the authored raised/low work poses in the 38×44 worker frame.
+// Keep each replacement implement in both hands as the worker changes pose.
+const WORKER_TOOL_SOCKETS = {
+  england: [
+    { grip: [16.7, 9.4], head: [13.9, 5.4], clear: [12.6, 2.3, 3.6, 5.1] },
+    { grip: [25.8, 21.9], head: [28.5, 22.1], clear: [27.1, 20.6, 3.3, 4.7] },
+  ],
+  ottoman: [
+    { grip: [16.5, 9.1], head: [13.1, 7.2], clear: [11.5, 4, 4.1, 4.1] },
+    { grip: [16.8, 22.6], head: [15.1, 23.8], clear: [14.2, 23.8, 3.6, 3.2] },
+  ],
+};
 
 function paintProductionToolHead(g, action, grip, head) {
   const angle = Math.atan2(head[1] - grip[1], head[0] - grip[0]);
@@ -519,16 +532,28 @@ function paintProductionToolHead(g, action, grip, head) {
   g.restore();
 }
 
-function paintProductionMilitaryBase(g, def, side) {
+function paintProductionFooting(g, def, side) {
+  // Bake contact and the team marker underneath the figure. A tight, graduated
+  // footprint keeps grass and the stone walk visible beneath a crowded rank.
+  const radius = def.baseRadiusX || 8;
+  const depth = def.baseRadiusY || 2;
   g.save();
-  g.translate(def.w / 2, def.ay - 0.35);
-  g.fillStyle = 'rgba(27,30,42,0.42)';
-  g.beginPath();
-  g.ellipse(0, 0, def.baseRadiusX, def.baseRadiusY, 0, 0, Math.PI * 2);
-  g.fill();
+  g.translate(def.ax, def.ay);
+  g.scale(radius, depth);
+  const shadow = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+  shadow.addColorStop(0, 'rgba(23,25,35,0.48)');
+  shadow.addColorStop(0.56, 'rgba(30,31,40,0.26)');
+  shadow.addColorStop(1, 'rgba(32,34,43,0)');
+  g.fillStyle = shadow;
+  g.fillRect(-1, -1, 2, 2);
+  g.restore();
+  if (!def.military) return;
+  g.save();
   g.strokeStyle = SIDE_RIM[side];
-  g.lineWidth = 1.15;
-  g.globalAlpha = 0.92;
+  g.globalAlpha = 0.83;
+  g.lineWidth = 1;
+  g.beginPath();
+  g.ellipse(def.ax, def.ay - 0.3, radius * 0.86, depth * 0.82, 0, 0.12, Math.PI - 0.12);
   g.stroke();
   g.restore();
 }
@@ -550,14 +575,14 @@ function withProductionMilitaryArt(type, nationKey, fallback) {
     baseRadiusY: spec.baseRadiusY,
     military: true,
     production: {
-      image,
+      key: spec.key, image,
       sourceW: spec.sourceW,
       sourceH: spec.sourceH,
       sourceRow,
       frameXBounds: spec.frameXBounds?.[nationKey],
     },
     walkProduction: walkImage ? {
-      image: walkImage,
+      key: spec.walk.key, image: walkImage,
       sourceW: spec.walk.sourceW,
       sourceH: spec.walk.sourceH,
       sourceRow,
@@ -566,33 +591,10 @@ function withProductionMilitaryArt(type, nationKey, fallback) {
 }
 
 function paintProductionWorkerTool(g, nationKey, action, phase) {
-  const oldHead = PRODUCTION_TOOL_CLEAR[nationKey]?.[phase];
-  if (oldHead) {
-    g.save();
-    g.globalCompositeOperation = 'destination-out';
-    g.beginPath();
-    g.ellipse(oldHead[0], oldHead[1], 3.8, 3.8, 0, 0, Math.PI * 2);
-    g.fill();
-    g.restore();
-  }
-
-  const grip = phase === 0 ? [17.6, 13.2] : [21.0, 23.8];
-  const head = phase === 0 ? [6.7, 4.7] : [32.4, 30.2];
-  paintProductionToolHead(g, action, grip, head);
-
-  if (phase === 0) return;
-  const chip = action === 'farm' ? '#725632'
-    : action === 'forage' ? '#8ba052'
-      : action === 'chop' || action === 'build' ? '#c09a61' : '#c8c2ab';
-  g.save();
-  g.fillStyle = chip;
-  g.globalAlpha = 0.9;
-  for (const [x, y, r] of [[35.1, 27.8, 0.7], [36.0, 30.7, 0.55], [34.8, 33.0, 0.45]]) {
-    g.beginPath();
-    g.arc(x, y, r, 0, Math.PI * 2);
-    g.fill();
-  }
-  g.restore();
+  const socket = WORKER_TOOL_SOCKETS[nationKey]?.[phase];
+  if (!socket || action === 'chop') return; // the painting already carries an axe
+  g.clearRect(...socket.clear);
+  paintProductionToolHead(g, action, socket.grip, socket.head);
 }
 
 function paintFallbackWorkerMusket(g, phase, w, h) {
@@ -778,7 +780,7 @@ function buildNationSprites(nationKey, side = 0) {
     ax: PRODUCTION_WORKER.ax,
     ay: PRODUCTION_WORKER.ay,
     production: {
-      image: productionWorker,
+      key: PRODUCTION_WORKER_ART[nationKey], image: productionWorker,
       sourceW: PRODUCTION_WORKER.sourceW,
       sourceH: PRODUCTION_WORKER.sourceH,
       sourceRow: 0,
@@ -796,13 +798,13 @@ function buildNationSprites(nationKey, side = 0) {
   const workerDef = {
     ...workerDefBase,
     carryProduction: productionWorkerCarry ? {
-      image: productionWorkerCarry,
+      key: carryArtSpec.key, image: productionWorkerCarry,
       sourceW: carryArtSpec.sourceW,
       sourceH: carryArtSpec.sourceH,
       sourceRow: 0,
     } : null,
     combatProduction: productionWorkerCombat ? {
-      image: productionWorkerCombat,
+      key: VILLAGER_COMBAT_ART_SPEC.key, image: productionWorkerCombat,
       sourceW: VILLAGER_COMBAT_ART_SPEC.sourceW,
       sourceH: VILLAGER_COMBAT_ART_SPEC.sourceH,
       sourceRow: MILITARY_ART_ROWS[nationKey] ?? 0,
@@ -823,13 +825,13 @@ function buildNationSprites(nationKey, side = 0) {
     frames: womanWorkerFrames,
     cannonWorker: true,
     production: productionWomanWorker && womanArtSpec ? {
-      image: productionWomanWorker,
+      key: womanArtSpec.key, image: productionWomanWorker,
       sourceW: womanArtSpec.sourceW,
       sourceH: womanArtSpec.sourceH,
       sourceRow: 0,
     } : null,
     combatProduction: productionWomanCannon ? {
-      image: productionWomanCannon,
+      key: WOMAN_VILLAGER_CANNON_ART_SPEC.key, image: productionWomanCannon,
       sourceW: WOMAN_VILLAGER_CANNON_ART_SPEC.sourceW,
       sourceH: WOMAN_VILLAGER_CANNON_ART_SPEC.sourceH,
       sourceRow: MILITARY_ART_ROWS[nationKey] ?? 0,
@@ -868,6 +870,7 @@ function buildNationSprites(nationKey, side = 0) {
     ], painter: (g, pose, leg) => drawCavalry(g, nat, pose, leg, side) },
     gun: { w: 41, h: 29, ax: 20.5, ay: 23.4, frames: [
       ['idle', 0], ['fire', 0],
+      ...Array.from({ length: ARTILLERY_ROLL_FRAMES }, (_, phase) => ['roll', phase, null, 0]),
     ], painter: (g, pose) => drawCannon(g, nat, pose, side) },
   };
   const defs = {
@@ -881,12 +884,12 @@ function buildNationSprites(nationKey, side = 0) {
 
   for (const [type, def] of Object.entries(defs)) {
     const right = [], left = [];
+    const bakedPoses = new Map();
     for (let frameIndex = 0; frameIndex < def.frames.length; frameIndex++) {
       const [
         pose, leg, action = null, sourceFrame = frameIndex, sourceKind = 'default',
         sourceRowOffset = 0,
       ] = def.frames[frameIndex];
-      const [c, g] = frameCanvas(def.w, def.h);
       let resolvedSourceFrame = sourceFrame;
       let resolvedSourceRowOffset = sourceRowOffset;
       let production = sourceKind === 'procedural' ? null : sourceKind === 'combat'
@@ -897,34 +900,60 @@ function buildNationSprites(nationKey, side = 0) {
       // Carry art is an enhancement over the base detailed villager. If its
       // file fails independently, keep the production character and reuse the
       // two walking poses instead of changing style to the procedural body.
-      if (sourceKind === 'carry' && !production && def.production) {
+      if ((sourceKind === 'carry' || sourceKind === 'walk') && !production && def.production) {
         production = def.production;
         resolvedSourceFrame = 1 + (sourceFrame % 2);
         resolvedSourceRowOffset = 0;
       }
+      // Several logical frames intentionally refer to the same painting,
+      // including civilian strides and themed characters. Share both facings.
+      const bakeKey = production
+        ? [sourceKind, resolvedSourceFrame, resolvedSourceRowOffset, action, pose === 'roll' ? leg : 0].join('/')
+        : null;
+      const cached = bakedPoses.get(bakeKey);
+      if (cached) {
+        right.push(cached[0]);
+        left.push(cached[1]);
+        continue;
+      }
+      const row = (production?.sourceRow ?? 0) + resolvedSourceRowOffset;
+      const poseBounds = getRegisteredCharacterPose(production?.key, row, resolvedSourceFrame, def.ax, def.ay);
+      const workerTool = type === 'villager' && action && sourceKind === 'default';
+      const box = characterBakeBox(def, poseBounds, workerTool);
+      const [c, g] = frameCanvas(box.w, box.h);
+      g.translate(-box.x, -box.y);
       if (production) {
-        if (def.military) paintProductionMilitaryBase(g, def, side);
+        if (sourceKind !== 'witch-flight') paintProductionFooting(g, def, side);
         g.imageSmoothingEnabled = true;
         g.imageSmoothingQuality = 'high';
-        const slice = getProductionFrameSlice(
-          production.sourceW,
-          resolvedSourceFrame,
-          production.frameXBounds,
-          production.destW ?? def.w,
-        );
-        const destW = production.destW ?? def.w;
-        const destH = production.destH ?? def.h;
-        const destX = (def.w - destW) / 2;
-        const destY = def.h - destH;
-        g.drawImage(
-          production.image,
-          slice.sourceX,
-          (production.sourceRow + resolvedSourceRowOffset) * production.sourceH,
-          slice.sourceW, production.sourceH,
-          destX + slice.destX, destY, slice.destW, destH,
-        );
-        if (!def.military && action && sourceKind !== 'combat') {
-          paintProductionWorkerTool(g, nationKey, action, leg);
+        if (poseBounds) {
+          const p = poseBounds;
+          g.drawImage(production.image, p.sourceX, p.sourceY, p.sourceW, p.sourceH,
+            p.destX, p.destY, p.destW, p.destH);
+          if (type === 'gun' && pose === 'roll') {
+            paintArtilleryWheelPhase(g, production.image, row, p, leg, ARTILLERY_ROLL_FRAMES);
+          }
+          if (workerTool) {
+            // Tool sockets were authored in the old cell coordinate system.
+            // Carry them through the same source-to-world transform as the hand.
+            g.save();
+            g.translate(
+              p.destX + (resolvedSourceFrame * production.sourceW - p.sourceX) * p.scale,
+              p.destY + (row * production.sourceH - p.sourceY) * p.scale,
+            );
+            g.scale(production.sourceW * p.scale / def.w, production.sourceH * p.scale / def.h);
+            paintProductionWorkerTool(g, nationKey, action, leg);
+            g.restore();
+          }
+        } else {
+          const destW = production.destW ?? def.w;
+          const destH = production.destH ?? def.h;
+          const slice = getProductionFrameSlice(
+            production.sourceW, resolvedSourceFrame, production.frameXBounds, destW,
+          );
+          g.drawImage(production.image,
+            slice.sourceX, row * production.sourceH, slice.sourceW, production.sourceH,
+            (def.w - destW) / 2 + slice.destX, def.h - destH, slice.destW, destH);
         }
       } else if (sourceKind === 'combat' && def.cannonWorker) {
         def.combatPainter(g, pose);
@@ -941,14 +970,19 @@ function buildNationSprites(nationKey, side = 0) {
         if (sourceKind === 'combat') paintFallbackWorkerMusket(g, action, def.w, def.h);
       }
       right.push(c);
-      left.push(mirror(c));
+      const reflected = mirror(c);
+      left.push(reflected);
+      if (poseBounds) {
+        c.worldLeft = box.x - def.ax;
+        reflected.worldLeft = -c.worldLeft - box.w;
+        c.worldTop = reflected.worldTop = box.y - def.ay;
+      }
+      if (bakeKey) bakedPoses.set(bakeKey, [c, reflected]);
     }
     out[type] = {
-      w: def.w,
-      h: def.h,
-      ax: def.ax,
-      ay: def.ay,
+      w: def.w, h: def.h, ax: def.ax, ay: def.ay,
       flightFrameStart: def.flightFrameStart,
+      paintedPoses: Boolean(def.production),
       frames: [right, left],
     };
   }
@@ -969,6 +1003,7 @@ function buildNationSprites(nationKey, side = 0) {
 // ---------- Frame draw ----------
 
 const sortBuf = [];
+const groundSelection = [];
 
 function drawAnimatedCharacterFrame(context, image, sprite, motion) {
   const left = -sprite.ax;
@@ -978,8 +1013,11 @@ function drawAnimatedCharacterFrame(context, image, sprite, motion) {
   context.rotate(motion.rotation);
   context.scale(motion.scaleX, motion.scaleY);
 
-  if (!motion.articulateHead) {
-    context.drawImage(image, left, top, sprite.w, sprite.h);
+  // An authored pose already contains the complete articulated figure.
+  // Slicing it at the neck also slices bayonets, pikes and raised tools.
+  if (sprite.paintedPoses || !motion.articulateHead) {
+    context.drawImage(image, image.worldLeft ?? left, image.worldTop ?? top,
+      image.width / SCALE, image.height / SCALE);
     context.restore();
     return;
   }
@@ -1339,6 +1377,65 @@ function drawMovePreview(preview, zoom, time) {
   ctx.restore();
 }
 
+// Reuse entries across frames. Depth uses the screen projection of each
+// contact point, so turning the camera also turns the occlusion order.
+function queueSceneItem(kind, entity, depth, support = null) {
+  const index = sceneItems.length;
+  const item = scenePool[index] || (scenePool[index] = {});
+  item.kind = kind;
+  item.support = support;
+  item.entity = entity;
+  item.depth = Math.round(depth);
+  sceneItems.push(item);
+}
+
+function drawUnit(u, alpha, rotation, hoverKind) {
+  const unitType = u.unitType || u.type;
+  const sp = sprites[u.side][unitType];
+  const wallElevation = u.wallElevation || 0;
+  // Elevation is screen-vertical, not map-north. Counter-rotate the lift into
+  // world space so troops remain on the firing walk in every camera view.
+  const ix = u.px + (u.x - u.px) * alpha - Math.sin(rotation) * wallElevation;
+  const witchVisual = isBroomWitch(u) ? getWitchFlightVisual(u, alpha) : null;
+  const iy = u.py + (u.y - u.py) * alpha
+    - Math.cos(rotation) * wallElevation - (witchVisual?.height || 0);
+  let frame;
+  if (witchVisual && sp.flightFrameStart !== null) {
+    frame = sp.flightFrameStart + getWitchFlightFrame(u);
+  } else if (unitType === 'woman_villager') {
+    frame = getWomanVillagerFrame(u, hoverKind === 'attack' && u.selected);
+  } else if (u.type === 'villager') {
+    frame = getWorkerFrame(u, hoverKind === 'attack' && u.selected);
+  } else {
+    frame = getMilitaryFrame(u);
+  }
+  const rearView = viewMirrorsHorizontalFacing(rotation);
+  const facingValue = u.moving && Number.isFinite(u.visualFacing) ? u.visualFacing : u.facing;
+  const dir = (facingValue >= 0) !== rearView ? 0 : 1;
+  const visualFacing = dir === 0 ? 1 : -1;
+  ctx.save();
+  ctx.translate(ix, iy);
+  ctx.rotate(-rotation);
+  if (witchVisual) drawWitchFlightAtmospherics(ctx, sp, witchVisual, visualFacing);
+  if (witchVisual && witchVisual.airborne > 0.12) {
+    ctx.save();
+    ctx.globalAlpha = 0.16 + witchVisual.speedRatio * 0.05;
+    drawAnimatedCharacterFrame(ctx, sp.frames[dir][frame], sp, witchVisual.motion);
+    ctx.restore();
+    drawWitchFlightDetailOverlay(ctx, sp, witchVisual, visualFacing);
+  } else {
+    drawAnimatedCharacterFrame(
+      ctx,
+      sp.frames[dir][frame],
+      sp,
+      witchVisual?.motion || getCharacterMotion(u, visualFacing),
+    );
+  }
+  drawThrowingTorch(u, 0, 0, visualFacing);
+  drawStarWarsEnergyBlade(u, visualFacing);
+  ctx.restore();
+}
+
 export function draw(
   world, alpha, dragRect, placementPreview = null, resourceHover = null, movePreview = null,
   hoverKind = null,
@@ -1394,22 +1491,25 @@ export function draw(
   drawSmokeUnder(ctx, world, alpha);
   drawTowerAttackRanges(ctx, world.buildings, world.time);
 
+  sceneItems.length = 0;
+  visibleSupports.clear();
+  visibleBuildings.length = 0;
+  const depthAt = (x, y) => sin * x + cos * y;
+  visitVisibleTerrainTrees(visibleWorld, tree => queueSceneItem('terrainTree', tree, depthAt(tree.x, tree.y)));
   for (const resource of world.resources) {
-    if (resource.alive && resource.amount > 0
-      && circleIntersectsBounds(resource, visibleWorld, 140)) drawResourceNode(resource);
-  }
-
-  buildingSortBuf.length = 0;
-  for (const building of world.buildings) {
-    if (building.alive && circleIntersectsBounds(building, visibleWorld, 190)) {
-      buildingSortBuf.push(building);
+    if (resource.alive && resource.amount > 0 && circleIntersectsBounds(resource, visibleWorld, 140)) {
+      queueSceneItem('resource', resource, depthAt(resource.x, resource.y));
     }
   }
-  buildingSortBuf.sort((a, b) => worldViewDepth(camera, a.x, a.y) - worldViewDepth(camera, b.x, b.y));
+  for (const building of world.buildings) {
+    if (building.alive && circleIntersectsBounds(building, visibleWorld, 190)) {
+      visibleBuildings.push(building);
+    }
+  }
 
   // Fields are parts of a mill complex, not unrelated map cards. Restrained
   // wheel ruts link every parcel to its parent mill beneath actors/structures.
-  for (const field of buildingSortBuf) {
+  for (const field of visibleBuildings) {
     if (!field.alive || field.type !== 'farm' || !Number.isFinite(field.millId)) continue;
     const mill = world.buildings.find(building => building.id === field.millId
       && building.alive && building.type === 'mill');
@@ -1434,24 +1534,87 @@ export function draw(
     ctx.restore();
   }
 
-  // Stairs draw in the same depth-sorted pass as their host wall: the stair
-  // painter is two-sided and its centre sits offset from the wall, so the sort
-  // puts it in front of the curtain when its side faces the camera and behind
-  // it otherwise — correct occlusion in all four view rotations.
-  for (const building of buildingSortBuf) {
-    if (RAILWAY_BUILDING_TYPES.has(building.type)) drawRailwayEntity(ctx, building, world.time);
-    else drawBuilding(building, world);
+  for (const building of visibleBuildings) {
+    let depth = depthAt(building.x, building.y);
+    if (building.type === TRACK_TYPE) {
+      drawRailwayEntity(ctx, building, world.time);
+    } else if (building.type === 'farm' && building.complete) {
+      drawBuilding(building, world);
+      queueSceneItem('crop', building, depth + building.h * 0.45);
+    } else {
+      // Draw the lintel in front of troops underneath an open gate. Defenders
+      // on the bridge use its deck as their minimum depth.
+      if (building.type === 'gate') depth += building.h * 0.5;
+      if (isFortificationType(building.type) || building.type === 'wall_stairs') {
+        visibleSupports.set(building.id, building);
+      }
+      queueSceneItem('building', building, depth);
+    }
   }
-  drawSettlementLanterns(ctx, world, visibleWorld, world.time);
   for (const train of world.trains || []) {
-    if (circleIntersectsBounds(train, visibleWorld, 180)) drawHogwartsTrain(ctx, train, world.time);
+    if (circleIntersectsBounds(train, visibleWorld, 180)) {
+      queueSceneItem('train', train, depthAt(train.x, train.y));
+    }
   }
   for (const model of world.printedModels || []) {
-    if (circleIntersectsBounds(model, visibleWorld, 48)) drawPrintedModel(ctx, model, world.time);
+    if (circleIntersectsBounds(model, visibleWorld, 48)) {
+      queueSceneItem('model', model, depthAt(model.x, model.y));
+    }
   }
   for (const destruction of world.destructions || []) {
     if (circleIntersectsBounds(destruction, visibleWorld, 190)) {
-      drawBuildingCollapse(destruction, world.time);
+      queueSceneItem('collapse', destruction, depthAt(destruction.x, destruction.y));
+    }
+  }
+  const lanterns = getVisibleSettlementLanterns(world, visibleWorld);
+  for (const lantern of lanterns) queueSceneItem('lantern', lantern, depthAt(lantern.x, lantern.y));
+
+  sortBuf.length = 0;
+  groundSelection.length = 0;
+  for (const unit of world.units) {
+    if (!unit.alive || !circleIntersectsBounds(unit, visibleWorld, 96)) continue;
+    sortBuf.push(unit);
+    if (unit.selected && !unit.wallElevation) groundSelection.push(unit);
+    drawWitchFlightShadow(ctx, unit, alpha, rotation);
+    const x = unit.px + (unit.x - unit.px) * alpha;
+    const y = unit.py + (unit.y - unit.py) * alpha;
+    let depth = depthAt(x, y);
+    let support = null;
+    if (unit.wallElevation > 0) {
+      const supportId = unit.wallMount?.wallId || unit.wallTravel?.points[unit.wallTravel.index]?.wallId
+        || unit.wallOrder?.stairId;
+      support = visibleSupports.get(supportId);
+      if (support) {
+        const lintel = support.type === 'gate' ? support.h * 0.5 : 0;
+        depth = Math.max(depth, Math.round(depthAt(support.x, support.y) + lintel) + 1);
+      }
+    }
+    queueSceneItem('unit', unit, depth, support);
+  }
+  drawSelection(ctx, groundSelection, alpha);
+  sceneItems.sort((a, b) => a.depth - b.depth
+    || (a.kind === 'unit') - (b.kind === 'unit') || (a.entity.id || 0) - (b.entity.id || 0));
+  for (const { kind, entity, support } of sceneItems) {
+    switch (kind) {
+      case 'unit':
+        if (entity.wallElevation && entity.selected) {
+          raisedSelection[0] = entity;
+          drawSelection(ctx, raisedSelection, alpha);
+        }
+        drawUnit(entity, alpha, rotation, hoverKind);
+        if (support && isFortificationType(support.type)) drawRampartCover(entity, support, alpha);
+        break;
+      case 'building':
+        if (RAILWAY_BUILDING_TYPES.has(entity.type)) drawRailwayEntity(ctx, entity, world.time);
+        else drawBuilding(entity, world);
+        break;
+      case 'resource': drawResourceNode(entity); break;
+      case 'terrainTree': drawTerrainTree(ctx, entity, rotation); break;
+      case 'lantern': drawSettlementLantern(ctx, entity, world.time, rotation); break;
+      case 'crop': drawFarmForeground(entity); break;
+      case 'train': drawHogwartsTrain(ctx, entity, world.time); break;
+      case 'model': drawPrintedModel(ctx, entity, world.time); break;
+      case 'collapse': drawBuildingCollapse(entity, world.time); break;
     }
   }
 
@@ -1494,7 +1657,7 @@ export function draw(
             preview.type,
             preview.x,
             preview.y,
-            preview.orientation,
+            preview.orientation, 0, preview.w,
           );
           ctx.beginPath();
           ctx.moveTo(corners[0].x, corners[0].y);
@@ -1509,8 +1672,8 @@ export function draw(
           const length = Math.hypot(axis.x, axis.y) || 1;
           const nx = axis.x / length, ny = axis.y / length;
           for (const sign of [-1, 1]) {
-            const ex = preview.x + nx * def.w * 0.5 * sign;
-            const ey = preview.y + ny * def.w * 0.5 * sign;
+            const ex = preview.x + nx * (preview.w || def.w) * 0.5 * sign;
+            const ey = preview.y + ny * (preview.w || def.w) * 0.5 * sign;
             ctx.beginPath();
             ctx.arc(ex, ey, 3.5 / z, 0, Math.PI * 2);
             ctx.fillStyle = placementPreview.valid ? '#d9f2ca' : '#ffd0c7';
@@ -1564,76 +1727,6 @@ export function draw(
 
   drawMovePreview(movePreview, z, world.time);
   drawOrderFlags(ctx, world);
-
-  // visible-unit list, sorted by y for correct overlap
-  sortBuf.length = 0;
-  for (const u of world.units) {
-    if (!u.alive) continue;
-    if (!circleIntersectsBounds(u, visibleWorld, 56)) continue;
-    sortBuf.push(u);
-  }
-  sortBuf.sort((a, b) => {
-    const depthA = Math.round(worldViewDepth(camera, a.x, a.y));
-    const depthB = Math.round(worldViewDepth(camera, b.x, b.y));
-    // Dense ranks can move by fractions of a pixel during separation. One-world-
-    // pixel depth layers give the sort a transitive, stable id tie-break.
-    return depthA - depthB || a.id - b.id;
-  });
-
-  // Selection rings go under the sprites so they read as marks on the ground.
-  drawSelection(ctx, sortBuf, alpha);
-  for (const u of sortBuf) drawWitchFlightShadow(ctx, u, alpha, rotation);
-
-  for (const u of sortBuf) {
-    const unitType = u.unitType || u.type;
-    const sp = sprites[u.side][unitType];
-    const wallElevation = u.wallElevation || 0;
-    // Elevation is screen-vertical, not map-north. Counter-rotate the lift into
-    // world space so troops remain on the firing walk in every camera view.
-    const ix = u.px + (u.x - u.px) * alpha - Math.sin(rotation) * wallElevation;
-    const witchVisual = isBroomWitch(u) ? getWitchFlightVisual(u, alpha) : null;
-    const iy = u.py + (u.y - u.py) * alpha
-      - Math.cos(rotation) * wallElevation - (witchVisual?.height || 0);
-    let frame;
-    if (witchVisual && sp.flightFrameStart !== null) {
-      frame = sp.flightFrameStart + getWitchFlightFrame(u);
-    } else if (unitType === 'woman_villager') {
-      frame = getWomanVillagerFrame(u, hoverKind === 'attack' && u.selected);
-    } else if (u.type === 'villager') {
-      frame = getWorkerFrame(u, hoverKind === 'attack' && u.selected);
-    } else {
-      frame = getMilitaryFrame(u);
-    }
-    const rearView = viewMirrorsHorizontalFacing(rotation);
-    const facingValue = u.moving && Number.isFinite(u.visualFacing) ? u.visualFacing : u.facing;
-    const dir = (facingValue >= 0) !== rearView ? 0 : 1;
-    const visualFacing = dir === 0 ? 1 : -1;
-    ctx.save();
-    ctx.translate(ix, iy);
-    ctx.rotate(-rotation);
-    if (witchVisual) drawWitchFlightAtmospherics(ctx, sp, witchVisual, visualFacing);
-    if (witchVisual && witchVisual.airborne > 0.12) {
-      ctx.save();
-      ctx.globalAlpha = 0.16 + witchVisual.speedRatio * 0.05;
-      drawAnimatedCharacterFrame(ctx, sp.frames[dir][frame], sp, witchVisual.motion);
-      ctx.restore();
-      drawWitchFlightDetailOverlay(ctx, sp, witchVisual, visualFacing);
-    } else {
-      drawAnimatedCharacterFrame(
-        ctx,
-        sp.frames[dir][frame],
-        sp,
-        witchVisual?.motion || getCharacterMotion(u, visualFacing),
-      );
-    }
-    drawThrowingTorch(u, 0, 0, visualFacing);
-    drawStarWarsEnergyBlade(u, visualFacing);
-    ctx.restore();
-  }
-
-  // Near rows occlude boots and lower legs, making the hoeing villager read as
-  // physically inside the crop instead of pasted above it.
-  for (const building of buildingSortBuf) drawFarmForeground(building);
 
   drawBuildingFires(ctx, world);
 

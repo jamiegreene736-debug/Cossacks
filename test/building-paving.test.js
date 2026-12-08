@@ -151,3 +151,11 @@ test('Hogwarts village plazas are broad enough for a complete Hogsmeade-style br
       layout.borderCount + layout.innerBorderCount);
   }
 });
+
+test('herringbone brick bodies cover the field with narrow mortar joints', () => {
+  const layout = getBuildingPavingLayout(105, 64, 1732);
+  const bricks = layout.pavers.filter(paver => paver.kind === 'field');
+  const bodyArea = bricks.reduce((area, brick) => area + brick.length * brick.width, 0);
+  const coverage = bodyArea / (Math.PI * layout.fieldRadius ** 2);
+  assert.ok(coverage > 0.76 && coverage < 0.91, `brick field coverage was ${coverage}`);
+});

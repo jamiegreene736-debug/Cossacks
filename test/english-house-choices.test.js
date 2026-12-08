@@ -104,3 +104,18 @@ test('villagers place the selected English house type instead of a random varian
   assert.equal(result.building.type, 'spooky_house');
   assert.equal(result.building.visualVariant, null);
 });
+
+test('ordinary residences vary by faction while named housing choices keep their own art', async () => {
+  for (const [nation, filenames] of Object.entries({
+    england: ['english-gabled-house.webp', 'english-ashlar-house.webp'],
+    ottoman: ['ottoman-oriel-house.webp', 'ottoman-merchant-house.webp'],
+  })) {
+    const keys = [0, 1, 2].map(id => getBuildingProductionArtSpec(nation, 'house', id).key);
+    assert.equal(new Set(keys).size, 3);
+    assert.equal(getBuildingProductionArtSpec(nation, 'house', 3).key, keys[0]);
+    for (const name of filenames) {
+      assert.ok((await stat(new URL(`../assets/buildings/${name}`, import.meta.url))).size > 0);
+    }
+  }
+  assert.equal(getBuildingProductionArtSpec('england', 'english_cottage', 2).key, 'englishCottage');
+});

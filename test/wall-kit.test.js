@@ -146,3 +146,15 @@ test('masonry detail profile marks dressed zones for terminals and gates', () =>
   assert.equal(gate.hasBatteredPlinth, false);
   assert.equal(gate.hasPbrLayering, true);
 });
+
+test('dragging a straight neighbour backwards keeps the joined socket straight', () => {
+  const left = createBuilding(0, 'wall', 300, 800, true, { orientation: 0 });
+  const right = createBuilding(0, 'wall', 388, 800, true, { orientation: Math.PI });
+  const world = makeWorld([left, right]);
+  for (const building of [left, right]) {
+    const topology = classifyWallKitTopology(building, world);
+    assert.ok(topology.joinedEnds[1]);
+    assert.ok(Math.abs(topology.bendRadians[1]) < 1e-6);
+    assert.equal(topology.isInnerCorner || topology.isOuterCorner, false);
+  }
+});

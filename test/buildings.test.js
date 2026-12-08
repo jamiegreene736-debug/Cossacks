@@ -45,7 +45,7 @@ test('displayed architecture remains decisively larger than human-scale units', 
   // Short 2 m fillers are intentionally half-module; full curtain and civic
   // architecture must still read larger than a soldier.
   const architecturalTypes = BUILT_STRUCTURE_TYPES.filter(
-    type => type !== 'wall_stairs' && type !== 'wall_short',
+    type => !BUILDING_TYPES[type].fortification && !BUILDING_TYPES[type].wallAttachment,
   );
 
   for (const type of architecturalTypes) {
@@ -60,10 +60,14 @@ test('displayed architecture remains decisively larger than human-scale units', 
     getBuildingPresentation('wall_short').displayArtWidth >= infantryWidth,
     'short wall modules should still read at least as wide as an infantryman',
   );
-  assert.ok(getBuildingPresentation('wall_short').visualScale >= 1.25);
+  for (const type of ['wall', 'wall_short', 'gate', 'wall_stairs']) {
+    for (const nation of ['england', 'ottoman', 'starwars', 'hogwarts']) {
+      assert.equal(getBuildingPresentation(type, undefined, nation).visualScale, 1,
+        'the draw transform must preserve the world-space sockets and walkable deck');
+    }
+  }
 
   assert.ok(BUILDING_TYPES.town_center.visualScale > BUILDING_TYPES.house.visualScale);
-  assert.ok(BUILDING_TYPES.wall.visualScale > BUILDING_TYPES.barracks.visualScale);
 });
 
 test('Hogwarts and StarWars buildings use role-specific presentation scale', () => {
@@ -331,8 +335,8 @@ test('connected wall stamps cannot overpaint neighboring modules with background
     drawSilhouetteLining: false,
   });
   assert.deepEqual(getFortificationStampLayerProfile('gate', [true, true]), {
-    drawGrounding: true,
-    drawSilhouetteLining: true,
+    drawGrounding: false,
+    drawSilhouetteLining: false,
   });
 });
 

@@ -3,8 +3,9 @@
 // result back into natural-looking waypoints around walls and settlement props.
 
 import { WORLD } from './config.js';
+import { fortificationAxis, isGatePassable, lineHitsFortificationMasonry } from './fortifications.js';
 import {
-  pointInsideStructure, segmentIntersectsStructure, structureBlocksGround,
+  pointInsideStructure, segmentIntersectsStructure, structureBlocksGround, structureObstacleFrame,
 } from './obstacles.js';
 
 export const NAV_CELL = 32;
@@ -26,13 +27,64 @@ function distanceToSegment(px, py, x0, y0, x1, y1) {
   return Math.hypot(px - (x0 + dx * t), py - (y0 + dy * t));
 }
 
+// Most footsteps touch a single small area, even on a map with several large
+// villages. Keep local candidates separate from exact footprint tests.
+const LOCAL_CELL = 256;
+const PADDED_CLEARANCE = 24;
+const LOCAL_COLUMNS = Math.ceil(WORLD.w / LOCAL_CELL);
+const localMaps = new WeakMap();
+const EMPTY_CELL = Object.freeze({ buildings: [], resources: [] });
+
+function localCell(world, x, y) {
+  let map = localMaps.get(world);
+  if (!map || map.time !== world.time || map.version !== world.navigationVersion
+    || map.buildings !== world.buildings || map.resources !== world.resources
+    || map.nb !== world.buildings.length || map.nr !== world.resources.length) {
+    map = { cells: new Map(), time: world.time, version: world.navigationVersion,
+      buildings: world.buildings, resources: world.resources, nb: world.buildings.length, nr: world.resources.length };
+    const add = (b, rx, ry, field) => {
+      const left = Math.max(0, Math.floor((b.x - rx) / LOCAL_CELL));
+      const right = Math.min(LOCAL_COLUMNS - 1, Math.floor((b.x + rx) / LOCAL_CELL));
+      const top = Math.max(0, Math.floor((b.y - ry) / LOCAL_CELL));
+      const bottom = Math.floor((b.y + ry) / LOCAL_CELL);
+      for (let row = top; row <= bottom; row++) {
+        for (let col = left; col <= right; col++) {
+          const key = row * LOCAL_COLUMNS + col;
+          let cell = map.cells.get(key);
+          if (!cell) map.cells.set(key, cell = { buildings: [], resources: [] });
+          cell[field].push(b);
+        }
+      }
+    };
+    for (const b of world.buildings) {
+      if (!b.alive) continue;
+      const f = structureObstacleFrame(b, PADDED_CLEARANCE);
+      if (f) add(b, Math.abs(f.axis.x) * f.halfLength + Math.abs(f.normal.x) * f.halfThickness,
+        Math.abs(f.axis.y) * f.halfLength + Math.abs(f.normal.y) * f.halfThickness, 'buildings');
+    }
+    for (const r of world.resources) {
+      if (r.alive && r.amount > 0) add(r, r.radius + PADDED_CLEARANCE, r.radius + PADDED_CLEARANCE, 'resources');
+    }
+    localMaps.set(world, map);
+  }
+  return map.cells.get(Math.floor(y / LOCAL_CELL) * LOCAL_COLUMNS + Math.floor(x / LOCAL_CELL)) || EMPTY_CELL;
+}
+
+export function nearbyGroundBuildings(world, unit) {
+  return (unit.radius || 0) + 2 <= PADDED_CLEARANCE
+    ? localCell(world, unit.x, unit.y).buildings : world.buildings;
+}
+
 export function pointBlocksGround(world, x, y, clearance = 7) {
   if (x < clearance || y < clearance || x > WORLD.w - clearance || y > WORLD.h - clearance) return true;
-  for (const building of world.buildings) {
-    if (structureBlocksGround(building, world.time)
+  const candidates = clearance <= PADDED_CLEARANCE ? localCell(world, x, y) : world;
+  for (const building of candidates.buildings) {
+    if (building.alive && building.complete && building.type === 'gate') {
+      if (lineHitsFortificationMasonry(building, x, y, x, y, clearance, world.time)) return true;
+    } else if (structureBlocksGround(building, world.time)
       && pointInsideStructure(building, x, y, clearance)) return true;
   }
-  for (const resource of world.resources) {
+  for (const resource of candidates.resources) {
     if (resource.alive && resource.amount > 0
       && Math.hypot(x - resource.x, y - resource.y) <= resource.radius + clearance) return true;
   }
@@ -40,11 +92,16 @@ export function pointBlocksGround(world, x, y, clearance = 7) {
 }
 
 export function segmentBlocksGround(world, x0, y0, x1, y1, clearance = 7) {
-  for (const building of world.buildings) {
-    if (structureBlocksGround(building, world.time)
+  const sameCell = Math.floor(x0 / LOCAL_CELL) === Math.floor(x1 / LOCAL_CELL)
+    && Math.floor(y0 / LOCAL_CELL) === Math.floor(y1 / LOCAL_CELL);
+  const candidates = clearance <= PADDED_CLEARANCE && sameCell ? localCell(world, x0, y0) : world;
+  for (const building of candidates.buildings) {
+    if (building.alive && building.complete && building.type === 'gate') {
+      if (lineHitsFortificationMasonry(building, x0, y0, x1, y1, clearance, world.time)) return true;
+    } else if (structureBlocksGround(building, world.time)
       && segmentIntersectsStructure(building, x0, y0, x1, y1, clearance)) return true;
   }
-  for (const resource of world.resources) {
+  for (const resource of candidates.resources) {
     if (resource.alive && resource.amount > 0
       && distanceToSegment(resource.x, resource.y, x0, y0, x1, y1)
         <= resource.radius + clearance) return true;
@@ -175,11 +232,82 @@ function smoothPath(world, start, gridPath, goal, clearance) {
   return result;
 }
 
+// The grid's cell occupancy is shared by all planners of the same clearance.
+const plannerGrids = new WeakMap();
+function occupancyGrid(world, clearance) {
+  let cache = plannerGrids.get(world);
+  if (!cache || cache.time !== world.time || cache.version !== world.navigationVersion
+    || cache.buildingCount !== world.buildings.length || cache.resourceCount !== world.resources.length) {
+    const shapes = world.buildings.filter(b => b.alive && (structureBlocksGround(b, world.time)
+      || (b.type === 'gate' && b.complete)));
+    const deposits = world.resources.filter(r => r.alive && r.amount > 0);
+    const signature = shapes.map(b => [b.id, b.type, b.nation, b.x, b.y, b.rotation,
+      b.orientation, b.w, b.type === 'gate' && isGatePassable(b, world.time)].join(','))
+      .concat(deposits.map(r => [r.id, r.x, r.y, r.radius].join(','))).join('|');
+    if (!cache || cache.signature !== signature) cache = { signature, grids: new Map() };
+    Object.assign(cache, { time: world.time, version: world.navigationVersion,
+      buildingCount: world.buildings.length, resourceCount: world.resources.length, shapes, deposits });
+    plannerGrids.set(world, cache);
+  }
+  if (cache.grids.has(clearance)) return cache.grids.get(clearance);
+  const blocked = new Uint8Array(NODE_COUNT);
+  const mark = (x, y, rx, ry, contains) => {
+    const minX = Math.max(0, Math.floor((x - rx) / NAV_CELL));
+    const maxX = Math.min(COLS - 1, Math.floor((x + rx) / NAV_CELL));
+    const minY = Math.max(0, Math.floor((y - ry) / NAV_CELL));
+    const maxY = Math.min(ROWS - 1, Math.floor((y + ry) / NAV_CELL));
+    for (let row = minY; row <= maxY; row++) {
+      for (let col = minX; col <= maxX; col++) {
+        const index = nodeIndex(col, row);
+        const p = worldPoint(index);
+        if (contains(p.x, p.y)) blocked[index] = 1;
+      }
+    }
+  };
+  for (const b of cache.shapes) {
+    const f = structureObstacleFrame(b, clearance);
+    const rx = Math.abs(f.axis.x) * f.halfLength + Math.abs(f.normal.x) * f.halfThickness;
+    const ry = Math.abs(f.axis.y) * f.halfLength + Math.abs(f.normal.y) * f.halfThickness;
+    mark(b.x, b.y, rx, ry, (x, y) => b.type === 'gate'
+      ? lineHitsFortificationMasonry(b, x, y, x, y, clearance, world.time)
+      : pointInsideStructure(b, x, y, clearance));
+  }
+  for (const r of cache.deposits) {
+    const radius = r.radius + clearance;
+    mark(r.x, r.y, radius, radius, (x, y) => Math.hypot(x - r.x, y - r.y) <= radius);
+  }
+  const grid = { blocked, edges: new Uint8Array(NODE_COUNT * 4) };
+  cache.grids.set(clearance, grid);
+  return grid;
+}
+
 export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7) {
   const start = { x: startX, y: startY };
   let goal = { x: goalX, y: goalY };
   if (!pointBlocksGround(world, goalX, goalY, clearance)
     && !segmentBlocksGround(world, startX, startY, goalX, goalY, clearance)) return [goal];
+
+  // The central arch can be narrower than a grid cell. Test an exact crossing
+  // on its normal so an otherwise clear approach never misses the opening.
+  let gateRoute = null, bestLength = Math.hypot(goalX - startX, goalY - startY) * 2;
+  for (const gate of world.buildings) {
+    if (!gate.alive || !gate.complete || !isGatePassable(gate, world.time)) continue;
+    const axis = fortificationAxis(gate.orientation);
+    const nx = -axis.y, ny = axis.x;
+    const side = Math.sign((startX - gate.x) * nx + (startY - gate.y) * ny);
+    if (!side || side * ((goalX - gate.x) * nx + (goalY - gate.y) * ny) >= 0) continue;
+    const offset = (gate.h / 2 + clearance + 8) * side;
+    const entry = { x: gate.x + nx * offset, y: gate.y + ny * offset };
+    const exit = { x: gate.x - nx * offset, y: gate.y - ny * offset };
+    const length = Math.hypot(startX - entry.x, startY - entry.y) + 2 * Math.abs(offset)
+      + Math.hypot(goalX - exit.x, goalY - exit.y);
+    if (length >= bestLength || segmentBlocksGround(world, startX, startY, entry.x, entry.y, clearance)
+      || segmentBlocksGround(world, entry.x, entry.y, exit.x, exit.y, clearance)
+      || segmentBlocksGround(world, exit.x, exit.y, goalX, goalY, clearance)) continue;
+    gateRoute = [entry, exit, goal];
+    bestLength = length;
+  }
+  if (gateRoute) return gateRoute;
 
   const startNode = nearestNavigableNode(world, startX, startY, clearance);
   const goalNode = nearestNavigableNode(world, goalX, goalY, clearance);
@@ -189,17 +317,17 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
   const cameFrom = new Int32Array(NODE_COUNT);
   const scores = new Float64Array(NODE_COUNT);
   const closed = new Uint8Array(NODE_COUNT);
-  const blocked = new Int8Array(NODE_COUNT);
+  const { blocked, edges } = occupancyGrid(world, clearance);
   cameFrom.fill(-1);
   scores.fill(Infinity);
-  blocked.fill(-1);
   scores[startNode] = 0;
   open.push(startNode, heuristic(startNode, goalNode));
 
   const nodeBlocked = index => {
-    if (blocked[index] < 0) {
-      const point = worldPoint(index);
-      blocked[index] = pointBlocksGround(world, point.x, point.y, clearance) ? 1 : 0;
+    if (nodeX(index) === COLS - 1 || nodeY(index) === ROWS - 1
+      || clearance > NAV_CELL * 0.5) {
+      const p = worldPoint(index);
+      if (p.x < clearance || p.x > WORLD.w - clearance || p.y < clearance || p.y > WORLD.h - clearance) return true;
     }
     return blocked[index] === 1;
   };
@@ -209,7 +337,13 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
     const current = entry.node;
     if (closed[current]) continue;
     if (current === goalNode) {
-      return smoothPath(world, start, reconstruct(cameFrom, goalNode), goal, clearance);
+      const gridPath = reconstruct(cameFrom, goalNode);
+      if (pointBlocksGround(world, startX, startY, clearance)) {
+        const escape = gridPath.shift();
+        const rest = smoothPath(world, escape, gridPath, goal, clearance);
+        return rest.length ? [escape, ...rest] : [];
+      }
+      return smoothPath(world, start, gridPath, goal, clearance);
     }
     closed[current] = 1;
     const cx = nodeX(current);
@@ -223,6 +357,14 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
       if (dx && dy) {
         if (nodeBlocked(nodeIndex(cx + dx, cy)) || nodeBlocked(nodeIndex(cx, cy + dy))) continue;
       }
+      // Clear endpoints can still straddle a wall or clip a round deposit.
+      // Remember this undirected edge along one of four axes for other units.
+      const edge = Math.min(current, neighbor) * 4 + (dy === 0 ? 0 : dx === 0 ? 1 : dx === dy ? 2 : 3);
+      if (!edges[edge]) {
+        const a = worldPoint(current), b = worldPoint(neighbor);
+        edges[edge] = segmentBlocksGround(world, a.x, a.y, b.x, b.y, clearance) ? 2 : 1;
+      }
+      if (edges[edge] === 2) continue;
       const tentative = scores[current] + cost;
       if (tentative + 1e-8 >= scores[neighbor]) continue;
       cameFrom[neighbor] = current;
@@ -234,8 +376,14 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
 }
 
 export function assignUnitPath(world, unit, goalX, goalY) {
-  if (!unit?.alive || unit.wallMount) return false;
-  const path = findUnitPath(world, unit.x, unit.y, goalX, goalY, unit.radius + 10);
+  if (!unit?.alive || unit.wallMount || unit.wallTravel || unit.wallAscent) return false;
+  // A sealed or crowded frontage should not trigger a full-map A* search on
+  // every animation frame. A new destination or changed structure retries immediately.
+  if (unit.navigationFailedVersion === (world.navigationVersion || 0)
+    && Math.hypot(goalX - unit.navigationFailedX, goalY - unit.navigationFailedY) < 3
+    && Math.hypot(unit.x - unit.navigationFailedFromX, unit.y - unit.navigationFailedFromY) < 3
+    && world.time < unit.navigationRetryAt) return false;
+  const path = findUnitPath(world, unit.x, unit.y, goalX, goalY, unit.radius + 2);
   unit.navigationPath = path;
   unit.navigationIndex = 0;
   unit.navigationGoalX = goalX;
@@ -244,6 +392,9 @@ export function assignUnitPath(world, unit, goalX, goalY) {
   unit.navigationFailedX = path.length ? NaN : goalX;
   unit.navigationFailedY = path.length ? NaN : goalY;
   unit.navigationFailedVersion = path.length ? -1 : unit.navigationVersion;
+  unit.navigationFailedFromX = unit.x;
+  unit.navigationFailedFromY = unit.y;
+  unit.navigationRetryAt = world.time + 1;
   return path.length > 0;
 }
 

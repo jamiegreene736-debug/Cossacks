@@ -11,7 +11,7 @@ import {
   findResourceAt, isRepairableBuilding, setRallyPoint,
 } from './economy.js';
 import {
-  assignMusketeersToWall, dismountWallUnits,
+  assignInfantryToWall, canOccupyWall, deckHeight, dismountWallUnits, fortificationAxis, pointInsideFortification,
   isFortificationType, rotateFortificationOrientation,
 } from './fortifications.js';
 import { formatPeaceTime, isPeaceTime } from './truce.js';
@@ -296,8 +296,40 @@ export function canPlayerSelectEntity(world, entity) {
     && world.sides[entity.side]?.team === controlledTeam;
 }
 
+// Elevated sprites stay screen-upright as the board turns. Undo the same lift
+// used by the renderer before testing a firing walk or the soldier on it.
+function visibleWallAt(world, x, y, side) {
+  const sin = Math.sin(camera.rotation || 0), cos = Math.cos(camera.rotation || 0);
+  let best = null, bestDistance = Infinity;
+  for (const wall of world.buildings) {
+    if (!wall.alive || !wall.complete || !isFortificationType(wall.type)
+      || (side != null && wall.side !== side)) continue;
+    const axis = fortificationAxis(wall.orientation);
+    // Gate wings rise towards the central platform. Test each deck height
+    // against its local surface, so side views remain clickable on the slope.
+    const heights = wall.type === 'gate' ? [40, 48, 57] : [40];
+    for (const height of heights) {
+      const wx = x + sin * height, wy = y + cos * height;
+      if (!pointInsideFortification(wall, wx, wy, 5)) continue;
+      const dx = wx - wall.x, dy = wy - wall.y;
+      const along = dx * axis.x + dy * axis.y;
+      const distance = Math.abs(dx * axis.y - dy * axis.x) + Math.abs(deckHeight(wall, along) - height);
+      if (distance < bestDistance) { best = wall; bestDistance = distance; }
+    }
+  }
+  return best;
+}
+
 export function findPlayerSelectableEntityAt(world, x, y) {
-  const entity = findEntityAt(world, x, y);
+  const sin = Math.sin(camera.rotation || 0), cos = Math.cos(camera.rotation || 0);
+  let defender = null, nearest = Infinity;
+  for (const unit of world.units) {
+    if (!unit.wallElevation || !canPlayerSelectEntity(world, unit)) continue;
+    const lift = unit.wallElevation + 5;
+    const distance = Math.hypot(unit.x - sin * lift - x, unit.y - cos * lift - y);
+    if (distance < unit.radius + 7 && distance < nearest) { defender = unit; nearest = distance; }
+  }
+  const entity = defender || visibleWallAt(world, x, y) || findEntityAt(world, x, y);
   return canPlayerSelectEntity(world, entity) ? entity : null;
 }
 
@@ -387,7 +419,8 @@ function issueOrder(screenX, screenY) {
   const enemy = findEntityAt(world, point.x, point.y, 1);
   if (enemy && attackUnits(world, units, enemy)) return;
 
-  const ownEntity = findEntityAt(world, point.x, point.y, controlledSide);
+  const ownEntity = visibleWallAt(world, point.x, point.y, controlledSide)
+    || findEntityAt(world, point.x, point.y, controlledSide);
   if (assignVillagersToConstruction(world, workers, ownEntity)) {
     world.flags.push({ x: ownEntity.x, y: ownEntity.y, life: 1.2, max: 1.2 });
     callbacks.onOrder?.('build');
@@ -401,11 +434,13 @@ function issueOrder(screenX, screenY) {
     return;
   }
 
-  const musketeers = units.filter(unit => unit.type === 'musk');
-  if (musketeers.length && ownEntity?.entityKind === 'building' && ownEntity.complete) {
-    const result = assignMusketeersToWall(world, musketeers, ownEntity);
+  const infantry = units.filter(canOccupyWall);
+  if (infantry.length && ownEntity?.entityKind === 'building' && ownEntity.complete) {
+    const result = assignInfantryToWall(world, infantry, ownEntity);
     if (result.assigned) {
       world.flags.push({ x: ownEntity.x, y: ownEntity.y, life: 1.2, max: 1.2, rally: true });
+      callbacks.onPlayerCommand?.({ kind: 'mount-wall', side: controlledSide,
+        unitIds: infantry.map(u => u.id), targetId: ownEntity.id });
       callbacks.onToast?.(result.message, 'good');
       callbacks.onOrder?.('move');
       return;
@@ -825,7 +860,11 @@ export function cancelPlacement() {
 
 function updatePlacement(screenX, screenY) {
   if (!placement) return;
-  const point = screenToWorld(screenX, screenY);
+  let point = screenToWorld(screenX, screenY);
+  if (placement.type === 'gate') {
+    const wall = visibleWallAt(getWorld(), point.x, point.y, controlledSide);
+    if (wall?.type === 'wall') point = { x: wall.x, y: wall.y };
+  }
   const validation = callbacks.onValidatePlacement?.(
     placement.type,
     point.x,
@@ -837,6 +876,7 @@ function updatePlacement(screenX, screenY) {
   placement.y = Number.isFinite(validation.y) ? validation.y : point.y;
   if (validation.orientation != null) placement.orientation = validation.orientation;
   placement.snappedToId = validation.snappedToId ?? null;
+  placement.w = validation.w;
   placement.millId = validation.millId ?? null;
   placement.fieldSlot = validation.fieldSlot ?? null;
   placement.wallId = validation.wallId ?? null;

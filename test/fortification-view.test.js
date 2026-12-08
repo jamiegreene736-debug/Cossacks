@@ -7,10 +7,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { createWorld, damage, spawnUnit } from '../js/sim.js';
+import { assignBuilders, createBuilding, stepEconomy } from '../js/economy.js';
 import { BUILDING_TYPES } from '../js/config.js';
 import { fortificationAxis, fortificationEndpoints } from '../js/fortifications.js';
 import { snapWallKitPieceToSocket, wallKitSockets } from '../js/wall-kit.js';
-import { bdFortViewAngle, setBuildingRefs } from '../js/gfx/buildings.js';
+import { bdFortViewAngle, getBuildingPresentation, getFortificationRenderProfile, setBuildingRefs } from '../js/gfx/buildings.js';
 
 const VIEW_ROTATIONS = [0, Math.PI / 2, Math.PI, Math.PI * 1.5];
 
@@ -34,7 +36,8 @@ function screenPoint(rotation, x, y) {
 function paintedSocket(rotation, building, sign) {
   const centre = screenPoint(rotation, building.x, building.y);
   const viewAxis = fortificationAxis(bdFortViewAngle(building.orientation));
-  const halfLength = BUILDING_TYPES[building.type].w * 0.5;
+  const halfLength = (building.w ?? BUILDING_TYPES[building.type].w) * 0.5
+    * getBuildingPresentation(building.type).visualScale;
   return {
     x: centre.x + viewAxis.x * halfLength * sign,
     y: centre.y + viewAxis.y * halfLength * sign,
@@ -105,4 +108,44 @@ test('painted module length never collapses under a camera turn', () => {
       }
     });
   }
+});
+
+test('a gate fitted to a full curtain and a standalone gate both meet their flanks', () => {
+  for (const width of [88, 104]) {
+    const gate = { type: 'gate', w: width, x: 375, y: 815, orientation: 0.69 };
+    const sockets = wallKitSockets(gate);
+    assert.ok(Math.abs(Math.hypot(sockets[0].x - sockets[1].x, sockets[0].y - sockets[1].y) - width) < 1e-6);
+    for (const end of [0, 1]) {
+      const orientation = gate.orientation + (end ? 0.72 : Math.PI);
+      const wall = { type: 'wall_short', ...snapWallKitPieceToSocket('wall_short', orientation, sockets[end]) };
+      for (const rotation of VIEW_ROTATIONS) {
+        withCameraRotation(rotation, () => {
+          const a = paintedSocket(rotation, gate, end ? 1 : -1);
+          const b = paintedSocket(rotation, wall, -1);
+          assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 0.001);
+        });
+      }
+    }
+  }
+});
+
+test('cached joins distinguish foundations and update after a builder completes a wall or it is demolished', () => {
+  const world = createWorld({ playerNation: 'england', enemyNation: 'ottoman' });
+  const left = createBuilding(0, 'wall', 1000, 1500, true, { orientation: 0 });
+  const next = createBuilding(0, 'wall', 1088, 1500, false, { orientation: 0 });
+  next.progress = 0.99;
+  world.buildings.push(left, next);
+  const previous = getFortificationRenderProfile(left, world);
+  assert.deepEqual(previous.joinedEnds, [false, false]);
+  assert.equal(getFortificationRenderProfile(left, world), previous, 'the next frame reuses the cached profile');
+  assert.deepEqual(getFortificationRenderProfile(left, world, true).joinedEnds, [false, true]);
+  const worker = spawnUnit(world, 0, 'villager', next.x + next.radius + 5, next.y);
+  assignBuilders(world, [worker], next);
+  stepEconomy(world, 1);
+  assert.ok(next.complete);
+  assert.deepEqual(getFortificationRenderProfile(left, world).joinedEnds, [false, true]);
+  damage(world, next, next.maxHp * 2, null);
+  assert.ok(!next.alive);
+  assert.deepEqual(getFortificationRenderProfile(left, world).joinedEnds, [false, false]);
+  assert.deepEqual(getFortificationRenderProfile(left, world, true).joinedEnds, [false, false]);
 });

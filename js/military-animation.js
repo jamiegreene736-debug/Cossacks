@@ -4,8 +4,9 @@ import {
 
 // Cached military atlases keep locomotion separate from combat presentation.
 // Foot and mounted units use authored six-pose cycles, then return to ready as
-// soon as movement ends. Artillery retains its compact 2-frame idle/fire sheet.
+// soon as movement ends. Field guns append four wheel phases to idle/fire.
 
+export const ARTILLERY_ROLL_FRAMES = 4;
 export const MILITARY_WALK_FRAME_COUNT = CHARACTER_WALK_FRAME_COUNT;
 
 const WALK_BOB = Object.freeze({
@@ -26,8 +27,13 @@ function getWalkPhase(unit) {
 }
 
 export function getMilitaryFrame(unit) {
-  if (unit.type === 'gun' || unit.unitType === 'starwars_pulse_cannon') {
-    return unit.fireT > 0 ? 1 : 0;
+  if (unit.unitType === 'starwars_pulse_cannon') return unit.fireT > 0 ? 1 : 0;
+  if ((unit.unitType || unit.type) === 'gun') {
+    if (unit.fireT > 0 || !unit.moving) return unit.fireT > 0 ? 1 : 0;
+    // The foreground tyre is about 10 world units in radius with 12 spokes.
+    const distance = unit.gaitDistance ?? ((unit.animT || 0) * 54);
+    const spokePitch = 2 * Math.PI * 10 / 12;
+    return 2 + Math.floor(distance * ARTILLERY_ROLL_FRAMES / spokePitch) % ARTILLERY_ROLL_FRAMES;
   }
 
   if (unit.moving) {

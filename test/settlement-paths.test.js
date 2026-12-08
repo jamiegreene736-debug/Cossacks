@@ -132,3 +132,21 @@ test('lantern posts avoid brick foundation circles and remain deterministic', ()
     }
   }
 });
+
+test('lanes approach facing plazas from between their endpoints', () => {
+  const market = createBuilding(0, 'marketplace', 500, 500, true);
+  const cottage = createBuilding(0, 'house', 800, 500, true);
+  const [link] = buildSettlementPathNetwork([market, cottage]).links;
+  const dx = link.end.x - link.start.x, dy = link.end.y - link.start.y;
+  const len2 = dx * dx + dy * dy;
+  for (const control of link.controls) {
+    const along = ((control.x - link.start.x) * dx + (control.y - link.start.y) * dy) / len2;
+    assert.ok(along > 0 && along < 1, 'a tight corner cannot fold the lane back across its endpoint');
+  }
+});
+
+test('courtyards of legacy buildings inherit their faction from the side', () => {
+  const house = createBuilding(1, 'house', 500, 500, true);
+  const [node] = getSettlementPathNodes([house], [{ nation: 'england' }, { nation: 'starwars' }]);
+  assert.equal(node.nation, 'starwars');
+});

@@ -50,10 +50,16 @@ test('witch travel accelerates into flight without advancing a foot gait', () =>
   witch.orderX = witch.x + 700;
   witch.orderY = witch.y;
   witch.state = 'move';
-  const startingX = witch.x;
+  const startingX = witch.x, startingY = witch.y;
 
   step(world, 1 / 30);
-  const firstStep = witch.x - startingX;
+  const dx = witch.x - startingX, dy = witch.y - startingY;
+  const firstStep = Math.hypot(dx, dy);
+  // Village deposits can send the first leg around an obstacle before the
+  // broom turns toward its final order. Measure acceleration along that leg.
+  const leg = witch.navigationPath?.[witch.navigationIndex]
+    || { x: witch.orderX, y: witch.orderY };
+  assert.ok(dx * (leg.x - startingX) + dy * (leg.y - startingY) > 0);
   assert.ok(firstStep > 0);
   assert.ok(firstStep < witch.speed / 30, 'launch acceleration starts below full cruise speed');
   assert.equal(witch.gaitDistance, 17, 'broom travel never cycles walking feet');

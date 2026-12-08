@@ -217,3 +217,48 @@ test('each Nightmare Circus character owns a high-resolution animation row', () 
   });
   assert.equal(new Set(Object.values(spec.unitRows)).size, spec.rows);
 });
+
+test('registered historical poses keep the complete painting in frame at its native aspect ratio', async () => {
+  const { characterBakeBox, getRegisteredCharacterPose } = await import('../js/gfx/character-registration.js');
+  const workers = [
+    ...Object.values(VILLAGER_CARRY_ART_SPECS),
+    ...Object.values(WOMAN_VILLAGER_ART_SPECS),
+    VILLAGER_COMBAT_ART_SPEC, WOMAN_VILLAGER_CANNON_ART_SPEC,
+    ...['englishVillager', 'ottomanVillager'].map(key =>
+      ({ key, rows: 1, columns: 4, sourceW: 384, sourceH: 448 })),
+  ];
+  const sheets = workers.map(spec => ({
+    spec, w: 38, h: 44, ax: 19, ay: 36.5,
+    type: /woman/i.test(spec.key) ? 'woman_villager' : 'villager',
+  }));
+  for (const [type, unit] of Object.entries(MILITARY_ART_SPECS)) {
+    for (const spec of [unit, unit.walk].filter(Boolean)) sheets.push({ ...unit, spec, type });
+  }
+  for (const { spec, w, h, ax, ay, type } of sheets) {
+    for (let row = 0; row < spec.rows; row++) {
+      for (let frame = 0; frame < spec.columns; frame++) {
+        const p = getRegisteredCharacterPose(spec.key, row, frame, ax, ay);
+        const label = `${spec.key} nation/row ${row}, pose ${frame}`;
+        assert.ok(p, label);
+        assert.ok(p.sourceX >= 0 && p.sourceX + p.sourceW <= spec.sourceW * spec.columns, label);
+        assert.ok(p.sourceY >= 0 && p.sourceY + p.sourceH <= spec.sourceH * spec.rows, label);
+        const box = characterBakeBox({ ...MILITARY_ART_SPECS[type], ax, ay, w, h }, p);
+        assert.ok(p.destX >= box.x && p.destX + p.destW <= box.x + box.w, label);
+        assert.ok(p.destY >= box.y && p.destY + p.destH <= box.y + box.h, label);
+        assert.ok(Math.abs(p.destW / p.sourceW - p.destH / p.sourceH) < 1e-7, label);
+      }
+    }
+  }
+});
+
+test('the Ottoman march keeps boots and hooves registered from ready through the six strides', async () => {
+  const { getRegisteredCharacterPose } = await import('../js/gfx/character-registration.js');
+  for (const spec of [MILITARY_ART_SPECS.musk, MILITARY_ART_SPECS.cav]) {
+    const ready = getRegisteredCharacterPose(spec.key, 1, 0, spec.ax, spec.ay);
+    for (let frame = 0; frame < spec.walk.columns; frame++) {
+      const walk = getRegisteredCharacterPose(spec.walk.key, 1, frame, spec.ax, spec.ay);
+      assert.ok(Math.abs(walk.destY + walk.destH - spec.ay) < 1);
+      assert.ok(Math.abs(walk.destH - ready.destH) < 2);
+    }
+  }
+});

@@ -6,7 +6,7 @@ import {
   assignBuilders, createBuilding, placeBuilding, placeWallRun, planWallRun, validatePlacement,
 } from '../js/economy.js';
 import {
-  assignMusketeersToWall, dismountWallUnit, fortificationAxis,
+  assignMusketeersToWall, dismountWallUnit, dismountWallUnits, fortificationAxis,
   fortificationEndpoints, fortificationInteriorSide, getGateOpenProgress,
   GATE_PASSABLE_PROGRESS, isGatePassable,
   lineIntersectsFortification, pointInsideFortification,
@@ -402,4 +402,97 @@ test('destroying a host wall collapses its staircase and safely dismounts defend
   assert.equal(defender.wallMount, null);
   assert.equal(defender.wallElevation, 0);
   assert.ok(Math.hypot(defender.x - stairs.x, defender.y - stairs.y) <= 9);
+});
+
+test('a defender follows shared sockets around a corner and back down to a ground move', () => {
+  const world = makeWorld();
+  world.time = 0;
+  world.buildings = world.buildings.filter(b => b.type === 'town_center');
+  world.resources = [];
+  const first = createBuilding(0, 'wall', 900, 1600, true, { orientation: 0 });
+  const gate = createBuilding(0, 'gate', 996, 1600, true, { orientation: 0, gateOpen: false });
+  const last = createBuilding(0, 'wall', 1048, 1644, true, { orientation: Math.PI / 2 });
+  const stair = createBuilding(0, 'wall_stairs', 900, 1633, true, {
+    wallId: first.id, orientation: 0, stairSide: 1,
+  });
+  world.buildings.push(first, gate, last, stair);
+  const guard = spawnUnit(world, 0, 'musk', 900, 1690);
+  assert.equal(assignMusketeersToWall(world, [guard], last).assigned, 1);
+  let crossedGate = false, turnedCorner = false;
+  for (let i = 0; i < 420 && !guard.wallMount; i++) {
+    const { x, y } = guard;
+    step(world, 1 / 30);
+    assert.ok(Math.hypot(guard.x - x, guard.y - y) <= 2, 'one continuous walking stride');
+    if (Math.abs(guard.x - gate.x) < 3) {
+      assert.ok(Math.abs(guard.y - gate.y) < 0.01);
+      assert.equal(guard.wallElevation, 57);
+      crossedGate = true;
+    }
+    if (guard.x > 1047 && guard.y > 1602) turnedCorner = true;
+  }
+  assert.ok(crossedGate && turnedCorner);
+  assert.equal(guard.wallMount.wallId, last.id);
+  const mountedX = guard.x, mountedY = guard.y;
+  dismountWallUnits(world, [guard]);
+  assert.deepEqual([guard.x, guard.y], [mountedX, mountedY]);
+  guard.orderX = 900; guard.orderY = 1700;
+  for (let i = 0; i < 450 && guard.y < 1690; i++) step(world, 1 / 30);
+  assert.equal(guard.wallTravel, null);
+  assert.equal(guard.wallElevation, 0);
+  assert.ok(guard.y >= 1690, 'the original ground order resumes at the stair foot');
+});
+
+test('cancelling an approach to a staircase leaves the soldier at their actual position', () => {
+  const world = makeWorld();
+  const wall = createBuilding(0, 'wall', 900, 1600, true);
+  const stair = createBuilding(0, 'wall_stairs', 900, 1633, true, { wallId: wall.id });
+  world.buildings.push(wall, stair);
+  const guard = spawnUnit(world, 0, 'musk', 1200, 1750);
+  assignMusketeersToWall(world, [guard], wall);
+  dismountWallUnits(world, [guard]);
+  assert.deepEqual([guard.x, guard.y], [1200, 1750]);
+  assert.equal(guard.wallOrder, null);
+});
+
+test('a gate can refit a completed curtain at its existing sockets and survive a campaign reload', async () => {
+  const { createGameSnapshot, restoreGameSnapshot } = await import('../js/savegame.js');
+  const { Commander } = await import('../js/ai.js');
+  const world = makeWorld();
+  world.resources = [];
+  const left = createBuilding(0, 'wall', 1100, 1600, true);
+  const middle = createBuilding(0, 'wall', 1188, 1600, true);
+  const right = createBuilding(0, 'wall', 1276, 1600, true);
+  world.buildings.push(left, middle, right);
+  const sockets = fortificationEndpoints(middle);
+  const id = middle.id;
+  const worker = builder();
+  const stone = world.sides[0].resources.stone;
+  const upgrade = placeBuilding(world, 0, 'gate', 1192, 1607, [worker]);
+  assert.equal(upgrade.ok, true, upgrade.message);
+  assert.equal(upgrade.building, middle);
+  assert.equal(middle.id, id);
+  assert.equal(middle.type, 'gate');
+  assert.equal(middle.gateOpen, false);
+  assert.equal(worker.job.targetId, id);
+  assert.equal(world.sides[0].resources.stone, stone - 45);
+  assert.deepEqual(fortificationEndpoints(middle), sockets);
+  assert.equal(validatePlacement(world, 0, 'gate', 1188, 1600).ok, false);
+
+  const snapshot = createGameSnapshot(world, new Commander(world, 1), {});
+  const restored = restoreGameSnapshot(snapshot).world.buildings.find(b => b.id === id);
+  assert.equal(restored.w, 88);
+  assert.deepEqual(fortificationEndpoints(restored), sockets);
+});
+
+test('refitting a wall cannot erase an attached staircase or spend resources on a refused upgrade', () => {
+  const world = makeWorld();
+  const wall = createBuilding(0, 'wall', 1100, 1600, true);
+  const stairs = createBuilding(0, 'wall_stairs', 1100, 1633, true, { wallId: wall.id });
+  world.buildings.push(wall, stairs);
+  const before = { ...world.sides[0].resources };
+  const result = placeBuilding(world, 0, 'gate', wall.x, wall.y, [builder()]);
+  assert.equal(result.ok, false);
+  assert.match(result.message, /staircase/i);
+  assert.equal(wall.type, 'wall');
+  assert.deepEqual(world.sides[0].resources, before);
 });

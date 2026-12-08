@@ -15,9 +15,11 @@
   <script type="module">
     import { preloadProductionArt, getProductionArt } from '../js/gfx/art-assets.js';
     import {
-      setBuildingRefs, drawCompleteBuilding, drawFoundation, bdResetCaches,
+      setBuildingRefs, drawBuilding, drawCompleteBuilding, drawFoundation, bdResetCaches,
       getFortificationRenderProfile,
     } from '../js/gfx/buildings.js';
+    import { createBuilding } from '../js/economy.js';
+    import { snapWallKitPieceToSocket, wallKitSockets } from '../js/wall-kit.js';
     import { BUILDING_TYPES } from '../js/config.js';
 
     const status = document.getElementById('status');
@@ -101,15 +103,57 @@
     }
     ctx.restore();
 
+    // Exercise the production entry point. Calling drawCompleteBuilding alone
+    // misses the presentation transform that once separated neighbouring sockets.
+    const probe = document.createElement('canvas');
+    probe.width = 360;
+    probe.height = 180;
+    const pg = probe.getContext('2d', { willReadFrequently: true });
+    let pixelChecks = 0;
+    for (const side of [0, 1]) {
+      for (const width of [88, 104]) {
+        for (const rotation of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+          const gate = createBuilding(side, 'gate', 0, 0, true, { orientation: -rotation });
+          gate.w = width;
+          const run = [gate];
+          for (const end of [0, 1]) {
+            const seat = snapWallKitPieceToSocket('wall', -rotation, wallKitSockets(gate)[end],
+              end ? 'neg' : 'pos');
+            run.push(createBuilding(side, 'wall', seat.x, seat.y, true, { orientation: -rotation }));
+          }
+          const battle = { buildings: run, time: 1, sides: [{ nation: 'england' }, { nation: 'ottoman' }] };
+          setBuildingRefs({ ctx: pg, camera: { zoom: 1, rotation } });
+          for (const open of [false, true]) {
+            pg.resetTransform();
+            pg.clearRect(0, 0, probe.width, probe.height);
+            pg.translate(180, 110);
+            pg.rotate(rotation);
+            gate.gateOpen = open;
+            for (const item of run) drawBuilding(item, battle);
+            const opaque = (x, y) => pg.getImageData(180 + x, 110 + y, 1, 1).data[3] > 240;
+            const context = JSON.stringify({ side, width, rotation, open });
+            if (opaque(2, 5) === open) errors.push('Gate threshold ' + context);
+            pixelChecks++;
+            for (const x of [-width / 2, width / 2]) {
+              for (const z of [8, 20, 30]) {
+                if (!opaque(x, 9 - z)) errors.push('Open socket ' + context);
+                pixelChecks++;
+              }
+            }
+          }
+        }
+      }
+    }
+    setBuildingRefs({ ctx, camera: { zoom: 1, rotation: 0 } });
     const masonry = getProductionArt('englishFortificationMasonry');
     status.textContent = JSON.stringify({
       preload,
-      painted,
+      painted, pixelChecks,
       errors,
       masonry: masonry ? { w: masonry.naturalWidth, h: masonry.naturalHeight } : null,
       profiles: walls.map(b => getFortificationRenderProfile(b, world)),
     }, null, 2);
-    window.__wallHarness = { painted, errors };
+    window.__wallHarness = { painted, pixelChecks, errors };
   </script>
 </body>
 </html>

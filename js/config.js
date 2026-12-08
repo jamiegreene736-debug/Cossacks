@@ -549,14 +549,14 @@ export const BUILDING_TYPES = {
   },
   gate: {
     label: 'Stone Gate',
-    description: 'A fortified arched passage with timber leaves that open or bar on command.',
+    description: 'Place at a wall end or over a completed full wall to fit a gate into the curtain. Select the finished gate to open or close it.',
     w: 104, h: 26, radius: 54, visualScale: 1.32, hp: 1650, buildTime: 10,
     cost: { wood: 20, stone: 45 }, fortification: true, gate: true, hotkey: 'G',
     wallModule: 'gate',
   },
   wall_stairs: {
     label: 'Stone Staircase',
-    description: 'Wall-side steps that let musketeers occupy the protected firing walk.',
+    description: 'Steps for musketeers and polearm guards to reach the battlements.',
     // Stair geometry already derives its rise from WALL_WALK_ELEVATION, so it
     // only needs a slight breadth adjustment rather than the wall's full scale.
     w: 36, h: 50, radius: 29, visualScale: 1.05, hp: 760, buildTime: 9,
