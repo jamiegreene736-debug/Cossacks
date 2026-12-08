@@ -1,8 +1,28 @@
-// Registration measured in source pixels on the historical character paintings.
+// Registration measured in source pixels on the character paintings.
 // A row supplies a uniform world scale; each pose gives [left, top, right,
 // bottom, body centre, ground contact]. Weapon tips, cloth and feet often
 // extend outside the nominal cells. Keep the pose centred on its bearer.
 const sheets = {
+  witchBroomFlight: [
+    { scale: 0.125, poses: [
+      [126, 19, 467, 378, 320, 376],
+      [755, 10, 1176, 356, 960, 376],
+      [1333, 10, 1793, 336, 1600, 376],
+      [1986, 54, 2484, 311, 2240, 376],
+    ] },
+    { scale: 0.125, poses: [
+      [111, 471, 540, 751, 320, 808],
+      [772, 472, 1145, 761, 960, 808],
+      [1373, 449, 1799, 759, 1600, 808],
+      [2005, 450, 2458, 776, 2240, 808],
+    ] },
+    { scale: 0.125, poses: [
+      [190, 905, 464, 1244, 320, 1240],
+      [838, 897, 1108, 1246, 960, 1240],
+      [1489, 897, 1726, 1243, 1600, 1240],
+      [2075, 900, 2433, 1246, 2240, 1240],
+    ] },
+  ],
   musketeers: [
     { scale: 0.101, poses: [
       [82, 60, 388, 450, 156, 446],

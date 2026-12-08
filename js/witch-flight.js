@@ -9,7 +9,16 @@ export const WITCH_FLIGHT_FRAME = Object.freeze({
   brake: 5,
   cast: 6,
   land: 7,
+  gatherReach: 8,
+  gatherLift: 9,
+  craftReady: 10,
+  craftCast: 11,
 });
+
+// Body landmarks in the registered upright sprite, measured up from the boots.
+export const WITCH_RIDER_CHEST = 22;
+export const WITCH_WAND_HEIGHT = 34;
+export const WITCH_WAND_REACH = 29;
 
 export const WITCH_FLIGHT_HEIGHT = 28;
 export const WITCH_HOVER_HEIGHT = 21;
@@ -169,6 +178,7 @@ export function initializeWitchFlight(unit) {
 export function snapshotWitchFlight(unit) {
   if (!isBroomWitch(unit)) return;
   initializeWitchFlight(unit);
+  unit.pFlightTime = unit.flightTime;
   unit.pFlightHeight = unit.flightHeight;
   unit.pFlightBank = unit.flightBank;
   unit.pFlightPitch = unit.flightPitch;
@@ -322,35 +332,72 @@ export function isWitchGrounded(unit) {
 
 export function getWitchFlightFrame(unit) {
   if (!isBroomWitch(unit)) return WITCH_FLIGHT_FRAME.grounded;
+  if (unit.flightState === 'grounded' && unit.unitType === 'witch_worker' && unit.state === 'work') {
+    const craft = unit.workAction === 'build' || unit.job?.kind === 'repair' || unit.job?.kind === 'build';
+    const first = craft ? WITCH_FLIGHT_FRAME.craftReady : WITCH_FLIGHT_FRAME.gatherReach;
+    return first + (Math.floor((unit.flightTime || 0) * 1.85) % 2);
+  }
   return WITCH_FLIGHT_FRAME[unit.flightState] ?? WITCH_FLIGHT_FRAME.hover;
+}
+
+// An elevated object is lifted along the screen vertical in every camera view.
+export function unitElevation(unit, alpha = 1) {
+  const wall = unit.wallElevation || 0;
+  if (!isBroomWitch(unit)) return wall;
+  const height = unit.flightHeight || 0;
+  const previous = unit.pFlightHeight ?? height;
+  return wall + previous + (height - previous) * alpha;
+}
+
+export function witchScreenFacing(x, y) {
+  // Near-vertical flight keeps the same silhouette through small corrections.
+  return Math.abs(x) > 0.12 ? Math.sign(x) : y >= 0 ? 1 : -1;
+}
+
+export function witchViewDirection(unit, rotation = 0) {
+  const cos = Math.cos(rotation), sin = Math.sin(rotation);
+  const speed = Math.hypot(unit.flightVx || 0, unit.flightVy || 0);
+  const heading = Number.isFinite(unit.flightHeading) ? unit.flightHeading : unit.facing < 0 ? Math.PI : 0;
+  const vx = speed > 1 ? unit.flightVx / speed : Math.cos(heading);
+  const vy = speed > 1 ? unit.flightVy / speed : Math.sin(heading);
+  const x = vx * cos - vy * sin, y = vx * sin + vy * cos;
+  let facing = witchScreenFacing(x, y);
+  if (unit.fireT > 0 && unit.target?.alive) {
+    const dx = unit.target.x - unit.x, dy = unit.target.y - unit.y;
+    const d = Math.max(1, Math.hypot(dx, dy));
+    facing = witchScreenFacing((dx * cos - dy * sin) / d, (dx * sin + dy * cos) / d);
+  }
+  return { x, y, facing };
 }
 
 export function getWitchFlightVisual(unit, alpha = 1) {
   initializeWitchFlight(unit);
   const height = unit.pFlightHeight + (unit.flightHeight - unit.pFlightHeight) * alpha;
+  const previousTime = unit.pFlightTime ?? unit.flightTime;
+  const time = previousTime + (unit.flightTime - previousTime) * alpha;
   const bank = unit.pFlightBank + (unit.flightBank - unit.pFlightBank) * alpha;
   const pitch = unit.pFlightPitch + (unit.flightPitch - unit.pFlightPitch) * alpha;
   const airborne = clamp(height / WITCH_FLIGHT_HEIGHT, 0, 1);
   const hover = (
-    Math.sin(unit.flightTime * 2.15 + unit.id * 0.73) * 0.72
-    + Math.sin(unit.flightTime * 0.86 + unit.id * 1.91) * 0.36
+    Math.sin(time * 2.15 + unit.id * 0.73) * 0.72
+    + Math.sin(time * 0.86 + unit.id * 1.91) * 0.36
   ) * airborne;
   const cloakSway = (
-    Math.sin(unit.flightTime * 3.8 + unit.id * 0.41) * 0.32
-    + Math.sin(unit.flightTime * 1.35 + unit.id * 0.17) * 0.22
+    Math.sin(time * 3.8 + unit.id * 0.41) * 0.32
+    + Math.sin(time * 1.35 + unit.id * 0.17) * 0.22
   ) * airborne;
   const speed = Math.hypot(unit.flightVx, unit.flightVy);
   const cruiseStretch = clamp(speed / Math.max(1, unit.speed), 0, 1);
   const curve = Number.isFinite(unit.flightCurve) ? unit.flightCurve : 0;
   const avoidance = Number.isFinite(unit.flightAvoidance) ? unit.flightAvoidance : 0;
   const robeFlutter = airborne * (0.3 + cruiseStretch * 0.7)
-    * Math.sin(unit.flightTime * (6.2 + cruiseStretch * 2.8) + unit.id * 0.29);
+    * Math.sin(time * (6.2 + cruiseStretch * 2.8) + unit.id * 0.29);
   const casting = unit.fireT > 0;
   const trailAlpha = airborne * (0.25 + cruiseStretch * 0.48 + Math.abs(bank) * 0.22 + (casting ? 0.2 : 0));
   const trailLength = airborne * (10 + cruiseStretch * 34 + Math.abs(bank) * 18 + (casting ? 10 : 0));
   const silhouetteAlpha = airborne * (0.82 + cruiseStretch * 0.12 + (casting ? 0.06 : 0));
   return {
-    height,
+    height, time,
     airborne,
     speedRatio: cruiseStretch,
     bank,

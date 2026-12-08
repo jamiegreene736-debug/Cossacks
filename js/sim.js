@@ -14,7 +14,7 @@ import { normalizeWorldCountry } from './countries.js';
 import { advanceCharacterGait } from './character-animation.js';
 import {
   initializeWitchFlight, isBroomWitch, moveBroomWitch, snapshotWitchFlight,
-  stepWitchFlight,
+  stepWitchFlight, unitElevation, WITCH_RIDER_CHEST, WITCH_WAND_HEIGHT,
 } from './witch-flight.js';
 import { sfx } from './audio.js';
 import { initializeEconomy, stepEconomy, onUnitKilled, onBuildingDestroyed } from './economy.js';
@@ -271,9 +271,9 @@ function smokePuff(world, x, y, big) {
   });
 }
 
-function flash(world, x, y, big) {
+function flash(world, x, y, big, elevation = 0, wandHeading) {
   spawnParticle(world, {
-    kind: 'flash', x, y, vx: 0, vy: 0,
+    kind: 'flash', x, y, elevation, wandHeading, vx: 0, vy: 0,
     life: 0, max: 0.1, size: big ? 9 : 4, grow: 0,
   });
 }
@@ -456,32 +456,33 @@ function fireSpecialBolt(world, u, target, distance, accMul = 1) {
   u.fireT = 0.32;
   const nx = (target.x - u.x) / Math.max(1, distance);
   const ny = (target.y - u.y) / Math.max(1, distance);
-  const sourceElevation = (u.wallElevation || 0)
-    + (isBroomWitch(u) ? (u.flightHeight || 0) : 0);
-  const targetElevation = (target.wallElevation || 0)
-    + (isBroomWitch(target) ? (target.flightHeight || 0) : 0);
-  const muzzleX = u.x + nx * 10;
-  const muzzleY = u.y - sourceElevation + ny * 10 - 13;
+  const witch = isBroomWitch(u);
+  const sourceElevation = unitElevation(u) + (witch ? WITCH_WAND_HEIGHT : 13);
+  const targetElevation = unitElevation(target) + (isBroomWitch(target) ? WITCH_RIDER_CHEST : 0);
+  const wandHeading = witch ? Math.atan2(ny, nx) : undefined;
+  const muzzleX = u.x + (witch ? 0 : nx * 10);
+  const muzzleY = u.y + (witch ? 0 : ny * 10);
   const hitChance = Math.min(0.98, Math.max(0.18,
     accMul * u.acc * (1.08 - 0.42 * distance / Math.max(1, u.range))));
   const hit = Math.random() < hitChance;
   const scatter = hit ? 0 : 20 + distance * 0.08;
   const angle = Math.random() * Math.PI * 2;
   const tx = target.x + Math.cos(angle) * scatter;
-  const ty = target.y - targetElevation + Math.sin(angle) * scatter;
+  const ty = target.y + Math.sin(angle) * scatter;
   world.projectiles.push({
-    kind: u.projectileKind,
+    kind: u.projectileKind, sourceElevation, targetElevation, wandHeading,
+    elevation: sourceElevation, previousElevation: sourceElevation, previousProgress: 0,
     sx: muzzleX, sy: muzzleY, x: muzzleX, y: muzzleY, px: muzzleX, py: muzzleY,
     tx, ty, t: 0, dur: Math.min(0.78, Math.max(0.22, distance / 520)), arc: 0,
     dmg: u.dmg, splash: u.splash || 0, target, hit, attackerId: u.id,
   });
-  flash(world, muzzleX, muzzleY, u.projectileKind === 'cotton_candy');
+  flash(world, muzzleX, muzzleY, u.projectileKind === 'cotton_candy', sourceElevation, wandHeading);
   sfx.specialShot(u.projectileKind, u.x);
 }
 
 function impactSpecialBolt(world, projectile) {
   const attacker = world.units.find(unit => unit.id === projectile.attackerId) || null;
-  flash(world, projectile.tx, projectile.ty - 3, projectile.kind === 'cotton_candy');
+  flash(world, projectile.tx, projectile.ty, projectile.kind === 'cotton_candy', (projectile.targetElevation || 0) + 3);
   sfx.specialImpact(projectile.kind, projectile.tx);
   if (!projectile.hit) return;
   if (projectile.target?.alive) damage(world, projectile.target, projectile.dmg, attacker);
@@ -1092,8 +1093,19 @@ export function step(world, dt) {
   for (let i = world.projectiles.length - 1; i >= 0; i--) {
     const p = world.projectiles[i];
     p.px = p.x; p.py = p.y;
+    const previousProgress = Math.min(1, p.t / p.dur);
     p.t += dt;
     const k = Math.min(1, p.t / p.dur);
+    if (p.sourceElevation !== undefined) {
+      if (p.hit && p.target?.alive && isBroomWitch(p.target)) {
+        p.tx = p.target.x;
+        p.ty = p.target.y;
+        p.targetElevation = unitElevation(p.target) + WITCH_RIDER_CHEST;
+      }
+      p.previousProgress = previousProgress;
+      p.previousElevation = p.elevation;
+      p.elevation = p.sourceElevation + (p.targetElevation - p.sourceElevation) * k;
+    }
     p.x = p.sx + (p.tx - p.sx) * k;
     p.y = p.sy + (p.ty - p.sy) * k - Math.sin(Math.PI * k) * p.arc;
     if (p.t >= p.dur) {

@@ -92,6 +92,8 @@ does not alter unit combat stats or give the CPU free resources.
 | Hogwarts | Allied wizards and witches gather, build, duel, and train Moaning Myrtle from the Town Center. |
 | Nightmare Circus | Enemy AI produces Pennywise, Art the Clown, Twisty, Captain Spaulding, and Killer Klowns. |
 
+[Watch the Hogwarts Express and a witch taking flight](docs/images/hogwarts-express-and-witches.webp) · [Compare the artwork at gameplay zoom](docs/images/train-and-witch-comparison.jpg)
+
 ## Controls
 
 - **Left-click / drag** — select a building, villager, or regiment

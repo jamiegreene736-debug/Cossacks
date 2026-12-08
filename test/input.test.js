@@ -591,3 +591,69 @@ test('clicking a visible battlement or its defender uses the elevated position i
     camera.rotation = previous;
   }
 });
+
+test('grounded and airborne riders can be selected and targeted on their bodies in every view', () => {
+  const world = makeWorld();
+  setControlledSide(0);
+  const previous = camera.rotation;
+  const friendly = spawnUnit(world, 0, 'witch_worker', 1300, 1540);
+  const enemy = spawnUnit(world, 1, 'broom_rider', 1410, 1650);
+  try {
+    for (const height of [0, 28]) for (let turn = 0; turn < 4; turn++) {
+      camera.rotation = turn * Math.PI / 2;
+      friendly.flightHeight = enemy.flightHeight = height;
+      const dx = Math.sin(camera.rotation) * (height + 31);
+      const dy = Math.cos(camera.rotation) * (height + 31);
+      assert.equal(findPlayerSelectableEntityAt(world, friendly.x - dx, friendly.y - dy), friendly);
+      const x = enemy.x - dx, y = enemy.y - dy;
+      assert.equal(getVillagerAttackTargetAt(world, [friendly], x, y), enemy);
+      assert.equal(issuePrimaryUnitCommand(world, [friendly], x, y), true);
+      assert.equal(friendly.orderTarget, enemy);
+    }
+  } finally {
+    camera.rotation = previous;
+  }
+});
+
+test('drag selection and secondary attack orders follow flying riders through all four views', () => {
+  const previousWindow = globalThis.window, previousDocument = globalThis.document;
+  const previousCamera = { ...camera };
+  const canvas = new FakeElement('CANVAS'), minimap = new FakeElement('CANVAS');
+  const window = new FakeElement('WINDOW'), document = new FakeElement('DOCUMENT');
+  document.getElementById = id => id === 'minimap' ? minimap : null;
+  globalThis.window = window;
+  globalThis.document = document;
+  const world = createWorld({ sides: [
+    { nation: 'hogwarts', team: 0 }, { nation: 'england', team: 1 },
+    { nation: 'ottoman', team: 0 }, { nation: 'hogwarts', team: 1 },
+  ] });
+  try {
+    world.time = OPENING_PEACE_SECONDS;
+    initInput(canvas, minimap, () => world, {});
+    setControlledSide(0);
+    Object.assign(camera, { x: 1900, y: 2100, zoom: 1 });
+    const rider = spawnUnit(world, 0, 'broom_rider', 1900, 2100);
+    const rival = spawnUnit(world, 3, 'witch_duelist', 2070, 2100);
+    rider.flightHeight = rival.flightHeight = 28;
+    for (let turn = 0; turn < 4; turn++) {
+      camera.rotation = turn * Math.PI / 2;
+      const dx = Math.sin(camera.rotation) * 50, dy = Math.cos(camera.rotation) * 50;
+      const near = screenToWorld(190, 150), far = screenToWorld(310, 160);
+      Object.assign(rider, { x: near.x + dx, y: near.y + dy });
+      Object.assign(rival, { x: far.x + dx, y: far.y + dy });
+      setControlledSide(0);
+      canvas.dispatchEvent(mouseEvent('mousedown', 0, { clientX: 180, clientY: 140 }));
+      window.dispatchEvent(mouseEvent('mousemove', 0, { clientX: 200, clientY: 160 }));
+      window.dispatchEvent(mouseEvent('mouseup', 0, { clientX: 200, clientY: 160 }));
+      assert.deepEqual(getSelection().map(unit => unit.id), [rider.id]);
+      rider.orderTarget = null;
+      canvas.dispatchEvent(mouseEvent('mousedown', 2, { clientX: 310, clientY: 160 }));
+      assert.equal(rider.orderTarget?.id, rival.id);
+    }
+  } finally {
+    setControlledSide(0);
+    Object.assign(camera, previousCamera);
+    globalThis.window = previousWindow;
+    globalThis.document = previousDocument;
+  }
+});
