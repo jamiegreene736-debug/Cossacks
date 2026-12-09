@@ -1,7 +1,7 @@
 // DOM HUD and contextual command cards.
 
 import {
-  NATIONS, UNIT_TYPES, BUILDING_TYPES, PRINTABLE_MODELS, RESOURCE_KEYS,
+  NATIONS, UNIT_TYPES, BUILDING_TYPES, CHEESE_BATCH, PRINTABLE_MODELS, RESOURCE_KEYS,
   CPU_DIFFICULTIES, DEFAULT_CPU_DIFFICULTY, getTrainableUnitTypes,
   canNationBuildBuilding,
 } from './config.js';
@@ -446,6 +446,7 @@ export function updateHud(world, selection) {
   const key = selection.map(entity => {
     const first = entity.queue?.[0];
     const queueProgress = first ? Math.floor((1 - first.remaining / first.total) * 100) : '';
+    const cheeseProgress = entity.complete && entity.type === 'dairy_barn' ? Math.floor(entity.cheeseElapsed || 0) : '';
     const buildProgress = entity.complete === false ? Math.floor(entity.progress * 100) : '';
     const job = entity.job
       ? `${entity.job.kind}:${entity.job.targetId || ''}:${entity.job.resourceType || ''}` : '';
@@ -455,7 +456,7 @@ export function updateHud(world, selection) {
     const rally = entity.entityKind === 'building'
       ? `${entity.rallyTargetId ?? ''}:${entity.rallyX ?? ''}:${entity.rallyY ?? ''}` : '';
     return `${entity.entityKind || 'unit'}:${entity.id}:${entity.queue?.length || 0}:${queueProgress}`
-      + `:${entity.complete ?? ''}:${buildProgress}:${Math.ceil(entity.hp || 0)}:${job}:${wallState}`
+      + `:${entity.complete ?? ''}:${buildProgress}:${cheeseProgress}:${Math.ceil(entity.hp || 0)}:${job}:${wallState}`
       + `:${rally}:${entity.type === 'gate' ? entity.gateOpen !== false : ''}`;
   }).join('|');
   // Economy telemetry changes every 0.75 seconds. Rebuilding its cards faster
@@ -528,6 +529,12 @@ function renderSelection(world, selection) {
         : 'Production')
       : 'Construction';
     if (!building.complete) return;
+    if (building.type === 'dairy_barn') {
+      const seconds = Math.ceil(CHEESE_BATCH.seconds - (building.cheeseElapsed || 0));
+      detail.textContent = `${status} · Next cheese batch in ${seconds}s`;
+      context.textContent = 'Cheese production';
+      return;
+    }
     if (!ownBuilding) {
       detail.textContent = `Allied ${ownerNation} structure · ${status}`;
       context.textContent = economy ? 'Allied building output per hour' : 'Allied building info';
@@ -782,7 +789,7 @@ function buildingIcon(type) {
   return {
     house: '⌂', english_cottage: '⌂', english_townhouse: '▤',
     english_mansion: '▣', spooky_house: '☾',
-    farm: '≋', mill: '✣', lumber_camp: '♣', mine: '◆', marketplace: '⚖',
+    farm: '≋', mill: '✣', dairy_barn: '🧀', lumber_camp: '♣', mine: '◆', marketplace: '⚖',
     barracks: '⚔', stable: '♞', foundry: '◉', printer_shop: '⬡', tower: '♜', castle: '♛',
     hogwarts_station_constructor: '▣', hogwarts_station: '⚑', hogwarts_track: '═',
     school: '⌘', pool: '≈', beach: '≋', park: '♧', playground: '☆',

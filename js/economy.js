@@ -3,7 +3,7 @@
 
 import {
   WORLD, NATIONS, UNIT_TYPES, BUILDING_TYPES, PRINTABLE_MODELS, RESOURCE_KEYS, getTrainableUnitTypes,
-  STARTING_RESOURCES, GATHER_RATES, MAX_POPULATION, canNationBuildBuilding,
+  STARTING_RESOURCES, CHEESE_BATCH, GATHER_RATES, MAX_POPULATION, canNationBuildBuilding,
   defaultStartPositionForSide,
 } from './config.js';
 import { countryParkVariant } from './countries.js';
@@ -157,6 +157,7 @@ export function createBuilding(side, type, x, y, complete = false, options = {})
     amount: def.amount || 0,
     visualVariant: Number.isInteger(options.visualVariant) ? options.visualVariant : null,
   };
+  if (type === 'dairy_barn') building.cheeseElapsed = 0;
   if (!def.fortification && !def.wallAttachment) {
     building.rotation = normalizeBuildingRotation(options.rotation);
   }
@@ -1449,6 +1450,13 @@ export function getEconomyBreakdown(world, sideIndex, workers = null) {
     row.projectedPerHour += profile.projectedPerHour;
     row.boostPerHour += profile.boostBonusPerHour;
   }
+  if (!workers) {
+    for (const building of world.buildings) {
+      if (building.alive && building.complete && building.side === sideIndex && building.type === 'dairy_barn') {
+        result.food.projectedPerHour += CHEESE_BATCH.food * 3600 / CHEESE_BATCH.seconds;
+      }
+    }
+  }
   return result;
 }
 
@@ -1880,9 +1888,16 @@ function spawnFromQueue(world, building, unitType) {
   }
 }
 
-function updateQueues(world, dt) {
+function updateBuildingProduction(world, dt) {
   for (const building of world.buildings) {
-    if (!building.alive || !building.complete || building.queue.length === 0) continue;
+    if (!building.alive || !building.complete) continue;
+    if (building.type === 'dairy_barn') {
+      const elapsed = (building.cheeseElapsed || 0) + dt;
+      const batches = Math.floor(elapsed / CHEESE_BATCH.seconds);
+      building.cheeseElapsed = elapsed - batches * CHEESE_BATCH.seconds;
+      if (batches) creditResource(world.sides[building.side], 'food', batches * CHEESE_BATCH.food);
+    }
+    if (building.queue.length === 0) continue;
     const item = building.queue[0];
     item.remaining -= dt;
     if (item.remaining <= 0) {
@@ -2012,8 +2027,8 @@ function updateCastles(world, dt) {
 export function stepEconomy(world, dt) {
   updateWorkers(world, dt);
   completeGeneratedStations(world, createBuilding);
+  updateBuildingProduction(world, dt);
   updateIncomeTelemetry(world, dt);
-  updateQueues(world, dt);
   updatePrintQueues(world, dt);
   updateTowers(world, dt);
   updateCastles(world, dt);

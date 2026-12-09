@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { createWorld, damage, spawnUnit, step } from '../js/sim.js';
 import { Commander } from '../js/ai.js';
-import { BUILDING_TYPES, WORLD, canNationBuildBuilding } from '../js/config.js';
+import { BUILDING_TYPES, CHEESE_BATCH, WORLD, canNationBuildBuilding } from '../js/config.js';
 import { OPENING_PEACE_SECONDS } from '../js/truce.js';
 import {
   assignBuilders, assignGatherers, AUTO_BUILD_SEARCH_RADIUS,
@@ -909,4 +909,43 @@ test('an edge barracks rallies in bounds and reuses a slot once its soldier leav
   const third = world.units[2];
   assert.deepEqual([third.orderX, third.orderY], [slot.x, slot.y]);
   assert.equal(first.orderX, WORLD.w - 700);
+});
+
+test('English villagers can place a dairy barn and only completed barns produce food', () => {
+  const world = makeWorld();
+  const type = 'dairy_barn';
+  const site = findBuildablePoint(world, type);
+  assert.equal(validatePlacement(world, 1, type, site.x, site.y).ok, false);
+  const builder = spawnUnit(world, 0, 'woman_villager', site.x, site.y + 110);
+  const side = world.sides[0];
+  const before = { ...side.resources };
+  const { ok, building } = placeBuilding(world, 0, type, site.x, site.y, [builder]);
+  assert.equal(ok, true);
+  assert.equal(builder.job.targetId, building.id);
+  assert.equal(side.resources.wood, before.wood - BUILDING_TYPES[type].cost.wood);
+  assert.equal(side.resources.stone, before.stone - BUILDING_TYPES[type].cost.stone);
+  advance(world, 11);
+  assert.equal(building.complete, false);
+  assert.equal(side.resources.food, before.food);
+  for (let i = 0; !building.complete && i < 1200; i++) step(world, 1 / 30);
+  assert.equal(building.complete, true);
+  // Isolate automatic food production from the builder's next gathering job.
+  builder.job = null;
+  const balance = side.resources.food;
+  const batch = CHEESE_BATCH;
+  const apple = world.resources.find(resource => resource.visualVariant === 'apple_orchard');
+  const appleRate = getGatherAssignmentStats(world, [builder], apple).projectedPerHour;
+  assert.ok(getEconomyBreakdown(world, 0).food.projectedPerHour >= appleRate * 2.5);
+  assert.equal(getEconomyBreakdown(world, 0, [builder]).food.projectedPerHour, 0);
+  const enemyFood = world.sides[1].resources.food;
+  stepEconomy(world, batch.seconds - 1);
+  assert.equal(side.resources.food, balance);
+  stepEconomy(world, 1);
+  assert.equal(side.resources.food, balance + batch.food);
+  assert.equal(world.sides[1].resources.food, enemyFood);
+  assert.ok(side.incomePerHour.food > 0);
+  building.alive = false;
+  stepEconomy(world, batch.seconds);
+  assert.equal(side.resources.food, balance + batch.food);
+  assert.equal(getEconomyBreakdown(world, 0).food.projectedPerHour, 0);
 });
