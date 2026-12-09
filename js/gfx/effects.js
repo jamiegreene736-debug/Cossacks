@@ -1,8 +1,9 @@
 // Powder smoke, muzzle flash, projectiles, blood, dust.
 import { WORLD, BUILDING_TYPES } from '../config.js';
 import { witchScreenFacing, WITCH_WAND_REACH } from '../witch-flight.js';
+import { fortificationAxis, isWallSegmentType, WALL_WALK_ELEVATION } from '../fortifications.js';
 import { rotatedViewHalfExtents } from '../camera.js';
-import { getBuildingPresentation, getHogwartsBuildingFacing, getHogwartsFireColumns } from './buildings.js';
+import { bdFortViewAngle, getBuildingPresentation, getHogwartsBuildingFacing, getHogwartsFireColumns } from './buildings.js';
 let camera = { x: 0, y: 0, zoom: 1 };
 let cw = 0, ch = 0;
 function setEffectsCamera(c) { camera = c; }
@@ -826,6 +827,50 @@ function bakeTorchMaster(S) {
   return canvas;
 }
 
+// Transparent layers of wind-bent flame. Each tongue uses a periodic phase so
+// the last frame flows into the first without a jump or a dark baseline.
+function bakeWallFireAtlas() {
+  const cell = FIRE_CELL, frames = 20;
+  const tex = fxCanvas(cell * frames, cell * FIRE_LEVELS);
+  const g = fxCtx(tex);
+  for (let level = 0; level < FIRE_LEVELS; level++) {
+    for (let frame = 0; frame < frames; frame++) {
+      const phase = frame * Math.PI * 2 / frames;
+      g.save();
+      g.translate(frame * cell + cell / 2, level * cell + cell * 0.84);
+      const glow = g.createRadialGradient(0, -9, 1, 0, -9, 31);
+      glow.addColorStop(0, 'rgba(255,162,54,0.48)');
+      glow.addColorStop(1, 'rgba(255,88,12,0)');
+      g.fillStyle = glow;
+      g.fillRect(-35, -42, 70, 53);
+      g.globalCompositeOperation = 'lighter';
+      for (let tongue = 0; tongue < 9; tongue++) {
+        const offset = tongue * 2.39996;
+        const flicker = Math.sin(phase + offset);
+        const base = Math.sin(offset) * (9 + level * 1.6);
+        const width = 3 + 3.7 * (0.5 + 0.5 * Math.cos(offset));
+        const height = (22 + level * 8) * (0.78 + 0.42 * Math.cos(offset + phase));
+        const bend = 3 + 5 * flicker;
+        const tip = base + bend + 4 * Math.sin(2 * phase - offset);
+        const gradient = g.createLinearGradient(base, 1, tip, -height);
+        gradient.addColorStop(0, 'rgba(255,199,72,0.68)');
+        gradient.addColorStop(0.29, 'rgba(255,149,30,0.79)');
+        gradient.addColorStop(0.68, 'rgba(227,76,12,0.74)');
+        gradient.addColorStop(1, 'rgba(168,54,13,0.08)');
+        g.fillStyle = gradient;
+        g.beginPath();
+        g.moveTo(base - width, 0);
+        g.bezierCurveTo(base - width * 1.5, -height * 0.25, tip + width, -height * 0.64, tip, -height);
+        g.bezierCurveTo(tip + width * 1.7, -height * 0.72, base + width * 0.4, -height * 0.31, base + width, -2);
+        g.quadraticCurveTo(base + width * 0.3, 3, base - width, 0);
+        g.fill();
+      }
+      g.restore();
+    }
+  }
+  return { tex, cell, frames };
+}
+
 function bakeFireAtlas() {
   const texture = fxCanvas(FIRE_CELL * FIRE_FRAMES, FIRE_CELL * FIRE_LEVELS);
   const g = fxCtx(texture);
@@ -1173,6 +1218,7 @@ function buildParticleTextures() {
     fxTex.torch = { tex, cell: TORCH_CELL };
   }
   fxTex.fire = bakeFireAtlas();
+  fxTex.wallFire = bakeWallFireAtlas();
 
   // ---- projectile ground shadow, indexed by arc height -------------------
   {
@@ -1635,7 +1681,105 @@ function fireAnchor(seed, index) {
   return (value >>> 0) / 0xffffffff;
 }
 
+// Project the debris from the parapet into the same camera-facing frame as
+// the masonry. The bounce starts exactly when the first arc meets the ground.
+function drawWallRubble(ctx, wall, axis, seed, intensity, collapse, age) {
+  if (!(age >= 0) || age > (collapse ? wall.duration : 0.84)) return;
+  const count = collapse ? 26 : 4 + Math.floor(intensity * 6);
+  const face = axis.x >= 0 ? 1 : -1;
+  for (let i = 0; i < count; i++) {
+    const offset = i * 7;
+    const along = (fireAnchor(seed, offset) - 0.5) * wall.w * 0.94;
+    const t = age - fireAnchor(seed, offset + 1) * (collapse ? 0.42 : 0.10);
+    if (t < 0) continue;
+    const height = WALL_WALK_ELEVATION * (0.65 + 0.38 * fireAnchor(seed, offset + 2));
+    const lift = 7 + fireAnchor(seed, offset + 3) * 29;
+    const gravity = 290;
+    const impact = (lift + Math.sqrt(lift * lift + 2 * gravity * height)) / gravity;
+    const landed = Math.max(0, t - impact);
+    const elevation = t <= impact ? height + lift * t - gravity * t * t / 2
+      : Math.max(0, 25 * landed - gravity * landed * landed / 2);
+    const travel = Math.min(t, impact) + Math.min(0.21, landed) * 0.4;
+    const across = face * (wall.h * 0.43 + travel * (8 + 35 * fireAnchor(seed, offset + 4)));
+    const slide = along + (fireAnchor(seed, offset + 5) - 0.5) * 38 * travel;
+    const x = axis.x * slide - axis.y * across;
+    const y = axis.y * slide + axis.x * across;
+    const size = (collapse ? 3.5 : 1.8) + fireAnchor(seed, offset + 6) * (collapse ? 6 : 3);
+    ctx.save();
+    ctx.globalAlpha *= Math.min(1, Math.max(0, ((collapse ? wall.duration : 0.84) - age) * 5));
+    if (landed > 0 && landed < 0.45 && i % 2 === 0) {
+      const dust = fxTex.dust, d = size * 3 + landed * 52;
+      const alpha = Math.floor((1 - landed / 0.45) * (dust.alphas - 1));
+      ctx.drawImage(dust.tex, alpha * dust.cell, i % dust.shapes * dust.cell, dust.cell, dust.cell,
+        x - d / 2, y - d * 0.65, d, d * 0.75);
+    }
+    ctx.translate(x, y - elevation);
+    ctx.rotate((i % 2 ? -1 : 1) * (0.24 + travel * (3 + i % 6)));
+    ctx.fillStyle = '#514b41';
+    ctx.fillRect(-size / 2, -size * 0.3, size, size * 0.65);
+    ctx.fillStyle = '#a49a82';
+    ctx.fillRect(-size / 2, -size * 0.3, size * 0.83, size * 0.23);
+    ctx.fillStyle = '#716b5e';
+    ctx.fillRect(-size / 2, -size * 0.07, size * 0.76, size * 0.34);
+    ctx.restore();
+  }
+}
+
+function drawWallSiege(ctx, world, fire, wall, intensity) {
+  const axis = fortificationAxis(bdFortViewAngle(wall.orientation));
+  const seed = wall.fireSeed ?? wall.id;
+  const collapse = wall.duration > 0;
+  const progress = collapse ? wall.age / wall.duration : 0;
+  const fall = Math.max(0, (progress - 0.12) / 0.88);
+  const level = Math.min(FIRE_LEVELS - 1, Math.floor(intensity * FIRE_LEVELS));
+  const sites = wall.w < 60 ? 3 : 5;
+  const count = Math.max(1, Math.ceil(sites * intensity));
+  ctx.save();
+  ctx.translate(wall.x, wall.y);
+  ctx.rotate(-(camera.rotation || 0));
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, (1 - progress) * 4);
+  for (let i = 0; i < count; i++) {
+    // Visit separated positions first, then fill the gaps as damage spreads.
+    const slot = (i * 2 + Math.floor(fireAnchor(seed, 12) * sites)) % sites;
+    const along = ((slot + 0.3 + 0.4 * fireAnchor(seed, i)) / sites - 0.5) * wall.w;
+    const across = wall.h * (fireAnchor(seed, i + 19) - 0.5) * 0.66;
+    const x = axis.x * along - axis.y * across;
+    const y = (axis.y * along + axis.x * across - WALL_WALK_ELEVATION) * (1 - 0.82 * fall)
+      + wall.h * 0.32 * fall;
+    const phase = fireAnchor(seed, i + 37);
+    const clock = world.time * (0.82 + phase * 0.25) + phase * 8;
+    const size = (24 + intensity * 24) * (0.78 + phase * 0.36);
+    const smoke = fxTex.csmoke;
+    for (let k = 0; k < 2; k++) {
+      const rise = (clock * 0.56 + k / 2) % 1;
+      const d = size * (0.4 + rise * 0.95);
+      const opacity = Math.floor(Math.sin(rise * Math.PI) * (smoke.alphas - 1) * 0.85);
+      ctx.drawImage(smoke.tex, opacity * smoke.cell, (i + k) % smoke.shapes * smoke.cell,
+        smoke.cell, smoke.cell, x - d / 2 + rise * 13, y - size * 0.22 - rise * 42 - d / 2, d, d);
+    }
+    for (let spark = 0; spark < 2; spark++) {
+      const rise = (clock * 0.8 + spark * 0.51) % 1;
+      ctx.fillStyle = rise < 0.5 ? '#ffcb74' : '#d97d43';
+      const sparkX = x + rise * (9 + phase * 7) + Math.sin(rise * 9 + i + spark) * 2.8;
+      ctx.fillRect(sparkX, y - size * 0.22 - rise * 33, 1.2 - rise * 0.7, 1.7 - rise);
+    }
+    const frame = Math.floor(clock * 20) % fire.frames;
+    ctx.drawImage(fire.tex, frame * fire.cell, level * fire.cell, fire.cell, fire.cell,
+      x - size / 2, y - size * 0.84, size, size);
+  }
+  ctx.restore();
+  const age = collapse ? wall.age : world.time - wall.wallChipAt;
+  drawWallRubble(ctx, wall, axis, collapse ? seed : seed ^ Math.floor(wall.wallChipAt * 30),
+    intensity, collapse, age);
+  ctx.restore();
+}
+
 function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
+  if (isWallSegmentType(building.type)) {
+    drawWallSiege(ctx, world, fxTex.wallFire, building, intensity);
+    return;
+  }
   const level = Math.min(FIRE_LEVELS - 1, Math.floor(intensity * FIRE_LEVELS));
   const count = Math.max(2, Math.min(6, 2 + Math.floor(intensity * 5)));
   const seed = building.fireSeed || ((building.id || 1) * 2654435761) >>> 0;
@@ -1669,13 +1813,17 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
 function drawBuildingFires(ctx, world) {
   if (!fxTex?.fire) return;
   const fire = fxTex.fire;
+  const extent = rotatedViewHalfExtents(camera, cw, ch);
+  const visible = b => Math.abs(b.x - camera.x) <= extent.x + b.w + 160
+    && Math.abs(b.y - camera.y) <= extent.y + b.h + 160;
   for (const building of world.buildings) {
-    if (!building.alive || !building.complete || !building.ignited) continue;
+    if (!building.alive || !building.complete || !building.ignited || !visible(building)) continue;
     const health = Math.max(0, building.hp / Math.max(1, building.maxHp));
-    drawBuildingFireSprite(ctx, world, fire, building,
-      Math.min(1, 0.3 + (1 - health) * 0.9));
+    const suppression = building.repairing ? Math.min(0.9, (building.repairProgress || 0) * 0.9) : 0;
+    drawBuildingFireSprite(ctx, world, fire, building, Math.min(1, 0.3 + (1 - health) * 0.9) * (1 - suppression));
   }
   for (const destruction of world.destructions || []) {
+    if (!visible(destruction)) continue;
     drawBuildingFireSprite(ctx, world, fire, destruction,
       Math.max(0.35, 1 - destruction.age / destruction.duration * 0.65));
   }

@@ -21,7 +21,7 @@ import { initializeEconomy, stepEconomy, onUnitKilled, onBuildingDestroyed } fro
 import { corpseDecalTiming } from './gfx/decals.js';
 import {
   dismountWallUnits, lineHitsFortificationMasonry, resolveUnitFortificationCollision,
-  isGatePassable, updateWallAssignment,
+  isGatePassable, isWallSegmentType, updateWallAssignment,
 } from './fortifications.js';
 import {
   NAV_CELL, assignUnitPath, clearUnitPath, nearbyGroundBuildings, pointBlocksGround, segmentBlocksGround,
@@ -305,6 +305,14 @@ export function damage(world, victim, amount, attacker) {
   if (victim.entityKind === 'building' && BUILDING_TYPES[victim.type]?.peacefulCivic) return false;
   if (isPeaceTime(world) && isHostilePair(attacker, victim)) return false;
   victim.hp -= amount;
+  if (amount > 0 && victim.complete && isWallSegmentType(victim.type)) {
+    igniteBuilding(victim);
+    // Let each shower of masonry land before another volley dislodges more.
+    if (world.time - (victim.wallChipAt ?? -Infinity) >= 0.85) {
+      victim.wallChipAt = world.time;
+      if (victim.hp > 0) sfx.wallImpact(victim.x, victim.y);
+    }
+  }
   if (victim.entityKind !== 'building') victim.healthBarT = 5;
   if (victim.entityKind === 'building' && attacker?.alive && attacker.entityKind !== 'building'
     && attacker.type !== 'villager' && areHostileEntities(world, attacker, victim)) {
@@ -352,7 +360,7 @@ function kill(world, entity, attacker = null) {
   entity.selected = false;
   const s = world.sides[entity.side];
   if (entity.entityKind === 'building') {
-    sfx.buildingDestroyed(entity.type, entity.x);
+    sfx.buildingDestroyed(entity.type, entity.x, isWallSegmentType(entity.type) ? entity.y : undefined);
     onBuildingDestroyed(world, entity);
     world.pendingDecals.push({
       kind: 'ruin', x: entity.x, y: entity.y, type: entity.type,
@@ -539,9 +547,9 @@ function impactTorch(world, projectile) {
       size: 1.7 + Math.random() * 1.6, grow: 0,
     });
   }
-  sfx.torchImpact(projectile.tx);
+  if (!isWallSegmentType(target?.type)) sfx.torchImpact(projectile.tx);
   if (!target?.alive || target.entityKind !== 'building') return;
-  igniteBuilding(target);
+  if (!isWallSegmentType(target.type)) igniteBuilding(target);
   const attacker = world.units.find(unit => unit.id === projectile.attackerId) || null;
   damage(world, target, projectile.dmg, attacker);
 }
@@ -994,6 +1002,7 @@ function meleeStrike(world, u, t) {
 
 function stepBuildingFires(world, dt) {
   for (const building of world.buildings) {
+    if (isWallSegmentType(building.type)) continue; // Crown smoke and embers follow the rotated wall art.
     const intensity = buildingFireIntensity(building);
     if (intensity <= 0) continue;
     building.fireEmitT = (building.fireEmitT || 0) - dt;

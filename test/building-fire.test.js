@@ -162,3 +162,28 @@ test('active torch, ignition, and collapse state survive a campaign round trip',
   assert.deepEqual(restoredRepairer.job, { kind: 'repair', targetId: repairTarget.id });
   assert.equal(restored.destructions[0].age, 0.4);
 });
+
+test('full and short stone walls ignite on damage and shed timed volleys of rubble', () => {
+  const world = createWorld({ playerNation: 'england', enemyNation: 'ottoman' });
+  for (const type of ['wall', 'wall_short']) {
+    const wall = createBuilding(1, type, 900, 1500, true);
+    const attacker = spawnUnit(world, 0, 'musk', 850, 1500);
+    world.buildings.push(wall);
+    world.time = 0;
+    assert.equal(damage(world, wall, 10, attacker), false);
+    assert.ok(!wall.ignited);
+    world.time = OPENING_PEACE_SECONDS;
+    damage(world, wall, 0, null);
+    assert.ok(!wall.ignited);
+    damage(world, wall, 20, null);
+    assert.ok(wall.ignited);
+    assert.equal(wall.fireImpactCount, 1);
+    const firstShower = wall.wallChipAt;
+    world.time += 0.1;
+    damage(world, wall, 10, attacker);
+    assert.equal(wall.wallChipAt, firstShower);
+    world.time += 1;
+    damage(world, wall, 5, attacker);
+    assert.equal(wall.wallChipAt, world.time);
+  }
+});

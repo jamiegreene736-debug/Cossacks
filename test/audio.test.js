@@ -322,3 +322,47 @@ test('siege sound scheduling is layered, rate-limited, and silenced when muted',
   assert.equal(soundscape.activeSiege, null);
   assert.deepEqual(calls.map(call => call[0]), ['fire', 'fire', 'shout']);
 });
+
+test('camera distance silences scheduled siege sounds on either axis and releases expired sources', () => {
+  const audio = new Soundscape();
+  audio.ctx = {
+    currentTime: 5, createGain: () => ({ gain: { value: 0 }, connect() {}, disconnect() {} }),
+  };
+  audio.listenerX = 1000;
+  audio.listenerY = 1000;
+  const source = audio.siegeBus(1000, 1000, 1);
+  assert.equal(source.gain.value, 1);
+  audio.listenerY += 360;
+  audio.updateSiegeEmitters();
+  assert.equal(source.gain.value, 0.5);
+  audio.listenerX += 720;
+  audio.updateSiegeEmitters();
+  assert.equal(source.gain.value, 0);
+  audio.listenerX = 1000;
+  audio.listenerY += 360;
+  audio.updateSiegeEmitters();
+  assert.equal(source.gain.value, 0);
+  assert.equal(audio.siegeBus(1000, 1000, 1), null);
+  audio.listenerY = 1000;
+  audio.updateSiegeEmitters();
+  assert.equal(source.gain.value, 1);
+  audio.ctx.currentTime += 2;
+  audio.updateSiegeEmitters();
+  assert.equal(audio.siegeEmitters.size, 0);
+});
+
+test('a distant fight does not drown out a nearby burning wall', () => {
+  const audio = new Soundscape();
+  const distant = {
+    id: 4, entityKind: 'building', side: 1, x: 0, y: 1400, alive: true, complete: true,
+    ignited: true, hp: 100, maxHp: 600, lastHostileUnitDamageAt: 9,
+  };
+  const local = { ...distant, id: 5, x: 70, y: 40 };
+  const unit = { alive: true, side: 0, type: 'musk', x: 0, y: 1350, range: 120, target: distant };
+  const world = { time: 10, state: 'running', buildings: [distant, local], units: [unit] };
+  audio.updateSiegeSounds(0.2, world);
+  assert.equal(audio.activeSiege.building, local);
+  local.ignited = false;
+  audio.updateSiegeSounds(0.2, world);
+  assert.equal(audio.activeSiege, null);
+});
