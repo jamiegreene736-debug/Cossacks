@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 
 import { Commander } from '../js/ai.js';
 import { normalizeAudioSettings } from '../js/audio.js';
-import { UNIT_TYPES } from '../js/config.js';
-import { createBuilding, getMillFieldSlots, getRallyTarget, setRallyPoint } from '../js/economy.js';
+import { CHEESE_BATCH, UNIT_TYPES } from '../js/config.js';
+import { createBuilding, getMillFieldSlots, getRallyTarget, setRallyPoint, stepEconomy } from '../js/economy.js';
 import {
   createGameSnapshot, decodeSnapshot, deleteCampaign, encodeSnapshot,
   getCampaignSummary, loadCampaign, restoreGameSnapshot, saveCampaign,
@@ -302,4 +302,17 @@ test('a polearm guard crossing joined walls resumes the elevated route after loa
   assert.deepEqual(loaded.wallTravel, guard.wallTravel);
   updateWallAssignment(restored, loaded, 10);
   assert.equal(loaded.wallMount.wallId, second.id);
+});
+
+test('loading a campaign resumes the current cheese batch exactly once', () => {
+  const world = createWorld({ playerNation: 'england', enemyNation: 'ottoman' });
+  world.buildings.push(createBuilding(0, 'dairy_barn', 800, 600, true));
+  const food = world.sides[0].resources.food;
+  stepEconomy(world, CHEESE_BATCH.seconds - 2);
+  const snapshot = createGameSnapshot(world, new Commander(world, 1), {});
+  const restored = restoreGameSnapshot(decodeSnapshot(encodeSnapshot(snapshot))).world;
+  stepEconomy(restored, 1);
+  assert.equal(restored.sides[0].resources.food, food);
+  stepEconomy(restored, 1);
+  assert.equal(restored.sides[0].resources.food, food + CHEESE_BATCH.food);
 });

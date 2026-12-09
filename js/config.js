@@ -387,6 +387,8 @@ export const UNIT_TYPES = {
   },
 };
 
+export const CHEESE_BATCH = Object.freeze({ food: 255, seconds: 10 });
+
 export const BUILDING_TYPES = {
   town_center: {
     label: 'Town Center', description: 'Heart of the settlement. Trains villagers and accepts every carried resource.',
@@ -436,6 +438,12 @@ export const BUILDING_TYPES = {
     label: 'Mill', description: 'Accepts food, anchors up to eight fields, and boosts nearby food gathering by 20%.',
     w: 70, h: 60, radius: 38, visualScale: 1.25, hp: 900, buildTime: 11,
     cost: { wood: 120 }, boost: 'food', hotkey: 'M',
+  },
+  dairy_barn: {
+    label: 'Dairy Barn',
+    description: `Cows supply milk for cheese. Each finished batch adds ${CHEESE_BATCH.food} food every ${CHEESE_BATCH.seconds} seconds automatically.`,
+    w: 116, h: 88, radius: 62, visualScale: 1.26, hp: 1250, buildTime: 18,
+    cost: { wood: 240, stone: 60 }, buildNations: ['england'],
   },
   lumber_camp: {
     label: 'Lumber Camp', description: 'Accepts wood, employs woodcutters, and boosts nearby wood gathering by 20%.',
