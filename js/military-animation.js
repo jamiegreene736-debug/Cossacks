@@ -40,6 +40,17 @@ export function getMilitaryFrame(unit) {
     return MILITARY_FRAME.WALK_START + getCharacterWalkFrame(unit);
   }
 
+  // The firing painting also depicts a levelled musket. Shoulder the piece
+  // just before the next volley, while its bearing and target are settled.
+  if ((unit.unitType || unit.type) === 'musk' && unit.reload <= 0.52 && unit.target?.alive
+      && unit.target.entityKind !== 'building') {
+    const dx = unit.target.x - unit.x, dy = unit.target.y - unit.y;
+    const distanceSq = dx * dx + dy * dy;
+    if (distanceSq <= unit.range * unit.range && distanceSq >= (unit.minRange || 0) ** 2) {
+      return MILITARY_FRAME.ATTACK;
+    }
+  }
+
   return unit.fireT > 0 ? MILITARY_FRAME.ATTACK : MILITARY_FRAME.READY;
 }
 

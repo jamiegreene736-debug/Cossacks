@@ -100,6 +100,8 @@ does not alter unit combat stats or give the CPU free resources.
 
 [Compare the working village, harvest fields, and woodland at gameplay zoom](docs/images/village-landscape-comparison.jpg)
 
+[Compare infantry and cavalry in formation and at inspection zoom](docs/images/regiment-comparison.jpg)
+
 ## Controls
 
 - **Left-click / drag** — select a building, villager, or regiment

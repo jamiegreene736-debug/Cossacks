@@ -1,5 +1,6 @@
 // Frame composition: haze, grade, vignette, selection, HUD marks, minimap.
 import { WORLD, BUILDING_TYPES } from '../config.js';
+import { getMilitaryFrame } from '../military-animation.js';
 import { shouldRenderUnitHealthBar } from '../render-performance.js';
 import { isPlayerTeam, sideFrontDirection } from '../teams.js';
 import { isBroomWitch, unitElevation } from '../witch-flight.js';
@@ -1473,6 +1474,12 @@ function drawHealthBars(ctx, units, alpha, spritesRef) {
     const iy = u.py + (u.y - u.py) * alpha - Math.cos(rotation) * elevation;
     const sp = spritesRef[u.side][u.unitType || u.type];
     let top = isBroomWitch(u) ? -45 : -sp.ay - 2;
+    const type = u.unitType || u.type;
+    if (sp.paintedPoses && (type === 'musk' || type === 'pike' || type === 'cav')) {
+      // A raised pike and the taller mounted rider can extend above the old cell.
+      const pose = sp.frames[0][getMilitaryFrame(u)];
+      top = Math.min(top, (pose.worldTop ?? -sp.ay) - 2);
+    }
     ctx.save();
     ctx.translate(ix, iy);
     ctx.rotate(-(camera.rotation || 0));

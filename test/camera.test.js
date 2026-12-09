@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   clampCameraZoom, MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, normalizeViewRotation,
-  rotatedViewHalfExtents, screenPointToWorld, screenVectorToWorld, turnView,
+  regimentViewFacing, rotatedViewHalfExtents, screenPointToWorld, screenVectorToWorld, turnView,
   stepCameraZoom, viewDirectionLabel, viewMirrorsHorizontalFacing, worldViewDepth,
 } from '../js/camera.js';
 
@@ -63,4 +63,16 @@ test('view bounds remain complete and depth order reverses behind the wall', () 
   const eastExtents = rotatedViewHalfExtents({ zoom: 2, rotation: Math.PI / 2 }, 400, 200);
   assert.ok(Math.abs(eastExtents.x - 50) < 1e-9);
   assert.ok(Math.abs(eastExtents.y - 100) < 1e-9);
+});
+
+test('regiments march and aim toward the projected target on all four bearings', () => {
+  const unit = { x: 200, y: 300, px: 198, py: 297, moving: true };
+  const headings = [0, Math.PI / 2, Math.PI, 1.5 * Math.PI];
+  assert.deepEqual(headings.map(a => regimentViewFacing(unit, a, 1)), [1, -1, -1, 1]);
+  Object.assign(unit, { moving: false, fireT: 0.2, target: { x: 180, y: 270 } });
+  assert.deepEqual(headings.map(a => regimentViewFacing(unit, a, 1)), [-1, 1, 1, -1]);
+  unit.target.x = unit.x;
+  assert.equal(regimentViewFacing(unit, 0, -1), -1);
+  unit.fireT = 0;
+  assert.equal(regimentViewFacing(unit, Math.PI / 2, 1), 1);
 });
