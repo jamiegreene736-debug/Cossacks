@@ -22,6 +22,7 @@ let selectedDifficulty = null;
 let selectedStartMode = 'standard';
 let selectedWorldCountry = 'GB';
 let lastSelectionKey = '';
+let lastEconomyCards = null;
 let toastTimer = 0;
 let activePlacementType = null;
 let localSide = 0;
@@ -44,6 +45,7 @@ const START_MODES = Object.freeze({
 export function setLocalSide(sideIndex = 0) {
   localSide = Number.isInteger(sideIndex) && sideIndex >= 0 ? sideIndex : 0;
   lastSelectionKey = '';
+  lastEconomyCards = null;
 }
 
 export function initMenu(menuCallbacks) {
@@ -270,6 +272,7 @@ export function showBattleHud(world) {
   $('enemy-crest').textContent = NATIONS[world.sides[1].nation].name[0];
   $('enemy-crest').style.background = NATIONS[world.sides[1].nation].coat;
   lastSelectionKey = '';
+  lastEconomyCards = null;
 }
 
 export function setPauseLabel(paused) {
@@ -314,6 +317,10 @@ export function setMusicStatus(title, paused = false) {
   const status = $('music-status');
   const next = paused ? `${title} · paused` : title;
   if (status.textContent !== next) status.textContent = next;
+}
+
+function setText(element, text) {
+  if (element.textContent !== text) element.textContent = text;
 }
 
 function formatCampaignTime(seconds) {
@@ -398,33 +405,35 @@ export function updateHud(world, selection) {
   const player = world.sides[localSide] || world.sides[0];
   const villagerStatus = getVillagerStatus(world, localSide);
   const idleButton = $('btn-idle-villager');
-  $('hud-villager-total').textContent = villagerStatus.total.toLocaleString();
-  $('hud-villager-idle').textContent = villagerStatus.idle.toLocaleString();
-  idleButton.disabled = villagerStatus.idle === 0;
+  setText($('hud-villager-total'), villagerStatus.total.toLocaleString());
+  setText($('hud-villager-idle'), villagerStatus.idle.toLocaleString());
+  if (idleButton.disabled !== (villagerStatus.idle === 0)) idleButton.disabled = villagerStatus.idle === 0;
   const idleDescription = villagerStatus.idle
     ? `Select and center the next idle villager; click again to cycle. ${villagerStatus.idle} of ${villagerStatus.total} idle.`
     : villagerStatus.total
       ? `All ${villagerStatus.total} villagers are assigned or moving.`
       : 'No villagers have been trained yet.';
-  idleButton.title = idleDescription;
-  idleButton.setAttribute('aria-label', idleDescription);
-  $('hud-player-count').textContent = countTeamMilitary(world, true).toLocaleString();
-  $('hud-enemy-count').textContent = countTeamMilitary(world, false).toLocaleString();
+  if (idleButton.title !== idleDescription) {
+    idleButton.title = idleDescription;
+    idleButton.setAttribute('aria-label', idleDescription);
+  }
+  setText($('hud-player-count'), countTeamMilitary(world, true).toLocaleString());
+  setText($('hud-enemy-count'), countTeamMilitary(world, false).toLocaleString());
   for (const key of RESOURCE_KEYS) {
-    $(`res-${key}`).textContent = player.unlimitedResources
+    setText($(`res-${key}`), player.unlimitedResources
       ? '∞'
-      : Math.floor(player.resources[key]).toLocaleString();
+      : Math.floor(player.resources[key]).toLocaleString());
     const rate = $(`rate-${key}`);
-    rate.textContent = player.unlimitedResources ? 'Player only' : formatHourly(player.incomePerHour[key]);
+    setText(rate, player.unlimitedResources ? 'Player only' : formatHourly(player.incomePerHour[key]));
     rate.classList.toggle('active', player.incomePerHour[key] > 0.5);
   }
-  $('res-pop').textContent = `${player.population + player.queuedPopulation} / ${player.popCap}`;
+  setText($('res-pop'), `${player.population + player.queuedPopulation} / ${player.popCap}`);
   const seconds = world.time | 0;
-  $('hud-timer').textContent = `${(seconds / 60) | 0}:${String(seconds % 60).padStart(2, '0')}`;
+  setText($('hud-timer'), `${(seconds / 60) | 0}:${String(seconds % 60).padStart(2, '0')}`);
   const truce = $('hud-truce');
   const peaceActive = isPeaceTime(world);
   truce.classList.toggle('hidden', !peaceActive);
-  if (peaceActive) truce.querySelector('b').textContent = formatPeaceTime(world);
+  if (peaceActive) setText(truce.querySelector('b'), formatPeaceTime(world));
 
   while (world.events.length) {
     const event = world.events.shift();
@@ -459,6 +468,20 @@ export function updateHud(world, selection) {
   updateObjective(world);
 }
 
+// The overview and build palette poll for economic changes. Keep the existing
+// DOM (including keyboard focus) while the card values and commands still match.
+function refreshEconomyCards(grid, panel, economy, showActual) {
+  const rates = RESOURCE_KEYS.map(key => {
+    const row = economy[key];
+    return [row.workers, formatHourly(row.projectedPerHour), showActual ? formatHourly(row.actualPerHour) : ''].join('/');
+  });
+  const signature = [panel, ...rates].join('|');
+  if (signature === lastEconomyCards) return false;
+  lastEconomyCards = signature;
+  grid.replaceChildren();
+  return true;
+}
+
 function renderSelection(world, selection) {
   const title = $('sel-title');
   const info = $('sel-info');
@@ -466,22 +489,25 @@ function renderSelection(world, selection) {
   const grid = $('command-grid');
   const context = $('command-context');
   const formations = $('formation-buttons');
-  grid.replaceChildren();
   formations.classList.add('hidden');
 
   if (selection.length === 0) {
     const economy = getEconomyBreakdown(world, localSide);
     const gathering = RESOURCE_KEYS.reduce((sum, resourceType) => sum + economy[resourceType].workers, 0);
-    title.textContent = 'Settlement';
-    info.textContent = 'Live economy overview';
-    detail.textContent = `${world.units.filter(unit => unit.alive && unit.side === localSide && unit.type === 'villager').length} villagers · ${gathering} assigned to the economy · ${world.buildings.filter(b => b.alive && b.side === localSide).length} buildings`;
-    context.textContent = 'Assigned output / actual income per hour';
-    for (const resourceType of RESOURCE_KEYS) addEconomyMetric(grid, economy[resourceType], { showActual: true });
+    setText(title, 'Settlement');
+    setText(info, 'Live economy overview');
+    setText(detail, `${world.units.filter(unit => unit.alive && unit.side === localSide && unit.type === 'villager').length} villagers · ${gathering} assigned to the economy · ${world.buildings.filter(b => b.alive && b.side === localSide).length} buildings`);
+    setText(context, 'Assigned output / actual income per hour');
+    if (refreshEconomyCards(grid, 'overview', economy, true)) {
+      for (const resourceType of RESOURCE_KEYS) addEconomyMetric(grid, economy[resourceType], { showActual: true });
+    }
     return;
   }
 
   const building = selection.length === 1 && selection[0].entityKind === 'building' ? selection[0] : null;
   if (building) {
+    lastEconomyCards = null;
+    grid.replaceChildren();
     const def = BUILDING_TYPES[building.type];
     const economy = getBuildingEconomyStats(world, building);
     const ownBuilding = building.side === localSide;
@@ -612,26 +638,29 @@ function renderSelection(world, selection) {
     const gatherers = RESOURCE_KEYS.reduce((sum, resourceType) => sum + economy[resourceType].workers, 0);
     const projected = RESOURCE_KEYS.reduce((sum, resourceType) => sum + economy[resourceType].projectedPerHour, 0);
     const women = villagers.filter(worker => worker.unitType === 'woman_villager').length;
-    title.textContent = villagers.length === 1 && women === 1
+    setText(title, villagers.length === 1 && women === 1
       ? 'Woman Villager'
-      : `${villagers.length} Villager${villagers.length === 1 ? '' : 's'}`;
+      : `${villagers.length} Villager${villagers.length === 1 ? '' : 's'}`);
     const working = villagers.filter(worker => worker.job && worker.job.kind !== 'seek_work').length;
     const carrying = villagers.filter(worker => (Number(worker.job?.carriedAmount) || 0) > 0).length;
-    info.textContent = `${working} working · ${villagers.length - working} ready for orders${carrying ? ` · ${carrying} carrying` : ''}${women ? ` · ${women} cannon-trained` : ''}`;
+    setText(info, `${working} working · ${villagers.length - working} ready for orders${carrying ? ` · ${carrying} carrying` : ''}${women ? ` · ${women} cannon-trained` : ''}`);
     const attackInstruction = women
       ? 'hover an enemy and click to wheel out their cannon'
       : 'hover an enemy and click to draw muskets';
-    detail.textContent = gatherers
+    setText(detail, gatherers
       ? `${gatherers} working · ${formatHourly(projected)} assigned · ${attackInstruction}`
-      : `Click open ground to move; hover and click work targets or enemies to gather, build, or ${women ? 'wheel out cannon' : 'draw muskets'}.`;
-    context.textContent = gatherers ? 'Selected output and construction' : 'Construct a building';
+      : `Click open ground to move; hover and click work targets or enemies to gather, build, or ${women ? 'wheel out cannon' : 'draw muskets'}.`);
+    setText(context, gatherers ? 'Selected output and construction' : 'Construct a building');
+    const nation = world.sides[localSide]?.nation;
+    const field = getFieldAttachmentStatus(world, localSide);
+    if (!refreshEconomyCards(grid, `build:${nation}:${field.ok ? 'open' : field.message}`, economy, false)) return;
     for (const resourceType of RESOURCE_KEYS) {
       if (economy[resourceType].workers) addEconomyMetric(grid, economy[resourceType]);
     }
     for (const [type, def] of Object.entries(BUILDING_TYPES)) {
       if (type === 'town_center') continue;
-      if (!canNationBuildBuilding(world.sides[localSide]?.nation, type)) continue;
-      const fieldStatus = type === 'farm' ? getFieldAttachmentStatus(world, localSide) : null;
+      if (!canNationBuildBuilding(nation, type)) continue;
+      const fieldStatus = type === 'farm' ? field : null;
       addCommand(grid, {
         action: 'build', type, icon: buildingIcon(type), label: def.label,
         meta: fieldStatus && !fieldStatus.ok ? fieldStatus.message : formatCost(def.cost),
@@ -641,6 +670,8 @@ function renderSelection(world, selection) {
     return;
   }
 
+  lastEconomyCards = null;
+  grid.replaceChildren();
   const byType = {};
   for (const unit of units) byType[unit.type] = (byType[unit.type] || 0) + 1;
   const wallDefenders = units.filter(unit => unit.wallMount).length;

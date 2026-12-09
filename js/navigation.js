@@ -294,6 +294,27 @@ function occupancyGrid(world, clearance) {
   return grid;
 }
 
+// Once a forward search has ranged well beyond its start, cheaply check whether
+// the goal is inside a tiny enclosed courtyard. Ignoring edge obstructions makes
+// this a conservative check: a legal diagonal always has both cardinal sides free.
+function goalPocketDisconnected(goal, start, blocked) {
+  const queue = [goal], seen = new Set(queue);
+  for (let i = 0; i < queue.length; i++) {
+    const cell = queue[i], cx = nodeX(cell), cy = nodeY(cell);
+    for (let j = 0; j < 4; j++) {
+      const [dx, dy] = DIRECTIONS[j], nx = cx + dx, ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) continue;
+      const next = nodeIndex(nx, ny);
+      if (next === start) return false;
+      if (blocked[next] || seen.has(next)) continue;
+      seen.add(next);
+      queue.push(next);
+      if (queue.length >= 96) return false;
+    }
+  }
+  return true;
+}
+
 export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7) {
   const start = { x: startX, y: startY };
   let goal = { x: goalX, y: goalY };
@@ -360,6 +381,7 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
     return blocked[index] === 1;
   };
 
+  let expanded = 0;
   while (open.length) {
     const entry = open.pop();
     const current = entry.node;
@@ -373,6 +395,7 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
       }
       return smoothPath(world, start, gridPath, goal, clearance);
     }
+    if (++expanded === 128 && goalPocketDisconnected(goalNode, startNode, blocked)) return [];
     closed[current] = 1;
     const cx = nodeX(current);
     const cy = nodeY(current);

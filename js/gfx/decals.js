@@ -1880,7 +1880,14 @@ function decKitFor(nationKey, type) {
 const DEC_CORPSE_TYPES = ['musk', 'pike', 'villager', 'cav'];
 const DEC_VARIANTS = 3;    // headings per pose; 12 baked headings per inf type
 
-// Call ONCE per battle from startBattle(), after decalCanvas exists.
+// Each casualty variant is rasterized once, when first used. Keep the seed and
+// heading assignments eager so saved battles produce identical marks.
+function lazyStamp(bake) {
+  let stamp;
+  return () => (stamp ??= bake());
+}
+
+// Set up the battle's palette, variant seeds and shared wear layer.
 function buildDecalStamps(world) {
   const nations = [
     world && world.sides ? world.sides[0].nation : 'england',
@@ -1909,7 +1916,7 @@ function buildDecalStamps(world) {
           // never reads as a repeated stamp pointing one way.
           const s = nextSeed();
           const heading = (k / total) * DEC_TAU + (((s >>> 8) & 255) / 255 - 0.5) * (DEC_TAU / total) * 0.8;
-          list.push(decBakeCorpse(kit, type, p, heading, s));
+          list.push(lazyStamp(() => decBakeCorpse(kit, type, p, heading, s)));
           k++;
         }
       }
@@ -1918,7 +1925,7 @@ function buildDecalStamps(world) {
     const gunKit = decKitFor(nations[side], 'gun');
     for (let v = 0; v < 4; v++) {
       const s = nextSeed();
-      wreck[side].push(decBakeWreck(gunKit, (v / 4) * DEC_TAU + decR(decRng(s), -0.3, 0.3), s));
+      wreck[side].push(lazyStamp(() => decBakeWreck(gunKit, (v / 4) * DEC_TAU + decR(decRng(s), -0.3, 0.3), s)));
     }
   }
 
@@ -2048,8 +2055,7 @@ function decBlitStamp(g, stamp, x, y, ang, scale) {
   g.restore();
 }
 
-function paintDecal(d, opts = {}) {
-  const g = decalCtx;
+function paintDecal(d, opts = {}, g = decalCtx) {
   if (!g) return;
   const opacity = typeof opts === 'number' ? opts : opts.opacity;
   const alpha = Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
@@ -2076,7 +2082,7 @@ function paintDecal(d, opts = {}) {
   if (d.kind === 'wreck') {
     const list = S.wreck[decSideOf(d)];
     // Heading is baked into each of the 4 variants; only jitter here.
-    decBlitStamp(g, list[seed % list.length], d.x, d.y, decR(rng, -0.14, 0.14), 1);
+    decBlitStamp(g, list[seed % list.length](), d.x, d.y, decR(rng, -0.14, 0.14), 1);
     if (stampWear) stampTrample(d.x, d.y, 1, 0.20);
     g.restore();
     return;
@@ -2094,7 +2100,7 @@ function paintDecal(d, opts = {}) {
   const list = S.corpse[decSideOf(d)][type];
   // 12 baked headings for infantry, 9 for cavalry, each already lit correctly.
   // Only a few degrees of jitter on top, which the near-flat art tolerates.
-  decBlitStamp(g, list[seed % list.length], d.x, d.y, decR(rng, -0.14, 0.14), 1);
+  decBlitStamp(g, list[seed % list.length](), d.x, d.y, decR(rng, -0.14, 0.14), 1);
   if (stampWear) stampTrample(d.x, d.y, 1, type === 'cav' ? 0.22 : 0.13);
   g.restore();
 }

@@ -45,36 +45,35 @@ class FlatGrid {
     this.cell = cell;
     this.gw = Math.ceil(w / cell);
     this.gh = Math.ceil(h / cell);
-    this.starts = new Int32Array(this.gw * this.gh + 1);
-    this.cursor = new Int32Array(this.gw * this.gh + 1);
-    this.items = new Int32Array(4096);
-    this.cellOf = new Int32Array(4096);
+    this.heads = new Uint32Array(this.gw * this.gh);
+    this.next = new Uint32Array(4096);
+    this.occupied = new Uint32Array(4096);
+    this.occupiedCount = 0;
   }
 
   build(units) {
-    const n = units.length;
-    if (this.items.length < n) {
-      this.items = new Int32Array(n * 2);
-      this.cellOf = new Int32Array(n * 2);
+    const { heads, cell, gw, gh } = this;
+    for (let i = 0; i < this.occupiedCount; i++) heads[this.occupied[i]] = 0;
+    this.occupiedCount = 0;
+    if (this.next.length < units.length) {
+      this.next = new Uint32Array(units.length * 2);
+      this.occupied = new Uint32Array(units.length * 2);
     }
-    const { starts, cursor, cell, gw, gh, cellOf, items } = this;
-    starts.fill(0);
-    for (let i = 0; i < n; i++) {
+    // Build only cells that contain units. Prepending backwards preserves the
+    // original ascending unit order within each cell for targeting and movement.
+    for (let i = units.length - 1; i >= 0; i--) {
       const u = units[i];
       let cx = (u.x / cell) | 0; if (cx < 0) cx = 0; else if (cx >= gw) cx = gw - 1;
       let cy = (u.y / cell) | 0; if (cy < 0) cy = 0; else if (cy >= gh) cy = gh - 1;
       const ci = cy * gw + cx;
-      cellOf[i] = ci;
-      starts[ci + 1]++;
+      if (!heads[ci]) this.occupied[this.occupiedCount++] = ci;
+      this.next[i] = heads[ci];
+      heads[ci] = i + 1;
     }
-    const cells = gw * gh;
-    for (let i = 0; i < cells; i++) starts[i + 1] += starts[i];
-    cursor.set(starts);
-    for (let i = 0; i < n; i++) items[cursor[cellOf[i]]++] = i;
   }
 
   forEach(x, y, r, cb) {
-    const { cell, gw, gh, starts, items } = this;
+    const { cell, gw, gh, heads, next } = this;
     let x0 = ((x - r) / cell) | 0, x1 = ((x + r) / cell) | 0;
     let y0 = ((y - r) / cell) | 0, y1 = ((y + r) / cell) | 0;
     if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0;
@@ -83,8 +82,7 @@ class FlatGrid {
       const rowBase = cy * gw;
       for (let cx = x0; cx <= x1; cx++) {
         const ci = rowBase + cx;
-        const end = starts[ci + 1];
-        for (let k = starts[ci]; k < end; k++) cb(items[k]);
+        for (let link = heads[ci]; link; link = next[link - 1]) cb(link - 1);
       }
     }
   }

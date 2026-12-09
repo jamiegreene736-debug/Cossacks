@@ -32,6 +32,7 @@ const TILE_SIZE = 512;
 const MAX_TILES = 72;
 const tiles = new Map();
 let groundLayers = [];
+let groundRevision = 0;
 let cachedSignature = '';
 let cachedLanterns = [];
 let cachedCourtyards = [];
@@ -244,7 +245,7 @@ function networkSignature(world) {
   let key = '';
   for (const b of world?.buildings || []) {
     if (b.alive && !BUILDING_TYPES[b.type]?.rail) {
-      key += `|${b.id}:${b.type}:${b.side}:${b.nation || world.sides?.[b.side]?.nation || ''}:${b.x}:${b.y}:${b.rotation || 0}:${b.visualVariant ?? b.id}:${b.complete ? 1 : 0}:${b.orientation || 0}:${b.w}:${b.h}`;
+      key += `|${b.id}:${b.type}:${b.side}:${b.nation || world.sides?.[b.side]?.nation || ''}:${b.x}:${b.y}:${b.rotation || 0}:${b.visualVariant ?? b.id}:${b.complete ? 1 : 0}:${b.orientation || 0}:${b.w}:${b.h}:${b.millId ?? ''}:${b.fieldSlot ?? ''}`;
     }
   }
   for (const r of world?.resources || []) {
@@ -408,9 +409,9 @@ function clearTiles() {
   tiles.clear();
 }
 
-function refreshNetwork(world, rotation) {
+export function settlementGroundRevision(world, rotation) {
   const signature = networkSignature(world) + '|' + rotation;
-  if (signature === cachedSignature) return;
+  if (signature === cachedSignature) return groundRevision;
   cachedSignature = signature;
   clearTiles();
   const network = buildSettlementPathNetwork(world.buildings, world.sides, rotation, world.resources, visitPathScenery);
@@ -438,6 +439,7 @@ function refreshNetwork(world, rotation) {
     groundLayers.push(groundLayer([light], 34,
       g => drawLanternGround(g, light)));
   }
+  return ++groundRevision;
 }
 
 function groundTile(x, y) {
@@ -478,7 +480,7 @@ export function resetSettlementPathCache() {
 
 export function drawSettlementPaths(ctx, world, visibleWorld, rotation = 0) {
   if (!ctx || !world) return;
-  refreshNetwork(world, rotation);
+  settlementGroundRevision(world, rotation);
   const left = Math.max(0, Math.floor(visibleWorld?.left ?? 0));
   const top = Math.max(0, Math.floor(visibleWorld?.top ?? 0));
   const right = Math.min(WORLD.w, Math.ceil(visibleWorld?.right ?? WORLD.w));
@@ -499,7 +501,7 @@ export function drawSettlementPaths(ctx, world, visibleWorld, rotation = 0) {
 
 export function getVisibleSettlementLanterns(world, visibleWorld, rotation = 0) {
   if (!world) return [];
-  refreshNetwork(world, rotation);
+  settlementGroundRevision(world, rotation);
   const left = visibleWorld?.left ?? 0;
   const right = visibleWorld?.right ?? WORLD.w;
   const top = visibleWorld?.top ?? 0;
