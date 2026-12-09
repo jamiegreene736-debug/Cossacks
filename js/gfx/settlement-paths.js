@@ -1,13 +1,15 @@
 import { drawSettlementLantern, drawLanternGround } from './settlement-lantern.js';
 export { drawSettlementLantern };
 import { getWorkshopYard, workshopGroundLayer } from './hogwarts-workshops.js';
-import { fortificationAxis } from '../fortifications.js';
+import { getPathObjects } from './path-objects.js';
+import { visitPathScenery } from './terrain.js';
+import { fortificationAxis, gateGroundDrums } from '../fortifications.js';
 import { BUILDING_TYPES, WORLD } from '../config.js';
 import {
   drawBuildingCourtyard, getBuildingPresentation, getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing,
 } from './buildings.js';
 import {
-  getHogwartsPavingSite, fitHogwartsLanding, routeHogwartsLane, prepareLane, pointOnLane, drawHogwartsLane, drawHogwartsForecourt,
+  getHogwartsPavingSite, fitHogwartsLanding, cutsFoundation, routeSettlementLane, prepareLane, pointOnLane, drawHogwartsLane, drawHogwartsForecourt,
 } from './hogwarts-paving.js';
 
 const PATHABLE_TYPES = new Set(Object.keys(BUILDING_TYPES).filter(type => (
@@ -23,7 +25,6 @@ PATHABLE_TYPES.add('hogwarts_station');
 const MIN_PATH_RADIUS = 42;
 const BASE_PATH_WIDTH = 34;
 const MAX_LINK_DISTANCE = 760;
-const MAX_NEIGHBORS = 3;
 const LANTERN_INTERVAL = 178;
 const LANTERN_EDGE_OFFSET = 42;
 
@@ -125,89 +126,59 @@ function distance(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-function lineDistanceToPoint(ax, ay, bx, by, px, py) {
-  const vx = bx - ax;
-  const vy = by - ay;
-  const len2 = vx * vx + vy * vy || 1;
-  const t = clamp(((px - ax) * vx + (py - ay) * vy) / len2, 0, 1);
-  return {
-    distance: Math.hypot(px - (ax + vx * t), py - (ay + vy * t)),
-    t,
-  };
-}
-
-function endpointOnPaving(node, toward, overshoot = BASE_PATH_WIDTH * 0.55) {
+function endpointOnPaving(node, toward, blockers) {
   const dx = toward.x - node.x;
   const dy = toward.y - node.y;
-  const len = Math.hypot(dx, dy) || 1;
-  const ux = dx / len;
-  const uy = dy / len;
-  const radius = 1 / Math.sqrt((ux * ux) / (node.rx * node.rx) + (uy * uy) / (node.ry * node.ry));
-  return {
-    x: node.x + ux * Math.max(10, radius - overshoot),
-    y: node.y + uy * Math.max(8, radius - overshoot * 0.55),
-  };
-}
-
-function routeControlPoints(a, b, nodes) {
-  const seed = hashString(`${a.id}:${b.id}:${Math.round(a.x)}:${Math.round(b.y)}`);
-  const rnd = seeded(seed);
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const len = Math.hypot(dx, dy) || 1;
-  const nx = -dy / len;
-  const ny = dx / len;
-  let organic = (rnd(-0.5, 0.5) || 0.25) * clamp(len * 0.20, 42, 126);
-  let strongest = null;
-  for (const node of nodes) {
-    if (node.id === a.id || node.id === b.id) continue;
-    const hit = lineDistanceToPoint(a.x, a.y, b.x, b.y, node.obstacleX, node.obstacleY);
-    if (hit.t <= 0.08 || hit.t >= 0.92 || hit.distance > node.obstacleRadius) continue;
-    const side = Math.sign((node.obstacleX - a.x) * nx + (node.obstacleY - a.y) * ny) || 1;
-    const needed = (node.obstacleRadius - hit.distance) + BASE_PATH_WIDTH * 1.7;
-    if (!strongest || needed > strongest.needed) strongest = { side, needed, t: hit.t };
+  const angle = Math.atan2(dy, dx);
+  const overshoot = BASE_PATH_WIDTH * 0.55;
+  // If a deposit abuts the plaza, leave from the nearest clear edge instead.
+  for (const offset of [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.6, -1.6, 2.3, -2.3, Math.PI]) {
+    const ux = Math.cos(angle + offset), uy = Math.sin(angle + offset);
+    const radius = 1 / Math.hypot(ux / node.rx, uy / node.ry);
+    const point = { x: node.x + ux * Math.max(10, radius - overshoot),
+      y: node.y + uy * Math.max(8, radius - overshoot * 0.55) };
+    if (!blockers.some(site => cutsFoundation(point, point, site))) return point;
   }
-  if (strongest) organic = -strongest.side * clamp(strongest.needed + Math.abs(organic), 92, 210);
-  const t1 = strongest ? clamp(strongest.t - 0.18, 0.24, 0.48) : rnd(0.34, 0.45);
-  const t2 = strongest ? clamp(strongest.t + 0.18, 0.52, 0.76) : rnd(0.55, 0.66);
-  return [
-    { x: a.x + dx * t1 + nx * organic, y: a.y + dy * t1 + ny * organic },
-    { x: a.x + dx * t2 + nx * organic * rnd(0.72, 1.10), y: a.y + dy * t2 + ny * organic * rnd(0.72, 1.10) },
-  ];
+  return null;
 }
 
-export function buildSettlementPathNetwork(buildings = [], sides = [], rotation = 0) {
+function circleSite(center, radius) {
+  return { center, rx: radius, ry: radius, cos: 1, sin: 0 };
+}
+
+export function buildSettlementPathNetwork(buildings = [], sides = [], rotation = 0, resources = [], visitScenery) {
   const nodes = getSettlementPathNodes(buildings, sides, rotation);
-  const sites = nodes.flatMap(node => node.site ? [node.site] : [{
-    center: { x: node.obstacleX, y: node.obstacleY }, cos: 1, sin: 0,
-    rx: node.rx * 0.68, ry: node.ry * 0.68,
-  }]);
-  if (nodes.some(node => node.site)) {
-    // A farm or a curtain is an obstruction even though it has no street door.
-    // Leave gate openings and level rail crossings available to pedestrians.
-    for (const b of buildings) {
-      const def = BUILDING_TYPES[b?.type];
-      if (!b?.alive || !def || b.type === 'gate' || def.rail) continue;
-      if (b.complete && PATHABLE_TYPES.has(b.type)) continue;
-      const axis = def.fortification || def.wallAttachment
-        ? fortificationAxis(b.orientation) : { x: Math.cos(b.rotation || 0), y: Math.sin(b.rotation || 0) };
-      sites.push({ center: { x: b.x, y: b.y }, cos: axis.x, sin: axis.y,
-        rx: (b.w || def.w) * 0.60 + 7, ry: (b.h || def.h) * 0.60 + 7 });
+  if (nodes.length < 2 && !nodes[0]?.site) return { nodes, links: [] };
+  const sites = nodes.map(node => node.site || {
+    center: { x: node.x, y: node.y }, cos: 1, sin: 0,
+    rx: node.rx, ry: node.ry, nodeId: node.id,
+  });
+  for (const b of buildings) {
+    const def = BUILDING_TYPES[b?.type];
+    if (!b?.alive || !def || def.rail) continue;
+    if (b.type === 'gate' && b.complete) {
+      for (const drum of gateGroundDrums(b, { buildings, sides })) sites.push(circleSite(drum, drum.radius));
+      continue;
+    }
+    if (b.complete && PATHABLE_TYPES.has(b.type)) continue;
+    const axis = def.fortification || def.wallAttachment
+      ? fortificationAxis(b.orientation) : { x: Math.cos(b.rotation || 0), y: Math.sin(b.rotation || 0) };
+    sites.push({ center: b, cos: axis.x, sin: axis.y,
+      rx: (b.w || def.w) / Math.SQRT2 + 7, ry: (b.h || def.h) / Math.SQRT2 + 7 });
+  }
+  for (const node of nodes) {
+    if (node.site) {
+      const objects = getPathObjects(node, node, resources, 11, visitScenery);
+      fitHogwartsLanding(node.site, sites.concat(objects));
     }
   }
-  for (const node of nodes) if (node.site) fitHogwartsLanding(node.site, sites);
-  if (nodes.length < 2) return { nodes, links: [] };
   const candidates = [];
   for (let left = 0; left < nodes.length; left++) {
-    const ranked = [];
-    for (let right = 0; right < nodes.length; right++) {
-      if (left === right || nodes[left].side !== nodes[right].side) continue;
-      const d = distance(nodes[left], nodes[right]);
-      if (d <= MAX_LINK_DISTANCE) ranked.push({ node: nodes[right], distance: d });
-    }
-    ranked.sort((a, b) => a.distance - b.distance);
-    for (const entry of (nodes[left].site ? ranked : ranked.slice(0, MAX_NEIGHBORS))) {
-      candidates.push({ a: nodes[left], b: entry.node, distance: entry.distance });
+    for (let right = left + 1; right < nodes.length; right++) {
+      const a = nodes[left], b = nodes[right];
+      if (a.side !== b.side) continue;
+      const span = distance(a, b);
+      if (span <= MAX_LINK_DISTANCE) candidates.push({ a, b, distance: span });
     }
   }
   candidates.sort((a, b) => a.distance - b.distance);
@@ -224,29 +195,31 @@ export function buildSettlementPathNetwork(buildings = [], sides = [], rotation 
     }
     return root;
   };
-  const used = new Set();
+  const attempted = new Set();
   const links = [];
   const addLink = candidate => {
     const key = edgeKey(candidate.a, candidate.b);
-    if (used.has(key)) return false;
-    if (candidate.a.site || candidate.b.site) {
-      const start = candidate.a.site?.mouth || endpointOnPaving(candidate.a, candidate.b);
-      const end = candidate.b.site?.mouth || endpointOnPaving(candidate.b, candidate.a);
-      const routed = routeHogwartsLane(start, end, sites);
-      if (!routed) return false;
-      const width = ['town_center', 'castle', 'school', 'hogwarts_station'].includes(candidate.a.type)
-        || ['town_center', 'castle', 'school', 'hogwarts_station'].includes(candidate.b.type) ? 17 : 14;
-      links.push({ key, a: candidate.a.id, b: candidate.b.id, start, end, width,
-        lane: prepareLane(routed), nation: 'hogwarts' });
-      used.add(key);
-      return true;
+    if (attempted.has(key)) return false;
+    attempted.add(key);
+    const { a, b } = candidate;
+    const hogwarts = Boolean(a.site || b.site);
+    const major = ['town_center', 'castle', 'school', 'hogwarts_station'];
+    const width = hogwarts ? (major.includes(a.type) || major.includes(b.type) ? 17 : 14) : BASE_PATH_WIDTH;
+    const clearance = width * 0.5 + 4;
+    const objectSites = getPathObjects(a, b, resources, clearance, visitScenery);
+    const blockers = [...objectSites];
+    for (const site of sites) {
+      if (site.nodeId === a.id || site.nodeId === b.id) continue;
+      // Registered Hogwarts landings already include a shoulder around the foundation.
+      blockers.push(hogwarts ? site : { ...site, rx: site.rx + clearance, ry: site.ry + clearance });
     }
-    const start = endpointOnPaving(candidate.a, candidate.b);
-    const end = endpointOnPaving(candidate.b, candidate.a);
-    const controls = routeControlPoints({ ...start, id: candidate.a.id },
-      { ...end, id: candidate.b.id }, nodes);
-    links.push({ key, a: candidate.a.id, b: candidate.b.id, start, end, controls, width: BASE_PATH_WIDTH });
-    used.add(key);
+    const start = a.site?.mouth || endpointOnPaving(a, b, blockers);
+    const end = b.site?.mouth || endpointOnPaving(b, a, blockers);
+    if (!start || !end) return false;
+    const routed = routeSettlementLane(start, end, blockers);
+    if (!routed) return false;
+    links.push({ key, a: a.id, b: b.id, start, end, width, lane: prepareLane(routed),
+      nation: hogwarts ? 'hogwarts' : a.nation, objectSites });
     return true;
   };
 
@@ -260,7 +233,7 @@ export function buildSettlementPathNetwork(buildings = [], sides = [], rotation 
     const current = links.filter(link => link.a === node.id || link.b === node.id).length;
     if (current >= 2) continue;
     const candidate = candidates.find(entry => (
-      (entry.a.id === node.id || entry.b.id === node.id) && !used.has(edgeKey(entry.a, entry.b))
+      (entry.a.id === node.id || entry.b.id === node.id) && !attempted.has(edgeKey(entry.a, entry.b))
     ));
     if (candidate) addLink(candidate);
   }
@@ -271,58 +244,13 @@ function networkSignature(world) {
   let key = '';
   for (const b of world?.buildings || []) {
     if (b.alive && !BUILDING_TYPES[b.type]?.rail) {
-      key += `|${b.id}:${b.type}:${b.side}:${b.nation || world.sides?.[b.side]?.nation || ''}:${b.x}:${b.y}:${b.rotation || 0}:${b.visualVariant ?? b.id}:${b.complete ? 1 : 0}:${b.orientation || 0}`;
+      key += `|${b.id}:${b.type}:${b.side}:${b.nation || world.sides?.[b.side]?.nation || ''}:${b.x}:${b.y}:${b.rotation || 0}:${b.visualVariant ?? b.id}:${b.complete ? 1 : 0}:${b.orientation || 0}:${b.w}:${b.h}`;
     }
+  }
+  for (const r of world?.resources || []) {
+    if (r.alive && r.amount > 0) key += `|r${r.id}:${r.x}:${r.y}:${r.radius}`;
   }
   return key;
-}
-
-function sampleCubic(start, c1, c2, end, t) {
-  const u = 1 - t;
-  return {
-    x: u * u * u * start.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * end.x,
-    y: u * u * u * start.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * end.y,
-  };
-}
-
-function cubicTangent(start, c1, c2, end, t) {
-  const u = 1 - t;
-  const x = 3 * u * u * (c1.x - start.x)
-    + 6 * u * t * (c2.x - c1.x)
-    + 3 * t * t * (end.x - c2.x);
-  const y = 3 * u * u * (c1.y - start.y)
-    + 6 * u * t * (c2.y - c1.y)
-    + 3 * t * t * (end.y - c2.y);
-  const len = Math.hypot(x, y) || 1;
-  return { x: x / len, y: y / len };
-}
-
-function linkPolyline(link, samples = 36) {
-  const [c1, c2] = link.controls;
-  const points = [];
-  let length = 0;
-  for (let index = 0; index <= samples; index++) {
-    const t = index / samples;
-    const point = sampleCubic(link.start, c1, c2, link.end, t);
-    if (points.length) {
-      const previous = points[points.length - 1];
-      length += Math.hypot(point.x - previous.x, point.y - previous.y);
-    }
-    points.push({ ...point, t, length });
-  }
-  return { points, length };
-}
-
-function tAtDistance(polyline, distanceAlong) {
-  if (distanceAlong <= 0) return 0;
-  for (let index = 1; index < polyline.points.length; index++) {
-    const previous = polyline.points[index - 1];
-    const current = polyline.points[index];
-    if (current.length < distanceAlong) continue;
-    const segment = Math.max(1e-6, current.length - previous.length);
-    return previous.t + (current.t - previous.t) * clamp((distanceAlong - previous.length) / segment, 0, 1);
-  }
-  return 1;
 }
 
 function isInsideNodeApron(x, y, node, margin = 16) {
@@ -339,15 +267,14 @@ function isTooCloseToStructure(x, y, node, margin = 22) {
 }
 
 function lanternCandidate(link, nodes, t, side, index) {
-  const [c1, c2] = link.controls || [];
-  const point = link.lane ? pointOnLane(link.lane, t * link.lane[link.lane.length - 1].length)
-    : sampleCubic(link.start, c1, c2, link.end, t);
-  const tangent = link.lane ? { x: point.dx, y: point.dy } : cubicTangent(link.start, c1, c2, link.end, t);
+  const point = pointOnLane(link.lane, t * link.lane.at(-1).length);
+  const tangent = { x: point.dx, y: point.dy };
   const normal = { x: -tangent.y, y: tangent.x };
-  const offset = (link.width * 0.5 + (link.lane ? 7 : LANTERN_EDGE_OFFSET)) * side;
+  const offset = (link.width * 0.5 + (link.nation === 'hogwarts' ? 7 : LANTERN_EDGE_OFFSET)) * side;
   const x = point.x + normal.x * offset;
   const y = point.y + normal.y * offset;
-  const tooClose = nodes.some(node => {
+  const foot = { x, y };
+  const tooClose = link.objectSites.some(site => cutsFoundation(foot, foot, site)) || nodes.some(node => {
     if (!node.site) return isInsideNodeApron(x, y, node, 20) || isTooCloseToStructure(x, y, node, 8);
     const dx = x - node.x, dy = y - node.y, s = node.site;
     return ((dx * s.cos + dy * s.sin) / (s.rx + 3)) ** 2 + ((-dx * s.sin + dy * s.cos) / (s.ry + 3)) ** 2 <= 1;
@@ -370,13 +297,12 @@ export function buildSettlementLanterns(network) {
   const nodes = network?.nodes || [];
   const lanterns = [];
   for (const link of network?.links || []) {
-    const polyline = link.lane ? { length: link.lane[link.lane.length - 1].length } : linkPolyline(link);
-    if (link.lane && polyline.length < 60) continue;
-    const count = Math.max(1, Math.floor((polyline.length - 72) / LANTERN_INTERVAL));
-    const spacing = polyline.length / (count + 1);
+    const length = link.lane.at(-1).length;
+    if (link.nation === 'hogwarts' && length < 60) continue;
+    const count = Math.max(1, Math.floor((length - 72) / LANTERN_INTERVAL));
     const startSide = hashString(link.key) % 2 === 0 ? 1 : -1;
     for (let index = 0; index < count; index++) {
-      const t = clamp(link.lane ? (index + 1) / (count + 1) : tAtDistance(polyline, spacing * (index + 1)), 0.14, 0.86);
+      const t = clamp((index + 1) / (count + 1), 0.14, 0.86);
       const primarySide = startSide * (index % 2 === 0 ? 1 : -1);
       let candidate = lanternCandidate(link, nodes, t, primarySide, index);
       if (candidate.tooClose) {
@@ -388,7 +314,7 @@ export function buildSettlementLanterns(network) {
         ...candidate,
         tooClose: undefined,
         nation: link.nation,
-        height: (link.lane ? 31 : 49) + (hashString(`${candidate.key}:height`) % 7),
+        height: (link.nation === 'hogwarts' ? 31 : 49) + (hashString(`${candidate.key}:height`) % 7),
         flamePhase: (hashString(candidate.key) % 6283) / 1000,
       });
     }
@@ -397,10 +323,9 @@ export function buildSettlementLanterns(network) {
 }
 
 function drawPathStroke(g, link, width) {
-  const [c1, c2] = link.controls;
   g.beginPath();
   g.moveTo(link.start.x, link.start.y);
-  g.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, link.end.x, link.end.y);
+  for (const point of link.lane.slice(1)) g.lineTo(point.x, point.y);
   g.lineWidth = width;
   g.lineCap = 'butt';
   g.lineJoin = 'round';
@@ -408,7 +333,6 @@ function drawPathStroke(g, link, width) {
 }
 
 function drawCobblestonePath(g, link) {
-  const [c1, c2] = link.controls;
   const seed = hashString(link.key);
   const rnd = seeded(seed);
   const width = link.width;
@@ -420,13 +344,10 @@ function drawCobblestonePath(g, link) {
   g.strokeStyle = '#635e50';
   drawPathStroke(g, link, width - 3);
 
-  // clip() fills the current path; an open cubic clips to its closing chord.
-  // Build the road's two shoulders explicitly so cobbles cover straight roads
-  // and follow the outside of tight bends too.
-  const polyline = linkPolyline(link);
-  const edge = sign => polyline.points.map(p => {
-    const dir = cubicTangent(link.start, c1, c2, link.end, p.t);
-    return { x: p.x - dir.y * width * 0.5 * sign, y: p.y + dir.x * width * 0.5 * sign };
+  const length = link.lane.at(-1).length;
+  const edge = sign => link.lane.map(sample => {
+    const p = pointOnLane(link.lane, sample.length);
+    return { x: p.x - p.dy * width * 0.5 * sign, y: p.y + p.dx * width * 0.5 * sign };
   });
   const outline = [...edge(1), ...edge(-1).reverse()];
   g.beginPath();
@@ -436,15 +357,13 @@ function drawCobblestonePath(g, link) {
   g.clip();
 
   const palette = ['#787466', '#8e846e', '#716d61', '#837a68', '#918b78', '#787366'];
-  const count = Math.max(1, Math.ceil(polyline.length / 6.4));
-  const rowHeight = polyline.length / count;
+  const count = Math.max(1, Math.ceil(length / 6.4));
+  const rowHeight = length / count;
   for (let row = 0; row < count; row++) {
-    const t = tAtDistance(polyline, (row + 0.5) * rowHeight);
-    const p = sampleCubic(link.start, c1, c2, link.end, t);
-    const tangent = cubicTangent(link.start, c1, c2, link.end, t);
+    const p = pointOnLane(link.lane, (row + 0.5) * rowHeight);
     g.save();
     g.translate(p.x, p.y);
-    g.rotate(Math.atan2(tangent.y, tangent.x));
+    g.rotate(Math.atan2(p.dy, p.dx));
     // Broken bond: successive rows of setts stagger by half a stone.
     let across = -width * 0.5 - (row % 2) * 4.2;
     while (across < width * 0.5) {
@@ -494,7 +413,7 @@ function refreshNetwork(world, rotation) {
   if (signature === cachedSignature) return;
   cachedSignature = signature;
   clearTiles();
-  const network = buildSettlementPathNetwork(world.buildings, world.sides, rotation);
+  const network = buildSettlementPathNetwork(world.buildings, world.sides, rotation, world.resources, visitPathScenery);
   cachedCourtyards = network.nodes.filter(node => !node.site);
   cachedLanterns = buildSettlementLanterns(network);
   groundLayers = [];
@@ -504,9 +423,9 @@ function refreshNetwork(world, rotation) {
       workshopGroundLayer(yard, seeded(hashString(node.type + node.id)))));
   }
   for (const link of network.links) {
-    const points = link.lane || [link.start, ...link.controls, link.end];
+    const points = link.lane;
     groundLayers.push(groundLayer(points, link.width * 0.5 + 6, g => {
-      if (link.lane) drawHogwartsLane(g, link, seeded(hashString(link.key)));
+      if (link.nation === 'hogwarts') drawHogwartsLane(g, link, seeded(hashString(link.key)));
       else drawCobblestonePath(g, link);
     }));
   }

@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 
 import { BUILDING_TYPES } from '../js/config.js';
 import { createBuilding, queueUnit } from '../js/economy.js';
 import {
   getBuildingPresentation,
+  getProductionBuildingVisibleSize,
   getBuildingProductionArtSpec,
 } from '../js/gfx/buildings.js';
 import { createWorld, spawnUnit, step } from '../js/sim.js';
@@ -42,6 +43,18 @@ test('castle presentation is the largest piece in the settlement hierarchy', () 
   assert.ok(castle.displayArtWidth > townCenter.displayArtWidth * 1.5);
   assert.ok(castle.apronRx >= BUILDING_TYPES.castle.radius);
   assert.ok(castle.apronRy >= BUILDING_TYPES.castle.h * 0.5);
+});
+
+test('the English fortress painting reads taller and wider than the town hall at gameplay scale', async () => {
+  const dir = new URL('../assets/buildings/', import.meta.url);
+  const png = await readFile(new URL('english-town-center.png', dir));
+  const webp = await readFile(new URL('english-grand-artillery-castle.webp', dir));
+  assert.equal(webp.toString('ascii', 12, 16), 'VP8X');
+  const hall = getProductionBuildingVisibleSize('town_center', 'england', png.readUInt32BE(16), png.readUInt32BE(20));
+  const fort = getProductionBuildingVisibleSize('castle', 'england',
+    1 + webp.readUIntLE(24, 3), 1 + webp.readUIntLE(27, 3));
+  assert.ok(fort.height >= hall.height * 1.25);
+  assert.ok(fort.width >= hall.width * 1.5);
 });
 
 test('both nations use substantial production castle artwork', async () => {

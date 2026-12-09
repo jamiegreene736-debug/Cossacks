@@ -75,7 +75,7 @@ test('path routing excludes farms, fortifications, incomplete buildings and enem
   )));
 });
 
-test('organic path control points are deterministic and bend around intervening buildings', () => {
+test('settlement lanes keep deterministic, curved approaches', () => {
   const left = createBuilding(0, 'house', 1000, 1400, true);
   const blocker = createBuilding(0, 'foundry', 1320, 1400, true);
   const right = createBuilding(0, 'barracks', 1640, 1400, true);
@@ -85,7 +85,7 @@ test('organic path control points are deterministic and bend around intervening 
   const second = buildSettlementPathNetwork([left, blocker, right, lower]);
 
   assert.deepEqual(second, first);
-  assert.ok(first.links.some(link => link.controls.some(control => (
+  assert.ok(first.links.some(link => link.lane.slice(1, -1).some(control => (
     Math.abs(control.y - ((first.nodes.find(node => node.id === link.a).y
       + first.nodes.find(node => node.id === link.b).y) * 0.5)) > 20
   ))), 'at least one generated path should have a visible organic bend');
@@ -142,7 +142,7 @@ test('lanes approach facing plazas from between their endpoints', () => {
   const [link] = buildSettlementPathNetwork([market, cottage]).links;
   const dx = link.end.x - link.start.x, dy = link.end.y - link.start.y;
   const len2 = dx * dx + dy * dy;
-  for (const control of link.controls) {
+  for (const control of link.lane.slice(1, -1)) {
     const along = ((control.x - link.start.x) * dx + (control.y - link.start.y) * dy) / len2;
     assert.ok(along > 0 && along < 1, 'a tight corner cannot fold the lane back across its endpoint');
   }
@@ -255,4 +255,30 @@ test('Hogwarts workshop yards stay on the map as doors turn toward the camera', 
     const [otherNation] = getSettlementPathNodes([{ ...building, nation: 'england' }]);
     assert.equal(getWorkshopYard(otherNation), null);
   }
+});
+
+test('the town hall to fortress road clears the full width of deposits and scenery', () => {
+  const buildings = [createBuilding(0, 'town_center', 650, 800, true),
+    createBuilding(0, 'castle', 1370, 890, true)];
+  const ore = { id: 4, x: 970, y: 862, radius: 46, amount: 500, alive: true };
+  const tree = { x: 1050, y: 818, reach: 30 };
+  const network = buildSettlementPathNetwork(buildings, [], 0, [ore], (_, visit) => visit(tree));
+  const [road] = network.links;
+  for (const lamp of buildSettlementLanterns(network)) {
+    assert.ok(Math.hypot(lamp.x - ore.x, lamp.y - ore.y) > ore.radius * 1.12 + 4);
+    assert.ok(Math.hypot(lamp.x - tree.x, lamp.y - tree.y) > tree.reach + 4);
+  }
+  assert.ok(road);
+  for (let i = 1; i < road.lane.length; i++) {
+    const a = road.lane[i - 1], b = road.lane[i];
+    for (const [center, radius] of [[ore, ore.radius * 1.12], [tree, tree.reach]]) {
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((center.x - a.x) * dx + (center.y - a.y) * dy) / (dx * dx + dy * dy)));
+      assert.ok(Math.hypot(a.x + t * dx - center.x, a.y + t * dy - center.y) >= radius + road.width / 2 + 3.5);
+    }
+  }
+  const open = buildSettlementPathNetwork(buildings);
+  const depleted = buildSettlementPathNetwork(buildings, [], 0, [{ ...ore, amount: 0 }]);
+  assert.deepEqual(depleted.links, open.links);
+  assert.notDeepEqual(road.lane, open.links[0].lane);
 });
