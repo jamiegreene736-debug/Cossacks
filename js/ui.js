@@ -615,7 +615,7 @@ function renderSelection(world, selection) {
     title.textContent = villagers.length === 1 && women === 1
       ? 'Woman Villager'
       : `${villagers.length} Villager${villagers.length === 1 ? '' : 's'}`;
-    const working = villagers.filter(worker => worker.job).length;
+    const working = villagers.filter(worker => worker.job && worker.job.kind !== 'seek_work').length;
     const carrying = villagers.filter(worker => (Number(worker.job?.carriedAmount) || 0) > 0).length;
     info.textContent = `${working} working · ${villagers.length - working} ready for orders${carrying ? ` · ${carrying} carrying` : ''}${women ? ` · ${women} cannon-trained` : ''}`;
     const attackInstruction = women
@@ -654,10 +654,10 @@ function renderSelection(world, selection) {
 }
 
 function rallyDescription(world, building) {
-  if (Number.isNaN(building.rallyX) || Number.isNaN(building.rallyY)) {
+  if (!Number.isFinite(building.rallyX) || !Number.isFinite(building.rallyY)) {
     return building.type === 'town_center'
       ? 'Click a resource, workplace, or construction to rally new villagers · two-finger or Control-click ground for a waypoint.'
-      : 'Click ground to set the waypoint for new units · two-finger or Control-click also works.';
+      : 'Recruits form up nearby. Click ground to choose their rally point.';
   }
   const target = getRallyTarget(world, building);
   if (!target) return 'Rally: ground waypoint';

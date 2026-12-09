@@ -34,7 +34,7 @@ function unitTypeKey(unit) {
   return unit?.unitType || unit?.type || '';
 }
 
-function formationSpacing(units) {
+export function formationSpacing(units) {
   let across = 13;
   let depth = 15;
   for (const unit of units) {
@@ -130,6 +130,7 @@ export function applyMoveOrder(units, dx, dy, formation, options = {}) {
     u.orderY = dy + ry * s.a - fy * s.b;
     u.orderTarget = null;
     u.formation = formation;
+    u.arrivalFacing = options.arrivalFacing || 0;
     if (ANIMATED_MILITARY_TYPES.has(u.type) && !u.moving) {
       u.animT = sharedAnimT;
       u.gaitDistance = sharedGaitDistance;
@@ -235,6 +236,7 @@ export function applyAttackOrder(units, target) {
       u.gaitDistance = sharedGaitDistance;
       u.walkPhaseOffset = (index % 3) * (MILITARY_WALK_FRAME_COUNT / 3);
     }
+    u.arrivalFacing = 0;
     u.orderTarget = target;
     u.orderX = NaN;
     u.target = target;
@@ -245,6 +247,7 @@ export function applyAttackOrder(units, target) {
 export function haltOrder(units) {
   for (const u of units) {
     if (u.wallMount || u.wallOrder || u.wallTravel) u.wallCommand = 'halt';
+    u.arrivalFacing = 0;
     clearUnitPath(u);
     u.orderX = NaN;
     u.orderTarget = null;
