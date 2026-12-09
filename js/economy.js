@@ -236,11 +236,16 @@ function seedMapResources(world) {
 // Authored landmark villages can occupy the same coordinates as a seeded
 // orchard or quarry. Move only obstructed deposits to the nearest clear ring.
 function clearSettlementDeposits(world) {
+  // Keep the mill's field entrances clear when natural deposits are seeded.
+  const plots = world.buildings.filter(b => b.nation === 'starwars' && b.type === 'mill')
+    .flatMap(mill => getMillFieldSlots(mill).map(p => ({ ...p, type: 'farm', nation: 'starwars' })))
+    .filter(plot => world.buildings.every(b => !structuresOverlap(plot, b, 14)));
   for (const node of world.resources) {
     const open = (x, y) => x >= node.radius && y >= node.radius
       && x <= WORLD.w - node.radius && y <= WORLD.h - node.radius
       && world.buildings.every(b => distanceToStructure(b, x, y) >= node.radius
         + (b.nation === 'starwars' ? 48 : 16))
+      && plots.every(plot => distanceToStructure(plot, x, y) >= node.radius + 16)
       && world.resources.every(other => node === other
         || Math.hypot(x - other.x, y - other.y) >= node.radius + other.radius + 12);
     if (open(node.x, node.y)) continue;

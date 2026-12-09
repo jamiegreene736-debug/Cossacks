@@ -151,6 +151,7 @@ function settlementMuster(world, town, dir, slots) {
   const buildings = world.buildings.filter(b => b.alive && b.side === town.side
     && Math.hypot(b.x - town.x, b.y - town.y) <= 1000);
   let fallback;
+  const depth = slots.reduce((max, slot) => Math.max(max, slot.b), 0);
   for (const [fx, fy] of [[dir, 0], [0, 1], [0, -1], [-dir, 0]]) {
     let edge = 0;
     for (const b of buildings) {
@@ -160,7 +161,6 @@ function settlementMuster(world, town, dir, slots) {
         + Math.abs(fx * frame.normal.x + fy * frame.normal.y) * frame.halfThickness;
       edge = Math.max(edge, (b.x - town.x) * fx + (b.y - town.y) * fy + extent);
     }
-    const depth = slots.reduce((max, slot) => Math.max(max, slot.b), 0);
     for (const extra of [0, 60, 140]) {
       const distance = edge + 76 + depth + extra;
       for (const shift of [0, 72, -72, 150, -150, 240, -240, 360, -360]) {

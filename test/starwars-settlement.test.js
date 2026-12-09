@@ -6,6 +6,7 @@ import { getProductionBuildingVisibleSize } from '../js/gfx/buildings.js';
 import { getSettlementPathNodes } from '../js/gfx/settlement-paths.js';
 import { pointBlocksGround } from '../js/navigation.js';
 import { segmentIntersectsStructure, structureObstacleFrame } from '../js/obstacles.js';
+import { createGameSnapshot, restoreGameSnapshot } from '../js/savegame.js';
 import { createWorld, spawnUnit, step } from '../js/sim.js';
 
 function settlement() {
@@ -75,4 +76,17 @@ test('all eight field attachments can be built around a Star Wars mill on open g
   w.buildings = [mill];
   w.resources = [];
   for (const slot of getMillFieldSlots(mill)) assert.ok(validatePlacement(w, 0, 'farm', slot.x, slot.y).ok);
+});
+
+test('a resumed campaign recovers a soldier standing inside the enlarged town hall footprint', () => {
+  const w = settlement(), tc = w.buildings[0];
+  delete tc.nation;
+  const soldier = spawnUnit(w, 0, 'starwars_sentinel', tc.x + 145, tc.y);
+  const restored = restoreGameSnapshot(createGameSnapshot(w, new Commander(w, 1)));
+  const world = restored.world;
+  world.state = 'running';
+  step(world, 1 / 30);
+  const guard = world.units.find(u => u.id === soldier.id);
+  assert.equal(world.buildings[0].nation, 'starwars');
+  assert.ok(Math.hypot(guard.x - tc.x, guard.y - tc.y) > structureObstacleFrame(world.buildings[0]).radius + guard.radius);
 });
