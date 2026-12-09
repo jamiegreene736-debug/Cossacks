@@ -125,7 +125,12 @@ export class Commander {
 
     const priorities = ['food', 'wood', 'food', 'gold', 'wood', 'stone'];
     for (const worker of villagers) {
-      if (!worker.job) work(worker, priorities[this.resourceCursor++ % priorities.length]);
+      // A builder's automatic assignment keeps them earning between decisions.
+      // The commander can rebalance that worker after they hand in their load.
+      if (!worker.job || worker.job.kind === 'seek_work'
+        || (worker.job.autoGather && !essential.has(worker) && !(worker.job.carriedAmount > 0))) {
+        work(worker, priorities[this.resourceCursor++ % priorities.length]);
+      }
     }
 
     // Finish one foundation before opening another. This prevents a tiny early

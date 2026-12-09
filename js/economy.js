@@ -7,6 +7,7 @@ import {
   defaultStartPositionForSide,
 } from './config.js';
 import { countryParkVariant } from './countries.js';
+import { productionFront, rallyRecruit } from './production-rally.js';
 import { applyMoveOrder } from './formations.js';
 import {
   dismountWallUnits, fortificationAxis, fortificationFrame,
@@ -22,7 +23,7 @@ import {
 } from './obstacles.js';
 import { resolveWorkerAction } from './worker-animation.js';
 import { sfx } from './audio.js';
-import { assignVillagerPath, clearVillagerPath, pointBlocksVillager } from './navigation.js';
+import { assignVillagerPath, clearVillagerPath, findUnitPath, pointBlocksVillager } from './navigation.js';
 import { isPeaceTime } from './truce.js';
 import { areHostileSides, sideFrontDirection } from './teams.js';
 import { isBroomWitch, isWitchGrounded } from './witch-flight.js';
@@ -1190,7 +1191,12 @@ function rallyDestination(unit, target, x, y) {
 }
 
 function applyRallyOrder(world, building, unit) {
-  if (Number.isNaN(building.rallyX) || Number.isNaN(building.rallyY)) return 'idle';
+  const explicit = Number.isFinite(building.rallyX) && Number.isFinite(building.rallyY);
+  if (!explicit) {
+    const rally = productionFront(world, building, 14, 72) || { x: unit.x, y: unit.y };
+    rallyRecruit(world, building, unit, rally);
+    return 'move';
+  }
   const target = getRallyTarget(world, building);
   if (unit.type === 'villager' && target) {
     if (target.entityKind === 'building' && !target.complete
@@ -1199,8 +1205,12 @@ function applyRallyOrder(world, building, unit) {
   }
 
   const destination = rallyDestination(unit, target, building.rallyX, building.rallyY);
-  applyMoveOrder([unit], destination.x, destination.y, 'line');
-  if (unit.type === 'villager') assignVillagerPath(world, unit, destination.x, destination.y);
+  if (unit.type === 'villager') {
+    applyMoveOrder([unit], destination.x, destination.y, 'line');
+    assignVillagerPath(world, unit, destination.x, destination.y);
+  } else {
+    rallyRecruit(world, building, unit, destination);
+  }
   return 'move';
 }
 
@@ -1306,13 +1316,6 @@ function completeBuilding(world, building) {
   if (def.popCap) {
     const side = world.sides[building.side];
     side.popCap = Math.min(side.maxPopulation, side.popCap + def.popCap);
-  }
-  if (building.type === 'farm') {
-    for (const worker of world.units) {
-      if (worker.job?.kind === 'build' && worker.job.targetId === building.id) {
-        worker.job = { kind: 'gather', targetId: building.id };
-      }
-    }
   }
   sfx.buildingComplete(building.type, building.x, world.sides[building.side]?.nation);
   world.events.push({ side: building.side, text: `${def.label} completed.`, tone: 'good' });
@@ -1561,11 +1564,59 @@ function advanceBuildQueue(world, worker, origin = null) {
   return false;
 }
 
+function seekResourceWork(world, worker) {
+  // Mills supply food through their attached fields. Mines and lumber camps
+  // also offer renewable work directly, including a workplace just completed.
+  const candidates = [];
+  for (const target of [...world.resources, ...world.buildings]) {
+    const workplace = target.side === worker.side && target.alive && target.complete
+      && BUILDING_TYPES[target.type]?.workResources?.length;
+    if (!workplace && !validGatherSource(world, worker, target)) continue;
+    const distance = Math.max(0, Math.hypot(target.x - worker.x, target.y - worker.y) - target.radius);
+    candidates.push({ target, distance, workplace });
+  }
+  candidates.sort((a, b) => a.distance - b.distance || a.target.id - b.target.id);
+  for (const { target, workplace } of candidates) {
+    if (!workplace && !findResourceDropoff(world, worker, target, target.resourceType)) continue;
+    const point = target.type === 'farm' ? getFieldWorkPoint(target, worker.id)
+      : nearestPoint(world, target, worker);
+    if (!isBroomWitch(worker) && Math.hypot(point.x - worker.x, point.y - worker.y) > 6) {
+      const path = findUnitPath(world, worker.x, worker.y, point.x, point.y, worker.radius + 2);
+      const end = path.at(-1);
+      if (!end || Math.hypot(end.x - point.x, end.y - point.y) > (point.arrivalDistance || 5)) continue;
+    }
+    if (assignGatherers(world, [worker], target)) {
+      worker.job.autoGather = true;
+      return;
+    }
+  }
+  worker.job = { kind: 'seek_work', retryAt: world.time + 5 + worker.id % 3 };
+  worker.orderX = NaN;
+  worker.orderY = NaN;
+  worker.state = 'idle';
+  worker.workAction = null;
+  clearVillagerPath(worker);
+}
+
+function endResourceJob(world, worker) {
+  if (worker.job?.autoGather) {
+    seekResourceWork(world, worker);
+  } else {
+    worker.job = null;
+    worker.workAction = null;
+    if (worker.state === 'work' || worker.state === 'move') worker.state = 'idle';
+  }
+}
+
 function updateWorkers(world, dt) {
   for (const building of world.buildings) building.repairing = false;
 
   for (const worker of world.units) {
     if (!worker.alive || worker.type !== 'villager' || !worker.job) continue;
+    if (worker.job.kind === 'seek_work') {
+      if (world.time >= worker.job.retryAt) seekResourceWork(world, worker);
+      continue;
+    }
     const jobTarget = findTarget(world, worker.job.targetId);
     // Work orders can arrive during the approach, climb, or walk. Keep the
     // job pending until the worker reaches the ground by the staircase.
@@ -1586,9 +1637,7 @@ function updateWorkers(world, dt) {
           if (dropoff) worker.job.dropoffId = dropoff.id;
         }
         if (!dropoff) {
-          worker.job = null;
-          worker.workAction = null;
-          worker.state = 'idle';
+          endResourceJob(world, worker);
           continue;
         }
         target = dropoff;
@@ -1596,9 +1645,9 @@ function updateWorkers(world, dt) {
     }
     if (worker.job.kind === 'gather' && worker.job.phase !== 'deliver'
       && !validGatherSource(world, worker, jobTarget)) {
-      worker.job = null;
-      worker.workAction = null;
-      if (worker.state === 'work') worker.state = 'idle';
+      if (worker.job.autoGather && carriedAmount(worker) > 0 && jobTarget
+        && startResourceDelivery(world, worker, jobTarget, jobTarget.resourceType)) continue;
+      endResourceJob(world, worker);
       continue;
     }
     if (!target || !target.alive) {
@@ -1609,10 +1658,7 @@ function updateWorkers(world, dt) {
       continue;
     }
     if (worker.job.kind === 'build' && target.complete) {
-      if (target.type === 'farm') worker.job = { kind: 'gather', targetId: target.id };
-      else if (!advanceBuildQueue(world, worker, target)) worker.job = null;
-      worker.workAction = resolveWorkerAction(worker.job, target);
-      if (!worker.job && worker.state === 'work') worker.state = 'idle';
+      if (!advanceBuildQueue(world, worker, target)) seekResourceWork(world, worker);
       continue;
     }
     if (worker.job.kind === 'repair' && !isRepairableBuilding(target, worker.side)) {
@@ -1739,9 +1785,7 @@ function updateWorkers(world, dt) {
           worker.workAction = null;
           clearVillagerPath(worker);
         } else {
-          worker.job = null;
-          worker.workAction = null;
-          worker.state = 'idle';
+          endResourceJob(world, worker);
         }
         continue;
       }
@@ -1765,11 +1809,7 @@ function updateWorkers(world, dt) {
       }
       if (worker.job.carriedAmount >= VILLAGER_CARRY_CAPACITY - 1e-6
         || jobTarget.amount <= 0) {
-        if (!startResourceDelivery(world, worker, jobTarget, resourceType)) {
-          worker.job = null;
-          worker.workAction = null;
-          worker.state = 'idle';
-        }
+        if (!startResourceDelivery(world, worker, jobTarget, resourceType)) endResourceJob(world, worker);
       }
       continue;
     }
@@ -1824,7 +1864,11 @@ function spawnFromQueue(world, building, unitType) {
   const visualExit = Math.max(building.radius, building.w * visualScale * 0.62) + 24;
   const x = building.x + dir * visualExit + Math.cos(angle) * 18;
   const y = building.y + Math.sin(angle) * (building.radius + 14);
-  const unit = world.spawnUnit(building.side, unitType, x, y);
+  const clearance = UNIT_TYPES[unitType].radius + 2;
+  const validExit = x >= 30 && y >= 30 && x <= WORLD.w - 30 && y <= WORLD.h - 30
+    && !pointBlocksVillager(world, x, y, clearance);
+  const exit = validExit ? { x, y } : productionFront(world, building, clearance, 24);
+  const unit = world.spawnUnit(building.side, unitType, exit?.x ?? x, exit?.y ?? y);
   sfx.unitReady(building.x, world.sides[building.side]?.nation, unitType);
   applyRallyOrder(world, building, unit);
   if (UNIT_TYPES[unitType].worker) {
@@ -2032,6 +2076,11 @@ export function onBuildingDestroyed(world, building) {
   }
   for (const worker of world.units) {
     if (worker.job?.targetId === building.id || removedFieldIds.has(worker.job?.targetId)) {
+      if (worker.job.autoGather && worker.job.phase === 'deliver') continue;
+      if (worker.job.autoGather) {
+        seekResourceWork(world, worker);
+        continue;
+      }
       worker.job = null;
       worker.workAction = null;
       if (worker.state === 'work') worker.state = 'idle';

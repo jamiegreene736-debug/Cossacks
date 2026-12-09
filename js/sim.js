@@ -951,6 +951,11 @@ function updateUnit(world, u, dt) {
       if (hasNextWaypoint) {
         u.navigationIndex++;
       } else {
+        if (u.arrivalFacing && !u.job) {
+          u.facing = u.arrivalFacing;
+          u.visualFacing = u.facing;
+        }
+        u.arrivalFacing = 0;
         u.orderX = NaN; u.orderY = NaN;
         clearUnitPath(u);
         if (u.state === 'move') u.state = 'idle';
