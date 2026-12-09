@@ -240,7 +240,7 @@ test('builders automatically continue nearby unfinished structures but ignore di
   stepEconomy(world, 1);
   assert.equal(nearbyWall.complete, true);
   stepEconomy(world, 0.01);
-  assert.equal(worker.job, null);
+  assert.ok(['gather', 'workplace'].includes(worker.job.kind));
   assert.equal(distantHouse.complete, false);
 });
 
@@ -801,4 +801,91 @@ test('the rival grows an economy and fields an army through normal production', 
   assert.equal(completedBarracks, true);
   assert.ok(world.units.filter(unit => unit.alive && unit.side === 1 && unit.type === 'villager').length >= 10);
   assert.ok(enemyMilitary >= 10);
+});
+
+test('builders from each nation choose the nearest productive job after construction', () => {
+  const world = makeWorld();
+  world.resources = [];
+  for (const [side, workerType] of ['villager', 'woman_villager', 'witch_worker', 'circus_worker', 'starwars_mechanic'].entries()) {
+    const x = 700 + side * 780, y = 2500;
+    const house = createBuilding(side, 'house', x, y, false);
+    const mine = createBuilding(side, 'mine', x + 160, y, true);
+    const enemy = createBuilding((side + 1) % 5, 'lumber_camp', x + 45, y + 95, true);
+    world.buildings.push(house, mine, enemy);
+    const worker = spawnUnit(world, side, workerType, x + house.radius + 5, y);
+    assignBuilders(world, [worker], house);
+    house.progress = 0.999;
+    for (let tick = 0; tick < 900 && !worker.job?.autoGather; tick++) step(world, 1 / 30);
+    assert.equal(house.complete, true, workerType);
+    assert.equal(worker.job.targetId, mine.id, workerType);
+    assert.equal(worker.job.kind, 'workplace');
+    const resource = worker.job.resourceType;
+    const before = world.sides[side].resources[resource];
+    advance(world, 6);
+    assert.ok(world.sides[side].resources[resource] > before, workerType);
+  }
+});
+
+test('an automatic gatherer delivers the last load then changes jobs', () => {
+  const world = makeWorld();
+  const hall = clearOpeningQueue(world);
+  const house = createBuilding(0, 'house', hall.x + 260, hall.y, true);
+  const camp = createBuilding(0, 'lumber_camp', house.x + 240, house.y, true);
+  const tree = { id: 999001, entityKind: 'resource', type: 'wood', resourceType: 'wood',
+    x: house.x + 95, y: house.y, radius: 14, alive: true, amount: 2 };
+  world.buildings = [hall, house, camp];
+  world.resources = [tree];
+  const worker = spawnUnit(world, 0, 'villager', tree.x - 20, tree.y);
+  worker.job = { kind: 'build', targetId: house.id };
+  stepEconomy(world, .01);
+  assert.equal(worker.job.targetId, tree.id);
+  stepEconomy(world, 2);
+  assert.equal(worker.job.phase, 'deliver');
+  const drop = world.buildings.find(b => b.id === worker.job.dropoffId);
+  worker.x = drop.x + drop.radius + 4;
+  worker.y = drop.y;
+  const before = world.sides[0].resources.wood;
+  stepEconomy(world, .01);
+  assert.equal(world.sides[0].resources.wood, before + 2);
+  assert.equal(worker.job.targetId, camp.id);
+});
+
+test('successive castle recruits reach separate nearby slots and face the rally direction', () => {
+  const world = makeWorld();
+  const castle = createBuilding(0, 'castle', 3200, 1800, true);
+  world.buildings.push(castle);
+  world.resources = [];
+  world.sides[0].popCap = 100;
+  for (const type of ['musk', 'pike', 'gun', 'cav', 'musk']) {
+    assert.equal(queueUnit(world, castle, type, 1, { free: true, trainTime: .01 }).queued, 1);
+    stepEconomy(world, .02);
+  }
+  const units = world.units.slice();
+  const slots = units.map(u => ({ x: u.orderX, y: u.orderY }));
+  for (const [i, p] of slots.entries()) {
+    assert.ok(p.x > castle.x && Math.hypot(p.x - castle.x, p.y - castle.y) < 330);
+    assert.ok(slots.slice(0, i).every(q => Math.hypot(p.x - q.x, p.y - q.y) > 14));
+  }
+  advance(world, 12);
+  for (const [i, u] of units.entries()) {
+    assert.equal(u.state, 'idle');
+    assert.equal(u.facing, 1);
+    assert.ok(Math.hypot(u.x - slots[i].x, u.y - slots[i].y) < 7);
+  }
+});
+
+test('a rally between obstacles forms a column along the requested direction', () => {
+  const world = makeWorld();
+  const barracks = createBuilding(0, 'barracks', 2600, 2100, true);
+  world.buildings.push(barracks);
+  const x = barracks.x, y = barracks.y - 330;
+  world.resources = [-24, 24].map((offset, i) => ({
+    id: 999001 + i, entityKind: 'resource', type: 'stone', resourceType: 'stone',
+    x: x + offset, y, radius: 9, amount: 100, alive: true,
+  }));
+  setRallyPoint(barracks, x, y);
+  assert.equal(queueUnit(world, barracks, 'musk', 3, { free: true, trainTime: .01 }).queued, 3);
+  for (let i = 0; i < 3; i++) stepEconomy(world, .02);
+  assert.ok(world.units.every(unit => unit.formation === 'column' && unit.orderX === x));
+  assert.equal(new Set(world.units.map(unit => unit.orderY)).size, 3);
 });

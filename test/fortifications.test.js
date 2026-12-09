@@ -162,8 +162,8 @@ test('one assigned villager constructs a dragged wall run in sequence', () => {
   for (let tick = 0; tick < 2400; tick++) step(world, 1 / 30);
 
   assert.equal(placed.buildings.every(building => building.complete), true);
-  assert.equal(worker.job, null);
-  assert.equal(worker.state, 'idle');
+  assert.equal(worker.job?.autoGather, true);
+  assert.ok(['gather', 'workplace'].includes(worker.job.kind));
 });
 
 test('wall masonry blocks units while a player-controlled gate opens and closes', () => {

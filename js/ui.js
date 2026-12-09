@@ -654,10 +654,10 @@ function renderSelection(world, selection) {
 }
 
 function rallyDescription(world, building) {
-  if (Number.isNaN(building.rallyX) || Number.isNaN(building.rallyY)) {
+  if (!Number.isFinite(building.rallyX) || !Number.isFinite(building.rallyY)) {
     return building.type === 'town_center'
       ? 'Click a resource, workplace, or construction to rally new villagers · two-finger or Control-click ground for a waypoint.'
-      : 'Click ground to set the waypoint for new units · two-finger or Control-click also works.';
+      : 'Recruits form up nearby. Click ground to choose their rally point.';
   }
   const target = getRallyTarget(world, building);
   if (!target) return 'Rally: ground waypoint';
