@@ -18,7 +18,11 @@ export function registerHogwartsShadow(image, source, left, top, width, height, 
   if (!variants) { variants = new Map(); masks.set(image, variants); }
   const key = [source.x, source.y, source.width, source.height, left, top, width, height, type].join('|');
   if (variants.has(key)) return variants.get(key);
-  const sample = surface(Math.min(216, source.width), Math.min(256, source.height));
+  // Match the keep's outline to the baked shadow density. A village-sized
+  // sample averages away fine crenellations on this much larger silhouette.
+  const columnsNeeded = type === 'castle' ? Math.ceil(width * DENSITY) : 216;
+  const rowsNeeded = type === 'castle' ? Math.ceil(height * DENSITY) : 256;
+  const sample = surface(Math.min(columnsNeeded, source.width), Math.min(rowsNeeded, source.height));
   const read = sample.getContext('2d', { willReadFrequently: true });
   read.drawImage(image, source.x, source.y, source.width, source.height, 0, 0, sample.width, sample.height);
   const pixels = read.getImageData(0, 0, sample.width, sample.height).data;

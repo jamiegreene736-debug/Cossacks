@@ -5943,11 +5943,6 @@ const BD_BUILDING_SOURCE_RECT_BY_NATION = Object.freeze({
   hogwarts: Object.freeze({
     tower: [5, 8, 265, 450],
     mill: [9, 13, 368, 429],
-    // The castle source is intentionally high-detail but carries a large empty
-    // transparent sky above the masonry. Trim only transparent canvas so the
-    // renderer scales and anchors the actual building instead of pushing it
-    // down into the lower HUD.
-    castle: [28, 482, 712, 514],
     // The authored mine canvas includes two detached slivers from neighbouring
     // buildings. Keep the full entrance, carts and rock base, but exclude those
     // severed fragments so the village no longer shows cut-off architecture.
@@ -6269,11 +6264,13 @@ const BD_HOGWARTS_GROUND = Object.freeze({
   mill:        [383, 492, 0.665, 0.975, 0.94, 0.266, 0.867],
   lumber_camp: [383, 439, 0.660, 0.964, 0.88, 0.448, 0.941],
   mine:        [379, 487, 0.620, 0.988, 0.97, 0.514, 0.977],
-  barracks:    [378, 424, 0.650, 0.913, 0.92, 0.667, 0.804],
+  // The street meets the gap between the training-yard piers, in front of the hall.
+  barracks:    [1536, 1024, 0.604, 0.998, 0.985, 0.181, 0.886],
   stable:      [380, 451, 0.690, 0.966, 0.92, 0.328, 0.905],
   foundry:     [384, 428, 0.704, 0.965, 0.86, 0.732, 0.859],
   tower:       [756, 930, 0.912, 0.984, 0.54, 0.473, 0.968],
-  castle:     [768, 1024, 0.640, 0.992, 0.99, 0.297, 0.934],
+  // The street lands at the centre of the gatehouse's lowest stair.
+  castle:     [1448, 1086, 0.595, 0.995, 0.994, 414 / 1448, 1039 / 1086],
   school:     [1152, 635, 0.660, 0.989, 0.98, 0.130, 0.965],
   pool:        [365, 430, 0.680, 0.967, 0.89, 0.743, 0.899],
   beach:       [403, 371, 0.620, 0.958, 0.86, 0.343, 0.766],

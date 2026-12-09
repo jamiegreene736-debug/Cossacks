@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createBuilding } from '../js/economy.js';
-import { getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing } from '../js/gfx/buildings.js';
+import { getProductionBuildingVisibleSize, getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing } from '../js/gfx/buildings.js';
 import { getWorkshopYard } from '../js/gfx/hogwarts-workshops.js';
 import { STATION_STREET_ENTRANCE } from '../js/gfx/station-ground.js';
 import {
@@ -167,6 +167,23 @@ test('each Hogwarts house variant meets its painted threshold at every camera be
       assert.ok(Math.abs(dx * Math.cos(rotation) - dy * Math.sin(rotation) - facing * profile.doorX) < 1e-6);
       assert.ok(Math.abs(dx * Math.sin(rotation) + dy * Math.cos(rotation) - profile.doorY) < 1e-6);
     }
+  }
+});
+
+test('the Hogwarts barracks street reaches the gap between the two practice-yard piers', () => {
+  const hall = createBuilding(0, 'barracks', 460, 610, true, { nation: 'hogwarts' });
+  const visible = getProductionBuildingVisibleSize('barracks', 'hogwarts', 1536, 1024);
+  const profile = getHogwartsBuildingGroundProfile(hall);
+  // The open sill in the 1536 × 1024 painting runs diagonally from
+  // (207, 891) to (355, 932). Project the live road end back into the art.
+  for (const angle of [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2]) {
+    const [node] = getSettlementPathNodes([hall], [], angle);
+    const dx = node.site.door.x - hall.x, dy = node.site.door.y - hall.y;
+    const facing = getHogwartsBuildingFacing(hall.type, hall.rotation, angle);
+    const x = 1536 * (0.5 + (dx * Math.cos(angle) - dy * Math.sin(angle)) / (visible.width * facing));
+    const y = 1024 * (profile.baseV + (dx * Math.sin(angle) + dy * Math.cos(angle)) / visible.height);
+    assert.ok(x > 220 && x < 345);
+    assert.ok(Math.abs(y - (891 + (x - 207) * 41 / 148)) < 11);
   }
 });
 
