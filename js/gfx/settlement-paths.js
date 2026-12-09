@@ -1,4 +1,5 @@
-import { drawHogwartsLantern, drawHogwartsLanternGround } from './hogwarts-lantern.js';
+import { drawSettlementLantern, drawLanternGround } from './settlement-lantern.js';
+export { drawSettlementLantern };
 import { getWorkshopYard, workshopGroundLayer } from './hogwarts-workshops.js';
 import { fortificationAxis } from '../fortifications.js';
 import { BUILDING_TYPES, WORLD } from '../config.js';
@@ -388,7 +389,7 @@ export function buildSettlementLanterns(network) {
         tooClose: undefined,
         nation: link.nation,
         height: (link.lane ? 31 : 49) + (hashString(`${candidate.key}:height`) % 7),
-        glowRadius: (link.lane ? 35 : 74) + (hashString(`${candidate.key}:glow`) % 19),
+        flamePhase: (hashString(candidate.key) % 6283) / 1000,
       });
     }
   }
@@ -404,24 +405,6 @@ function drawPathStroke(g, link, width) {
   g.lineCap = 'butt';
   g.lineJoin = 'round';
   g.stroke();
-}
-
-function drawLanternLightPool(g, lantern) {
-  if (lantern.nation === 'hogwarts') return drawHogwartsLanternGround(g, lantern);
-  g.save();
-  g.globalCompositeOperation = 'screen';
-  const glow = g.createRadialGradient(lantern.baseX, lantern.baseY, 1, lantern.baseX, lantern.baseY,
-    lantern.glowRadius);
-  glow.addColorStop(0, 'rgba(255,204,118,.085)');
-  glow.addColorStop(0.34, 'rgba(234,154,63,.045)');
-  glow.addColorStop(0.72, 'rgba(171,93,35,.01)');
-  glow.addColorStop(1, 'rgba(110,54,18,0)');
-  g.fillStyle = glow;
-  g.beginPath();
-  g.ellipse(lantern.baseX, lantern.baseY, lantern.glowRadius * 0.81, lantern.glowRadius * 0.43,
-    Math.atan2(lantern.tangent.y, lantern.tangent.x), 0, Math.PI * 2);
-  g.fill();
-  g.restore();
 }
 
 function drawCobblestonePath(g, link) {
@@ -489,116 +472,6 @@ function drawCobblestonePath(g, link) {
   g.restore();
 }
 
-export function drawSettlementLantern(g, lantern, time = 0, rotation = 0) {
-  if (lantern.nation === 'hogwarts') return drawHogwartsLantern(g, lantern, rotation);
-  g.save();
-  g.translate(lantern.x, lantern.y);
-  g.rotate(-rotation);
-  const sway = Math.sin(time * 1.7 + hashString(lantern.key) * 0.001) * 0.45;
-  const postTopY = -lantern.height;
-  const armDir = lantern.side > 0 ? -1 : 1;
-  const lanternX = armDir * 12;
-  const lanternY = postTopY + 7 + sway;
-  g.save();
-  g.shadowColor = 'rgba(22,17,12,.32)';
-  g.shadowBlur = 5;
-  g.shadowOffsetY = 4;
-  g.fillStyle = 'rgba(28,23,18,.28)';
-  g.beginPath();
-  g.ellipse(0, 4, 7.5, 3.2, -0.08, 0, Math.PI * 2);
-  g.fill();
-  g.shadowColor = 'transparent';
-
-  const wood = '#2D241B';
-  const iron = '#191817';
-  const ironLit = '#4A4034';
-  g.lineCap = 'round';
-  g.strokeStyle = 'rgba(10,9,8,.72)';
-  g.lineWidth = 5.2;
-  g.beginPath();
-  g.moveTo(0, 1);
-  g.lineTo(0, -lantern.height);
-  g.stroke();
-  g.strokeStyle = wood;
-  g.lineWidth = 3.3;
-  g.beginPath();
-  g.moveTo(-0.4, 0);
-  g.lineTo(0.4, -lantern.height + 1);
-  g.stroke();
-  g.strokeStyle = 'rgba(113,89,56,.42)';
-  g.lineWidth = 0.9;
-  g.beginPath();
-  g.moveTo(-1.4, -5);
-  g.lineTo(-0.8, -lantern.height + 7);
-  g.stroke();
-
-  g.strokeStyle = iron;
-  g.lineWidth = 2.2;
-  g.beginPath();
-  g.moveTo(0, -lantern.height + 10);
-  g.quadraticCurveTo(armDir * 7, -lantern.height + 1, armDir * 14, -lantern.height + 8);
-  g.stroke();
-  g.fillStyle = ironLit;
-  g.beginPath();
-  g.arc(0, -lantern.height, 2.4, 0, Math.PI * 2);
-  g.fill();
-  g.restore();
-
-  g.save();
-  g.translate(lanternX, lanternY);
-  const aura = g.createRadialGradient(0, 0, 0, 0, 0, 24);
-  aura.addColorStop(0, 'rgba(255,221,137,.48)');
-  aura.addColorStop(0.42, 'rgba(246,160,68,.20)');
-  aura.addColorStop(1, 'rgba(177,79,22,0)');
-  g.globalCompositeOperation = 'screen';
-  g.fillStyle = aura;
-  g.beginPath();
-  g.ellipse(0, 1, 23, 18, 0, 0, Math.PI * 2);
-  g.fill();
-  g.globalCompositeOperation = 'source-over';
-
-  g.fillStyle = 'rgba(20,18,16,.92)';
-  g.strokeStyle = 'rgba(6,5,4,.75)';
-  g.lineWidth = 1;
-  g.beginPath();
-  g.moveTo(-6, -8);
-  g.lineTo(6, -8);
-  g.lineTo(8, 2);
-  g.lineTo(4, 10);
-  g.lineTo(-4, 10);
-  g.lineTo(-8, 2);
-  g.closePath();
-  g.fill();
-  g.stroke();
-  g.fillStyle = 'rgba(255,209,117,.82)';
-  g.beginPath();
-  g.moveTo(-4.2, -5.3);
-  g.lineTo(4.2, -5.3);
-  g.lineTo(5.4, 2.2);
-  g.lineTo(2.7, 6.8);
-  g.lineTo(-2.7, 6.8);
-  g.lineTo(-5.4, 2.2);
-  g.closePath();
-  g.fill();
-  g.strokeStyle = 'rgba(80,43,20,.42)';
-  g.beginPath();
-  g.moveTo(0, -5.2);
-  g.lineTo(0, 6.5);
-  g.moveTo(-4.8, 0.7);
-  g.lineTo(4.8, 0.7);
-  g.stroke();
-  g.fillStyle = 'rgba(255,245,178,.92)';
-  g.beginPath();
-  g.ellipse(0, 1.8, 2.3, 4.2, 0, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = 'rgba(255,255,210,.72)';
-  g.beginPath();
-  g.ellipse(-1.6, -2.4, 1.2, 2.1, -0.4, 0, Math.PI * 2);
-  g.fill();
-  g.restore();
-  g.restore();
-}
-
 function groundLayer(points, margin, draw) {
   return {
     left: Math.min(...points.map(p => p.x)) - margin,
@@ -643,8 +516,8 @@ function refreshNetwork(world, rotation) {
       g => drawHogwartsForecourt(g, node, seeded(hashString(node.type + node.id)))));
   }
   for (const light of cachedLanterns) {
-    groundLayers.push(groundLayer([light, { x: light.baseX, y: light.baseY }], light.glowRadius + 4,
-      g => drawLanternLightPool(g, light)));
+    groundLayers.push(groundLayer([light], 34,
+      g => drawLanternGround(g, light)));
   }
 }
 
