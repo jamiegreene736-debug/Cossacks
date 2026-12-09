@@ -590,9 +590,12 @@ function paintMaterialField(g, fw, fh) {
   fg.drawImage(scratch, 0, 0);
   fg.filter = 'none';
 
+  g.save();
   g.imageSmoothingEnabled = true;
-  g.imageSmoothingQuality = 'high';
+  // Bilinear enlargement preserves the soft field gradient at board scale.
+  g.imageSmoothingQuality = 'low';
   g.drawImage(soft, 0, 0, WORLD.w, WORLD.h);
+  g.restore();
 
   scratch.width = 1; scratch.height = 1;
   soft.width = 1; soft.height = 1;
@@ -607,7 +610,15 @@ function setPatternNativeScale(pattern, scale) {
 function paintMeadowTexture(g, scale) {
   const meadow = getProductionArt('englishMeadow');
   if (!meadow) return;
-  const pattern = g.createPattern(meadow, 'repeat');
+  // Colour-correct the small repeat tile once. Applying the same filter to
+  // a world-sized fill requires an additional 62-megapixel intermediate.
+  const tile = document.createElement('canvas');
+  tile.width = meadow.naturalWidth || meadow.width;
+  tile.height = meadow.naturalHeight || meadow.height;
+  const tileCtx = tile.getContext('2d', { alpha: false });
+  tileCtx.filter = 'saturate(0.78) contrast(1.16)';
+  tileCtx.drawImage(meadow, 0, 0);
+  const pattern = g.createPattern(tile, 'repeat');
   if (!pattern) return;
   // Canvas patterns otherwise inherit the terrain CTM, stretching each source
   // pixel across `scale` bake texels. Counter-scale the pattern so the new
@@ -622,7 +633,6 @@ function paintMeadowTexture(g, scale) {
   // A restrained source-over pass retains the photographed blade and clover
   // structure while the procedural material field continues to own most of
   // the hue and value.
-  g.filter = 'saturate(0.78) contrast(1.16)';
   g.globalCompositeOperation = 'source-over';
   g.globalAlpha = 0.26;
   g.fillStyle = pattern;
@@ -634,7 +644,11 @@ function paintMeadowTexture(g, scale) {
 
   // A restrained multiply pass restores dark blade roots without veiling the
   // lit tips. It is deliberately much weaker than the former source-over mix.
-  g.filter = 'none';
+  const natural = g.createPattern(meadow, 'repeat');
+  if (natural) {
+    setPatternNativeScale(natural, scale);
+    g.fillStyle = natural;
+  }
   g.globalCompositeOperation = 'multiply';
   g.globalAlpha = 0.07;
   g.fillRect(0, 0, WORLD.w, WORLD.h);
@@ -3063,7 +3077,7 @@ function paintBoardAO(g, fw, fh, seed) {
   rg.putImageData(img, 0, 0);
   g.save();
   g.imageSmoothingEnabled = true;
-  g.imageSmoothingQuality = 'high';
+  g.imageSmoothingQuality = 'low';
   g.globalCompositeOperation = 'soft-light';
   g.drawImage(relief, 0, 0, WORLD.w, WORLD.h);
   g.restore();
