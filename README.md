@@ -25,6 +25,8 @@ free grand castle, Great Hall school, enchanted pool, Black Lake beach, house,
 regional World Park, and inclusive playground. Children are scenery residents
 of the protected playground only: they are never units, targets, or combatants.
 
+[Compare the wider walls at gameplay zoom](docs/images/rampart-walk-comparison.jpg) · [Watch infantry climb the stairs and cross the gate](docs/images/rampart-traversal.webp)
+
 ![English fortified village with defenders on the gatehouse](docs/images/fortified-village.jpg)
 
 ## Play
@@ -110,7 +112,7 @@ does not alter unit combat stats or give the CPU free resources.
 - **Stone Wall, then press-drag-release** — preview and place the longest connected 4 m rubble run your stone and open terrain allow
 - **Short Stone Wall** — snap a 2 m filler beside gates, corners or uneven curtain ends
 - **Stone Gate** — with a villager selected, place a gate at a wall end or click a completed full wall to refit that section. A refitted gate starts closed. Select it and use **Open Gate** to let troops through the arch.
-- **Stone Staircase** — attach stairs to the inside of a completed wall. Select musketeers or pikemen and right-click the wall walk. A ground move order sends them back down.
+- **Stone Staircase** — attach stairs to the inside of a completed wall. Select infantry and click the stairs or a spot on the wall walk. Click another section to walk there, including over the gate. Click open ground to descend and continue to that destination.
 - **Villager + open-ground click** — route around walls, buildings, and deposits on the way to the waypoint
 - **Cancel placement** — click the placement button or any HUD panel; Esc and secondary-click also work
 - **L / C / B** — line, column, or square formation

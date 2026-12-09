@@ -1,5 +1,7 @@
 // Static game data for the 18th-century settlement skirmish.
 
+import { WALL_BODY_WIDTH, GATE_BODY_WIDTH, WALL_STAIR_GEOMETRY } from './fortification-dimensions.js';
+
 export const WORLD = { w: 6600, h: 4200 };
 export const SIM_STEP = 1 / 30;
 export const MAX_POPULATION = 1200;
@@ -536,30 +538,28 @@ export const BUILDING_TYPES = {
   wall: {
     label: 'Stone Wall',
     description: '4 m rubble curtain with a walkable terreplein that blocks troops and musket fire.',
-    w: 88, h: 22, radius: 46, visualScale: 1.32, hp: 1250, buildTime: 7,
+    w: 88, h: WALL_BODY_WIDTH, radius: 51, visualScale: 1.32, hp: 1250, buildTime: 7,
     cost: { stone: 25 }, fortification: true, blocksUnits: true, hotkey: 'U',
     wallModule: 'straight_4m',
   },
   wall_short: {
     label: 'Short Stone Wall',
     description: '2 m rubble filler for tight corners, gate flanks and uneven curtain runs.',
-    w: 44, h: 22, radius: 28, visualScale: 1.32, hp: 700, buildTime: 4,
+    w: 44, h: WALL_BODY_WIDTH, radius: 33, visualScale: 1.32, hp: 700, buildTime: 4,
     cost: { stone: 14 }, fortification: true, blocksUnits: true, hotkey: 'J',
     wallModule: 'straight_2m',
   },
   gate: {
     label: 'Stone Gate',
     description: 'Place at a wall end or over a completed full wall to fit a gate into the curtain. Select the finished gate to open or close it.',
-    w: 104, h: 26, radius: 54, visualScale: 1.32, hp: 1650, buildTime: 10,
+    w: 104, h: GATE_BODY_WIDTH, radius: 59, visualScale: 1.32, hp: 1650, buildTime: 10,
     cost: { wood: 20, stone: 45 }, fortification: true, gate: true, hotkey: 'G',
     wallModule: 'gate',
   },
   wall_stairs: {
     label: 'Stone Staircase',
     description: 'Steps for musketeers and polearm guards to reach the battlements.',
-    // Stair geometry already derives its rise from WALL_WALK_ELEVATION, so it
-    // only needs a slight breadth adjustment rather than the wall's full scale.
-    w: 36, h: 50, radius: 29, visualScale: 1.05, hp: 760, buildTime: 9,
+    w: WALL_STAIR_GEOMETRY.width, h: WALL_STAIR_GEOMETRY.run, radius: 37, visualScale: 1.05, hp: 760, buildTime: 9,
     cost: { wood: 15, stone: 55 }, wallAttachment: true, hotkey: 'X',
     wallModule: 'ramp',
   },

@@ -1,9 +1,9 @@
 // Ground-plane shadows for the whole visible curtain. Every silhouette in a
 // layer is filled together so adjoining sockets and bends never darken twice.
-import { gatehouseDrums } from './gatehouse-geometry.js';
+import { GATE_ARCH, gatehouseDrums } from './gatehouse-geometry.js';
 import {
   fortificationFrame, GATE_WALK_ELEVATION, getGateOpenProgress,
-  isWallSegmentType, WALL_WALK_ELEVATION,
+  isWallSegmentType, WALL_STAIR_GEOMETRY, WALL_WALK_ELEVATION,
 } from '../fortifications.js';
 
 // The terrain lighting points from the northwest. These offsets are fixed in
@@ -91,11 +91,21 @@ function buildPart(building, gateStep, interiorSide) {
   const frame = fortificationFrame(type, x, y, orientation, 0, w);
   const length = frame.halfLength, thick = frame.halfThickness;
   const open = gateStep / GATE_STEPS, gate = type === 'gate';
-  const aperture = Math.min(16.5, length * 0.65);
+  const aperture = Math.min(GATE_ARCH.clear, length * 0.65);
   const drums = gate ? gatehouseDrums(length, thick, interiorSide) : [];
   const paths = LAYERS.map(({ rise, spread }) => {
     const path = new Path2D();
     const halfDepth = thick + spread;
+    if (type === 'wall_stairs') {
+      const { steps, run } = WALL_STAIR_GEOMETRY;
+      const side = building.stairSide || 1;
+      for (let i = 0; i < steps; i++) {
+        const a = side * run * (0.5 - i / steps), b = a - side * run / steps;
+        cast(path, frame, rectangle(-length - spread, length + spread,
+          Math.min(a, b) - spread, Math.max(a, b) + spread), WALL_WALK_ELEVATION * (i + 1) / steps * rise);
+      }
+      return path;
+    }
     if (!gate) {
       cast(path, frame, rectangle(-length - spread, length + spread, -halfDepth, halfDepth),
         WALL_WALK_ELEVATION * rise);
@@ -130,10 +140,12 @@ function buildPart(building, gateStep, interiorSide) {
       if (gateStep < GATE_STEPS) {
         const tip = aperture * (1 - Math.cos(open * Math.PI / 2));
         const recess = Math.sin(open * Math.PI / 2) * aperture;
-        const leaf = sign > 0
-          ? [[tip, recess - 1], [aperture, -1], [aperture, 1], [tip, recess + 1]]
-          : [[-aperture, -1], [-tip, recess - 1], [-tip, recess + 1], [-aperture, 1]];
-        cast(path, frame, leaf, 27 * rise);
+        for (const end of [-1, 1]) {
+          const hinge = end * (thick - 2.6), free = hinge - end * recess;
+          const leaf = [[sign * tip, free - 0.8], [sign * aperture, hinge - 0.8],
+            [sign * aperture, hinge + 0.8], [sign * tip, free + 0.8]];
+          cast(path, frame, sign < 0 ? leaf.reverse() : leaf, (GATE_ARCH.spring + 2) * rise);
+        }
       }
     }
     // The elevated lintel casts a separate strip beyond the threshold. It
@@ -155,10 +167,11 @@ export function drawFortificationGroundShadows(g, visibleBuildings, time, getInt
   current.length = 0;
   let changed = false;
   for (const b of visibleBuildings) {
-    if (!b.alive || !b.complete || (!isWallSegmentType(b.type) && b.type !== 'gate')
+    if (!b.alive || !b.complete || (!isWallSegmentType(b.type) && b.type !== 'gate' && b.type !== 'wall_stairs')
       || !Number.isFinite(b.x) || !Number.isFinite(b.y)) continue;
     const step = b.type === 'gate' ? Math.round(getGateOpenProgress(b, time) * GATE_STEPS) : 0;
-    const interiorSide = b.type === 'gate' && getInteriorSide ? getInteriorSide(b) : 1;
+    const interiorSide = b.type === 'wall_stairs' ? b.stairSide || 1
+      : b.type === 'gate' && getInteriorSide ? getInteriorSide(b) : 1;
     let part = partCache.get(b);
     if (!part || part.x !== b.x || part.y !== b.y || part.w !== b.w
       || part.orientation !== b.orientation || part.type !== b.type || part.gateStep !== step

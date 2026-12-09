@@ -24,7 +24,7 @@ import {
   deleteCampaign, getCampaignSummary, loadCampaign, restoreGameSnapshot, saveCampaign,
 } from './savegame.js';
 import {
-  assignInfantryToWall, dismountWallUnits, fortificationAxis, fortificationInteriorSide,
+  assignInfantryToWall, dismountWallUnits, fortificationAxis, fortificationInteriorSide, WALL_STAIR_GEOMETRY,
   resolveWallStairAttachment, toggleGate,
 } from './fortifications.js';
 import { snapWallKitPieceToSocket, wallKitSockets } from './wall-kit.js';
@@ -757,7 +757,7 @@ function applyRemoteCommand(command) {
     if (command.kind === 'move') {
       const units = livingUnitsById(command.unitIds, command.side);
       if (!units.length) return false;
-      dismountWallUnits(world, units);
+      dismountWallUnits(world, units, { x: command.x, y: command.y });
       applyMoveOrder(units, command.x, command.y, command.formation || 'line');
       world.flags.push({ kind: 'move', route: true, x: command.x, y: command.y, life: 2.8, max: 2.8 });
       return true;
@@ -765,7 +765,8 @@ function applyRemoteCommand(command) {
     if (command.kind === 'mount-wall') {
       const units = livingUnitsById(command.unitIds, command.side);
       const target = entityById(command.targetId);
-      return assignInfantryToWall(world, units, target).assigned > 0;
+      const point = Number.isFinite(command.x) && Number.isFinite(command.y) ? { x: command.x, y: command.y } : null;
+      return assignInfantryToWall(world, units, target, point).assigned > 0;
     }
     if (command.kind === 'attack') {
       const units = livingUnitsById(command.unitIds, command.side);
@@ -1289,11 +1290,12 @@ function setupLocalCurvedWallPreview(activeWorld) {
   const stairSide = fortificationInteriorSide(activeWorld, hostWall);
   const hostAxis = fortificationAxis(hostWall.orientation);
   const hostNormal = { x: -hostAxis.y, y: hostAxis.x };
+  const stairOffset = (hostWall.h + BUILDING_TYPES.wall_stairs.h) / 2 - WALL_STAIR_GEOMETRY.landingInset;
   const stairs = createBuilding(
     0,
     'wall_stairs',
-    hostWall.x + hostNormal.x * stairSide * 42,
-    hostWall.y + hostNormal.y * stairSide * 42,
+    hostWall.x + hostNormal.x * stairSide * stairOffset,
+    hostWall.y + hostNormal.y * stairSide * stairOffset,
     true,
     {
       orientation: hostWall.orientation,
@@ -2110,11 +2112,8 @@ window.__fortQA = (originX = null, originY = null) => {
   raise('wall', cornerX, oy + wallW * 1.5, Math.PI / 2);
   // Staircase on the settlement side of the first wall.
   const host = placed[0];
-  const stairDef = BUILDING_TYPES.wall_stairs;
-  const interior = fortificationInteriorSide(world, host);
-  raise('wall_stairs', host.x, host.y + interior * (host.h * 0.5 + stairDef.h * 0.5 - 3), 0, {
-    wallId: host.id, stairSide: interior, stairAlong: 0,
-  });
+  const stair = addPreviewStairs(world, host);
+  if (stair) placed.push(stair);
   // A freehand curved run: five modules turning 15° each, chained socket to
   // socket exactly as planCurvedWallRun places them.
   let px = ox - wallW * 0.5 - 40;

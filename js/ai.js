@@ -17,6 +17,7 @@ import {
 } from './teams.js';
 import { manageRailwayVillagers, normalizeRailwayAiState, RAILWAY_AI_CONFIG } from './railway-ai.js';
 import { STATION_CONSTRUCTOR_TYPE, TRACK_TYPE } from './railways.js';
+import { assignInfantryToWall, canOccupyWall } from './fortifications.js';
 
 function isMilitaryUnit(unit) {
   return Boolean(unit?.alive && !UNIT_TYPES[unit.unitType || unit.type]?.worker);
@@ -26,6 +27,7 @@ function isHomeGuardCandidate(unit) {
   return isMilitaryUnit(unit)
     && unit.state !== 'flee'
     && unit.state !== 'wall'
+    && !unit.wallTravel && !unit.wallOrder && !unit.wallMount
     && !unit.orderTarget
     && !unit.deferredAttack;
 }
@@ -290,7 +292,22 @@ export class Commander {
     if (!tc) return [];
     const guards = (units || unitsOf(world, this.side))
       .filter(unit => isHomeGuardCandidate(unit) && !this.committed.has(unit.id));
-    return applyHomeGuardFormation(guards, tc, sideFrontDirection(world, this.side));
+    const stairs = world.buildings.filter(b => b.alive && b.complete
+      && b.side === this.side && b.type === 'wall_stairs');
+    if (stairs.length) {
+      const soldiers = unitsOf(world, this.side).filter(isMilitaryUnit);
+      const holding = soldiers.filter(u => u.wallOrder || u.wallMount).length;
+      const available = Math.min(4, Math.floor(soldiers.length / 4)) - holding;
+      if (available > 0) {
+        const access = stairs.reduce((a, b) =>
+          Math.hypot(a.x - tc.x, a.y - tc.y) <= Math.hypot(b.x - tc.x, b.y - tc.y) ? a : b);
+        const candidates = guards.filter(u => u.range > 0 && canOccupyWall(u))
+          .sort((a, b) => Math.hypot(a.x - access.x, a.y - access.y)
+            - Math.hypot(b.x - access.x, b.y - access.y));
+        assignInfantryToWall(world, candidates.slice(0, available), access);
+      }
+    }
+    return applyHomeGuardFormation(guards.filter(u => !u.wallOrder), tc, sideFrontDirection(world, this.side));
   }
 
   manageArmy() {
@@ -298,7 +315,8 @@ export class Commander {
     const tc = getTownCenter(world, this.side);
     if (!tc) return;
     const enemyUnits = hostileUnits(world, this.side);
-    const defenders = unitsOf(world, this.side).filter(isMilitaryUnit);
+    const defenders = unitsOf(world, this.side)
+      .filter(u => isMilitaryUnit(u) && !u.wallMount && !u.wallOrder && !u.wallTravel);
     const nearbyEnemy = enemyUnits.find(unit => (
       Math.hypot(unit.x - tc.x, unit.y - tc.y) < this.profile.defenseRadius
     ));

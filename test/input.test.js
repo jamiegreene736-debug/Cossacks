@@ -13,6 +13,8 @@ import {
   setControlledSide, setProductionBuildingPrimaryRallyAt, setTownCenterPrimaryRallyAt,
 } from '../js/input.js';
 import { createBuilding } from '../js/economy.js';
+import { deckHeight, fortificationAxis, resolveWallStairAttachment, wallSlot, wallStairPoint } from '../js/fortifications.js';
+import { pickRampartSurface } from '../js/rampart-picking.js';
 import { camera, screenToWorld } from '../js/render.js';
 
 class FakeElement extends EventTarget {
@@ -656,4 +658,78 @@ test('drag selection and secondary attack orders follow flying riders through al
     globalThis.window = previousWindow;
     globalThis.document = previousDocument;
   }
+});
+
+test('deck and tread picking recover the same standing point through four camera turns', () => {
+  const gate = createBuilding(0, 'gate', 1300, 1500, true, { orientation: Math.PI / 6 });
+  const stair = createBuilding(0, 'wall_stairs', 1600, 1500, true, { orientation: -Math.PI / 6, stairSide: -1 });
+  const axis = fortificationAxis(gate.orientation);
+  const world = { buildings: [gate, stair] };
+  const wing = gate.w / 2 - 8;
+  const marks = [[gate, { x: gate.x + axis.x * wing - axis.y * 9,
+    y: gate.y + axis.y * wing + axis.x * 9, elevation: deckHeight(gate, wing) }],
+    [gate, wallSlot(gate, 2)], [stair, wallStairPoint(stair, null, 0.36, -7)],
+    [stair, wallStairPoint(stair, null, 0.94, 7)]];
+  for (const [building, point] of marks) {
+    for (let turn = 0; turn < 4; turn++) {
+      const r = turn * Math.PI / 2;
+      const x = point.x - Math.sin(r) * point.elevation, y = point.y - Math.cos(r) * point.elevation;
+      const hit = pickRampartSurface(world, x, y, r, 0);
+      assert.equal(hit?.building, building);
+      assert.ok(Math.hypot(point.x - hit.x, point.y - hit.y) < 0.001);
+      assert.equal(pickRampartSurface(world, x, y, r, 1), null);
+    }
+  }
+});
+
+test('primary click sends selected infantry to the pointed rampart lane and keeps the regiment selected', () => {
+  const previousWindow = globalThis.window, previousDocument = globalThis.document;
+  const oldCamera = { ...camera };
+  globalThis.window = new FakeElement('WINDOW');
+  globalThis.document = new FakeElement('DOCUMENT');
+  const canvas = new FakeElement('CANVAS');
+  try {
+    const world = makeWorld();
+    Object.assign(world, { units: [], buildings: [], resources: [] });
+    const commands = [];
+    initInput(canvas, new FakeElement('CANVAS'), () => world, { onPlayerCommand: cmd => commands.push(cmd) });
+    setControlledSide(0);
+    Object.assign(camera, { x: 1900, y: 1500, zoom: 1, rotation: 0 });
+    const mouse = { clientX: 120, clientY: 150 };
+    const at = screenToWorld(mouse.clientX, mouse.clientY);
+    const wall = createBuilding(0, 'wall', at.x, at.y + 40 - 9, true);
+    world.buildings.push(wall);
+    const place = resolveWallStairAttachment(world, 0, wall.x, wall.y);
+    const stair = createBuilding(0, 'wall_stairs', place.x, place.y, true, place);
+    world.buildings.push(stair);
+    const foot = wallStairPoint(stair, wall, 0);
+    const guard = spawnUnit(world, 0, 'musk', foot.x, foot.y);
+    selectEntitiesById(world, [guard.id]);
+    canvas.dispatchEvent(mouseEvent('mousedown', 0, mouse));
+    window.dispatchEvent(mouseEvent('mouseup', 0, mouse));
+    assert.deepEqual(getSelection().map(e => e.id), [guard.id]);
+    assert.equal(guard.wallOrder?.wallId, wall.id);
+    assert.equal(wallSlot(wall, guard.wallOrder.slotIndex).across, 9);
+    assert.equal(commands.at(-1)?.kind, 'mount-wall');
+    assert.equal(commands.at(-1)?.y, wall.y + 9);
+  } finally {
+    setControlledSide(0);
+    Object.assign(camera, oldCamera);
+    globalThis.window = previousWindow;
+    globalThis.document = previousDocument;
+  }
+});
+
+test('a ground order through the open gate mouth differs from an order onto its bridge', () => {
+  const world = makeWorld();
+  Object.assign(world, { buildings: [], units: [], resources: [] });
+  const gate = createBuilding(0, 'gate', 1900, 1600, true, { orientation: 0, gateOpen: true });
+  world.buildings.push(gate);
+  const guard = spawnUnit(world, 0, 'musk', 1900, 1720);
+  assert.equal(isOpenGroundMoveTarget(world, gate.x, gate.y), true);
+  assert.equal(issuePrimaryUnitCommand(world, [guard], gate.x, gate.y), true);
+  assert.equal(guard.orderY, gate.y);
+  assert.ok(!guard.wallOrder);
+  gate.gateOpen = false;
+  assert.equal(isOpenGroundMoveTarget(world, gate.x, gate.y), false);
 });

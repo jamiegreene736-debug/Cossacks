@@ -1160,7 +1160,7 @@ function drawSelection(ctx, units, alpha) {
     const x = unit.px + (unit.x - unit.px) * alpha;
     const y = unit.py + (unit.y - unit.py) * alpha;
     const ix = cos * x - sin * y;
-    const iy = sin * x + cos * y - (unit.wallElevation || 0);
+    const iy = sin * x + cos * y - (isBroomWitch(unit) ? 0 : unitElevation(unit, alpha));
     const stamp = lowZoom ? cmp.pip : (cmp.rings[unit.radius | 0] || cmp.ringFallback);
     ctx.drawImage(stamp.c, ix - stamp.ax * scale, iy - stamp.ay * scale,
       stamp.w * scale, stamp.h * scale);
@@ -1571,12 +1571,20 @@ function drawOrderFlags(ctx, world) {
 
     cDrawMoveRoute(ctx, f, s, life, f.max - f.life);
 
+    const raised = f.elevation > 0;
+    if (raised) {
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.rotate(-(camera.rotation || 0));
+      ctx.translate(0, -f.elevation);
+    }
+    const x = raised ? 0 : f.x, y = raised ? 0 : f.y;
     // (a) ground pulse over the first ~40% of the flag's life
     if (age < 0.42) {
       const k = age / 0.42;
       const r = (10 + k * 30) * s;
       ctx.globalAlpha = (1 - k) * (1 - k) * 0.85;
-      ctx.drawImage(pulse.c, f.x - r, f.y - r * 0.46, r * 2, r * 2 * 0.46);
+      ctx.drawImage(pulse.c, x - r, y - r * 0.46, r * 2, r * 2 * 0.46);
     }
 
     // (b) the pennant, fluttering, with a short plant-in hop at spawn
@@ -1586,7 +1594,8 @@ function drawOrderFlags(ctx, world) {
     const hop = age < 0.14 ? (1 - age / 0.14) * 5 * s : 0;
     // fade out over the last 35% only, so the flag is solid while it matters
     ctx.globalAlpha = life > 0.35 ? 1 : life / 0.35;
-    ctx.drawImage(fr.c, f.x - fr.ax * s, f.y - fr.ay * s - hop, fr.w * s, fr.h * s);
+    ctx.drawImage(fr.c, x - fr.ax * s, y - fr.ay * s - hop, fr.w * s, fr.h * s);
+    if (raised) ctx.restore();
   }
   ctx.globalAlpha = 1;
 }

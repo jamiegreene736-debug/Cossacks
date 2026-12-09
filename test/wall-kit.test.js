@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 import { BUILDING_TYPES } from '../js/config.js';
 import { createBuilding } from '../js/economy.js';
 import {
-  fortificationEndpoints, isWallSegmentType,
+  fortificationAxis, fortificationEndpoints, fortificationsShareEndpoint, isWallSegmentType,
+  gateGroundDrums, lineHitsFortificationMasonry, normalizeFortificationGeometry, pointInsideFortification,
+  resolveUnitFortificationCollision, resolveWallStairAttachment,
+  wallSlot, wallSlotCount, wallStairPoint, WALL_WALK_ELEVATION, WALL_WALK_HALF_WIDTH,
 } from '../js/fortifications.js';
 import {
   WALL_KIT_PIECES, WALL_MODULE_LENGTH_2M, WALL_MODULE_LENGTH_4M,
@@ -121,10 +124,10 @@ test('world-space UV origins advance continuously along a snapped run', () => {
 
 test('collision profile keeps a walkable terreplein and parapet', () => {
   const profile = wallKitCollisionProfile('wall');
-  assert.equal(profile.box.thickness, 22);
-  assert.ok(profile.walkSurface.halfThickness >= 2.5);
+  assert.equal(profile.box.thickness, 48);
+  assert.equal(profile.walkSurface.halfThickness, 18);
   assert.ok(profile.walkSurface.elevation >= 40);
-  assert.ok(profile.outerParapet.height > profile.walkSurface.halfThickness);
+  assert.ok(profile.outerParapet.height > 8 && profile.outerParapet.height < profile.walkSurface.elevation);
   assert.ok(wallKitExtensionRules().edgeContract.length >= 5);
   assert.ok(WALL_KIT_PIECES.gate.separateGateLeaves);
 });
@@ -156,5 +159,89 @@ test('dragging a straight neighbour backwards keeps the joined socket straight',
     assert.ok(topology.joinedEnds[1]);
     assert.ok(Math.abs(topology.bendRadians[1]) < 1e-6);
     assert.equal(topology.isInnerCorner || topology.isOuterCorner, false);
+  }
+});
+
+test('both rows fit the paved walk and leave room for guards at a shared right-angle socket', () => {
+  for (const type of ['wall', 'wall_short', 'gate']) {
+    const wall = createBuilding(0, type, 900, 1600, true, { orientation: 0 });
+    const expected = { wall: 10, wall_short: 4, gate: 8 };
+    assert.equal(wallSlotCount(wall), expected[type]);
+    const slots = Array.from({ length: expected[type] }, (_, i) => wallSlot(wall, i));
+    assert.deepEqual(new Set(slots.map(slot => slot.across)), new Set([-9, 9]));
+    assert.ok(slots.every(slot => Math.abs(slot.across) + 5 <= WALL_WALK_HALF_WIDTH));
+    assert.equal(wallSlot(wall, slots.length), null);
+    const end = fortificationEndpoints(wall)[1], w = BUILDING_TYPES.wall_short.w;
+    const turn = createBuilding(0, 'wall_short', end.x, end.y + w / 2, true, { orientation: Math.PI / 2 });
+    const next = Array.from({ length: wallSlotCount(turn) }, (_, i) => wallSlot(turn, i));
+    for (const left of slots) for (const right of next) {
+      assert.ok(Math.hypot(left.x - right.x, left.y - right.y) >= 10, 'two infantry cannot occupy the same corner');
+    }
+    assert.equal(pointInsideFortification(wall, wall.x, wall.y + 22), true);
+    assert.equal(pointInsideFortification(wall, wall.x, wall.y + wall.h / 2 + 1), false);
+  }
+});
+
+test('a rotated stair seats its last eight units level with the firing walk', () => {
+  for (const orientation of [0, Math.PI / 4, Math.PI / 2, Math.PI]) {
+    const wall = createBuilding(0, 'wall', 1000, 1600, true, { orientation });
+    const axis = fortificationAxis(orientation);
+    const town = createBuilding(0, 'town_center', wall.x - axis.y * 260, wall.y + axis.x * 260, true);
+    const world = makeWorld([wall, town]);
+    const placement = resolveWallStairAttachment(world, 0, wall.x, wall.y);
+    const stair = createBuilding(0, 'wall_stairs', placement.x, placement.y, true, placement);
+    const foot = wallStairPoint(stair, wall, 0), lip = wallStairPoint(stair, wall, 0.875);
+    const top = wallStairPoint(stair, wall, 1), [socket] = wallKitSockets(stair);
+    assert.ok(Math.abs(Math.hypot(top.x - foot.x, top.y - foot.y) - 64) < 1e-8);
+    assert.ok(Math.abs(Math.hypot(top.x - lip.x, top.y - lip.y) - 8) < 1e-8);
+    assert.ok(Math.abs(Math.hypot(top.x - wall.x, top.y - wall.y) - 16) < 1e-8);
+    assert.equal(foot.elevation, 0);
+    assert.equal(lip.elevation, WALL_WALK_ELEVATION);
+    assert.deepEqual([socket.id, socket.x, socket.y, socket.elevation], ['host', top.x, top.y, top.elevation]);
+  }
+});
+
+test('a reversal onto an existing wall body is distinct from a connected straight extension', () => {
+  const wall = createBuilding(0, 'wall', 900, 1550, true, { orientation: 0 });
+  const end = fortificationEndpoints(wall)[1];
+  const retraced = createBuilding(0, 'wall_short', end.x - 22, end.y, true, { orientation: Math.PI });
+  const continued = createBuilding(0, 'wall_short', end.x + 22, end.y, true, { orientation: Math.PI });
+  assert.equal(fortificationsShareEndpoint(wall, retraced), false);
+  assert.equal(fortificationsShareEndpoint(wall, continued), true);
+});
+
+test('legacy narrow saved stairs move with the widened host and pending approach', () => {
+  const wall = createBuilding(0, 'wall', 1000, 1650, true, { orientation: 0 });
+  const stair = createBuilding(0, 'wall_stairs', 1010, 1683, true, { orientation: 0,
+    wallId: wall.id, stairSide: 1, stairAlong: 10 });
+  wall.h = 22; stair.h = 50;
+  const defender = { wallOrder: { stairId: stair.id, approachX: 1010, approachY: 1712.5 } };
+  const world = { buildings: [wall, stair], units: [defender] };
+  normalizeFortificationGeometry(world);
+  assert.deepEqual([wall.h, stair.h, stair.x, stair.y], [48, 64, 1010, 1698]);
+  assert.deepEqual([defender.orderX, defender.orderY], [1010, 1730]);
+  const migrated = JSON.stringify(world);
+  normalizeFortificationGeometry(world);
+  assert.equal(JSON.stringify(world), migrated);
+});
+
+test('rotated gate drums block their projecting bases and keep the arch passable', () => {
+  for (const rotation of [0, Math.PI / 3, Math.PI]) {
+    const gate = createBuilding(0, 'gate', 900, 1500, true, { orientation: rotation });
+    const axis = fortificationAxis(rotation), nx = -axis.y, ny = axis.x;
+    const town = createBuilding(0, 'town_center', gate.x + nx * 250, gate.y + ny * 250, true);
+    const world = makeWorld([town, gate]);
+    const hit = (p, gap) => lineHitsFortificationMasonry(gate, p.x, p.y, p.x, p.y, gap, 2, world);
+    for (const drum of gateGroundDrums(gate, world)) {
+      const exterior = { x: drum.x - nx * drum.radius * 0.8, y: drum.y - ny * drum.radius * 0.8 };
+      assert.equal(pointInsideFortification(gate, exterior.x, exterior.y), false);
+      assert.equal(hit(exterior, 0), true);
+      // This point sits in both the tower rim and the side face of a pier.
+      const unit = { x: drum.x + axis.x * 8 + nx * 12, y: drum.y + axis.y * 8 + ny * 12, radius: 5 };
+      assert.equal(resolveUnitFortificationCollision(unit, [gate], 2, world), true);
+      assert.equal(hit(unit, 6.49), false);
+    }
+    assert.equal(lineHitsFortificationMasonry(gate, gate.x - nx * 85, gate.y - ny * 85,
+      gate.x + nx * 85, gate.y + ny * 85, 7, 2, world), false);
   }
 });
