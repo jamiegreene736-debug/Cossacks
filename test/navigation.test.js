@@ -253,3 +253,20 @@ test('open gate towers stay solid and an off-centre approach routes through the 
   assert.equal(resolveUnitFortificationCollision({ x: 900, y: 1600, radius: 5 }, [gate], world.time), true);
   assert.equal(resolveUnitFortificationCollision({ x: 900, y: 1600, radius: 5 }, [gate], world.time + 1), false);
 });
+
+test('an enclosed destination becomes reachable when its barrier is removed', () => {
+  const world = navigationWorld();
+  world.buildings = [];
+  const goal = { x: 2400, y: 1600 };
+  // Touching deposits enclose a walkable pocket large enough to contain a unit.
+  world.resources = Array.from({ length: 16 }, (_, i) => {
+    const angle = i * Math.PI / 8;
+    return { id: i + 1, alive: true, amount: 1000, radius: 43,
+      x: goal.x + 152 * Math.cos(angle), y: goal.y + 152 * Math.sin(angle) };
+  });
+  const route = () => findUnitPath(world, 2850, goal.y, goal.x, goal.y, 7);
+  assert.deepEqual(route(), []);
+  world.resources[0].amount = 0;
+  world.time += 1 / 30;
+  assert.deepEqual(route().at(-1), goal);
+});

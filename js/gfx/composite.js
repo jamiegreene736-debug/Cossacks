@@ -23,8 +23,7 @@ function setCompositeView(w, h, d) { cw = w; ch = h; dpr = d; }
 //  PERF CONTRACT
 //    * Every gradient, ring, bar, pennant and noise field in here is baked ONCE
 //      (or once per window resize) into an offscreen canvas.
-//    * The full-screen passes are 3 drawImage + 1 fillRect + 1 pattern fillRect.
-//      Their cost is a function of viewport pixels, NOT of unit count.
+//    * Screen lighting is one full-viewport drawImage, independent of unit count.
 //    * Per selected unit: exactly ONE drawImage (baked ring or baked pip).
 //    * Per visible soldier: exactly ONE drawImage from the baked HP-bar atlas,
 //      source-rect indexed — no fillStyle assignment, path, or gradient work.
@@ -117,7 +116,7 @@ const C_MM_SIDE_LIT = [[142, 194, 246], [246, 152, 132]];
 const C_MM_CONTEST = [255, 218, 138];
 
 const CS = 6;             // oversample for small baked UI art (rings, flags)
-const C_GRADE_MAX = 640;  // longest side of the baked full-screen gradients
+const C_GRADE_MAX = 160;  // longest side of the baked full-screen gradients
 const C_HP_STEPS = 32;    // health-bar atlas resolution (33 rows: 0..32)
 // Atlas CELLS are deliberately larger than the bar they contain. A 9-argument
 // drawImage that downscales 4:1 with imageSmoothingQuality 'high' samples a
@@ -173,9 +172,10 @@ const cmp = {
   built: false,        // static (viewport-independent) assets baked?
   gradeW: 0, gradeH: 0,
 
-  grade: null,         // multiply : cool vertical bias x spotlight vignette
-  warm: null,          // soft-light : warm key hotspot up-left of centre
-  haze: null,          // lighter : additive aerial perspective (north = far)
+  lighting: null,      // transparent overlays at four aerial-perspective strengths
+  screenGrade: null,   // just the current strength at display resolution
+  screenGradeSource: null,
+  screenGradeDistant: false,
 
   cloudTile: null,     // 1024^2 seamless blurred noise
   cloudPattern: null,
@@ -306,7 +306,7 @@ function buildCompositeTextures() {
     cmp.built = true;
   }
   const vw = Math.max(1, cw | 0), vh = Math.max(1, ch | 0);
-  if (vw === cmp.gradeW && vh === cmp.gradeH && cmp.grade) return;
+  if (vw === cmp.gradeW && vh === cmp.gradeH && cmp.lighting) return;
   cmp.gradeW = vw; cmp.gradeH = vh;
   cBuildGrade(vw, vh);
 }
@@ -314,13 +314,13 @@ function buildCompositeTextures() {
 // ---- 2a. The gallery photoflood: grade + vignette (multiply) ---------------
 
 function cBuildGrade(vw, vh) {
-  // Gradients are perfectly smooth, so a low-res bake upscaled with high-quality
-  // smoothing is pixel-indistinguishable from a full-res one and costs ~1 MB
-  // instead of ~33 MB per pass at 2x DPR.
+  // Sample these slowly varying gradients on a small grid. The viewport
+  // stamp is upscaled only when the aspect, resolution or haze changes.
   const k = C_GRADE_MAX / Math.max(vw, vh);
   const w = Math.max(64, Math.round(vw * Math.min(1, k)));
   const h = Math.max(64, Math.round(vh * Math.min(1, k)));
   const halfDiag = Math.hypot(w, h) * 0.5;
+  let grade, warm, haze;
 
   // --- PASS 1 : multiply grade -------------------------------------------
   {
@@ -358,7 +358,7 @@ function cBuildGrade(vw, vh) {
     g.fillRect(0, 0, w, h);
     g.globalCompositeOperation = 'source-over';
 
-    cmp.grade = c;
+    grade = c;
   }
 
   // --- PASS 2 : warm key wash (soft-light) --------------------------------
@@ -384,7 +384,7 @@ function cBuildGrade(vw, vh) {
     g.fillStyle = b;
     g.fillRect(0, 0, w, h);
 
-    cmp.warm = c;
+    warm = c;
   }
 
   // --- PASS 3 : additive aerial perspective (lighter) ---------------------
@@ -415,8 +415,50 @@ function cBuildGrade(vw, vh) {
     g.fillStyle = t;
     g.fillRect(0, 0, w, h);
 
-    cmp.haze = c;
+    haze = c;
   }
+
+  // Evaluate the original lighting on two reference values just once. Within
+  // the battlefield's midtones the resulting colour curve is nearly linear.
+  // Store that line as ordinary translucent RGBA, so every subsequent frame
+  // needs only one source-over draw, including the vignette at the corners.
+  cmp.lighting = Array.from({ length: 4 }, (_, i) =>
+    bakeLightingOverlay(w, h, grade, warm, haze, i * 0.22 / 3));
+}
+
+function bakeLightingOverlay(w, h, grade, warm, haze, strength) {
+  const [canvas, g] = cCanvas(w, h, false);
+  function sample(value) {
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = 'rgb(' + value + ',' + value + ',' + value + ')';
+    g.fillRect(0, 0, w, h);
+    g.globalAlpha = strength;
+    g.globalCompositeOperation = 'lighter';
+    g.drawImage(haze, 0, 0);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'multiply';
+    g.drawImage(grade, 0, 0);
+    g.globalCompositeOperation = 'soft-light';
+    g.drawImage(warm, 0, 0);
+    return g.getImageData(0, 0, w, h);
+  }
+  const low = sample(48).data, out = sample(176), high = out.data;
+  for (let p = 0; p < high.length; p += 4) {
+    // Source-over uses one transmittance for R, G and B. Fit its slope to
+    // luminance and constrain it to representable foreground colour values.
+    const slope = ((high[p] - low[p]) * 0.21 + (high[p+1] - low[p+1]) * 0.72
+      + (high[p+2] - low[p+2]) * 0.07) / 128;
+    let trans = Math.min(0.999, slope);
+    for (let c = 0; c < 3; c++) {
+      const mid = (low[p+c] + high[p+c]) * 0.5;
+      trans = Math.min(trans, mid / 112, (255 - mid) / 143);
+    }
+    const opacity = 1 - trans;
+    for (let c = 0; c < 3; c++) high[p+c] = ((low[p+c] + high[p+c]) * 0.5 - trans * 112) / opacity;
+    high[p+3] = opacity * 255;
+  }
+  g.putImageData(out, 0, 0);
+  return canvas;
 }
 
 // ---- 2b. Seamless cloud-shadow tile ---------------------------------------
@@ -1477,7 +1519,7 @@ function drawHealthBars(ctx, units, alpha, spritesRef) {
     const type = u.unitType || u.type;
     if (sp.paintedPoses && (type === 'musk' || type === 'pike' || type === 'cav')) {
       // A raised pike and the taller mounted rider can extend above the old cell.
-      const pose = sp.frames[0][getMilitaryFrame(u)];
+      const pose = sp.getPose(0, getMilitaryFrame(u));
       top = Math.min(top, (pose.worldTop ?? -sp.ay) - 2);
     }
     ctx.save();
@@ -1612,88 +1654,36 @@ function drawOrderFlags(ctx, world) {
 // ===========================================================================
 
 /**
- * The whole atmosphere, in 3 drawImage + 1 fillRect. Cost is independent of
- * unit count, particle count and everything else in the scene.
- *
- * Must be called with the transform already reset to screen space:
- *   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
- * (it re-asserts that itself, defensively).
- *
- * ---------------------------------------------------------------------------
- * WHAT THIS PASS MAY AND MAY NOT TOUCH  (read before reordering draw())
- * ---------------------------------------------------------------------------
- * PASS 2 is a multiply whose corners reach #7E8175 — a ~0.5 multiply — and
- * PASS 3 is a soft-light. Anything drawn BEFORE this call is graded by them.
- * That is exactly right for SCENERY and exactly wrong for INSTRUMENTS, so
- * draw() splits the in-canvas UI in two:
- *
- *   BEFORE (graded — these are painted ON the board and must sit in its light)
- *     cloud shadow, unit selection rings, building footprint rings,
- *     the placement ghost, order flags
- *
- *   AFTER (ungraded — these are read, not looked at)
- *     unit health bars + rout marks, building health / progress / queue bars,
- *     the drag-select box
- *
- * The "after" group is world-space but must outlive the grade, so draw() simply
- * re-asserts the world transform once after this call, draws them, and resets
- * to screen space for the drag box. That is two extra setTransform calls per
- * frame — free — and it is the whole fix for "the composite pass washes out
- * the HUD".
- *
- * The DOM HUD (#hud-top, #panel, #minimap in index.html) is unaffected either
- * way: it lives outside this canvas entirely. Only in-canvas UI is at risk.
+ * Grade scenery and in-world marks before drawing screen-space controls.
  */
 function drawLightingPass(ctx, viewW, viewH, devicePR) {
-  if (!cmp.grade) return;
-  ctx.setTransform(devicePR, 0, 0, devicePR, 0, 0);
-
+  if (!cmp.lighting) return;
   const z = camera.zoom;
-
-  // --- PASS 1 : aerial perspective (additive). Runs FIRST because it is the
-  // only pass that can LIFT the far field; a multiply after it will still
-  // shape it, which is the correct physical order (scattered light in the air
-  // between the viewer and the board, then the board's own falloff).
-  // More haze when pulled back = aerial perspective; it is what makes the far
-  // corner of a 6600x4200 map recede instead of merely being smaller.
-  // The ceiling here MUST be 1. globalAlpha outside [0,1] is not clamped and
-  // does not throw — the assignment is discarded and the context keeps its
-  // previous value, so an out-of-range multiplier silently produces whatever
-  // alpha the last caller happened to leave behind. The old 1.35 ceiling was
-  // out of range for every zoom below ~0.88, which is most of the game.
-  // Full strength now lives in the baked gradient instead.
-  // ATMOS_STRENGTH scales the whole aerial-perspective pass. At full strength
-  // the haze washed the board to a flat pale olive and buried the terrain
-  // texture underneath it, so it is dialled back to a film of air rather than
-  // a fog bank. Tuned by eye against the baked terrain.
-  const ATMOS_STRENGTH = 0.22;
-  const hazeMul = ATMOS_STRENGTH * cClamp(1.55 - z * 0.62, 0.42, 1)
-    // ...and less haze when the camera is already at the north edge, because
-    // there is no distance up there left to lose.
+  const haze = cClamp(1.55 - z * 0.62, 0.42, 1)
     * cClamp((camera.y - ch / 2 / z) / 900, 0.30, 1);
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = hazeMul;
-  ctx.drawImage(cmp.haze, 0, 0, viewW, viewH);
-  ctx.globalAlpha = 1;
-
-  // --- PASS 2 : the gallery photoflood's falloff across the board.
-  // Simultaneously the grade, the vignette, the depth cue and the reason the
-  // world has a frame instead of "running out".
-  ctx.globalCompositeOperation = 'multiply';
-  ctx.drawImage(cmp.grade, 0, 0, viewW, viewH);
-
-  // --- PASS 3 : warm key / cool fill split. Gives the frame a single tonal
-  // identity instead of "whatever each fillStyle happened to be".
-  ctx.globalCompositeOperation = 'soft-light';
-  ctx.drawImage(cmp.warm, 0, 0, viewW, viewH);
-
-  // --- PASS 4 : table haze. Flat and tiny, but it lifts the blacks off pure
-  // and adds the film of air that ties the image together.
-  ctx.globalCompositeOperation = 'source-over';
-  if (z < 0.7) {
-    ctx.fillStyle = 'rgba(184,199,213,0.023)';
-    ctx.fillRect(0, 0, viewW, viewH);
+  const source = cmp.lighting[Math.round(haze * 3)];
+  const width = Math.round(viewW * devicePR), height = Math.round(viewH * devicePR);
+  if (width < 1 || height < 1) return;
+  const layer = cmp.screenGrade || (cmp.screenGrade = document.createElement('canvas'));
+  if (source !== cmp.screenGradeSource || width !== layer.width || height !== layer.height
+      || cmp.screenGradeDistant !== (z < 0.7)) {
+    if (layer.width !== width) layer.width = width;
+    if (layer.height !== height) layer.height = height;
+    const g = layer.getContext('2d');
+    g.clearRect(0, 0, width, height);
+    g.drawImage(source, 0, 0, width, height);
+    if (z < 0.7) {
+      g.fillStyle = 'rgba(184,199,213,0.023)';
+      g.fillRect(0, 0, width, height);
+    }
+    cmp.screenGradeSource = source;
+    cmp.screenGradeDistant = z < 0.7;
   }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.drawImage(layer, 0, 0);
+  ctx.setTransform(devicePR, 0, 0, devicePR, 0, 0);
 }
 
 /**

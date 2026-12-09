@@ -8,12 +8,13 @@ import { infantryEquipment, includeInfantryEquipment, paintInfantryPack, paintIn
 import { drawCavalryPainting } from './gfx/cavalry-art.js';
 import { drawSoldier, INF_W, INF_H, INF_AX, INF_AY } from './gfx/infantry.js';
 import {
-  setDecalCtx, buildDecalStamps, paintDecal, decalOpacity, isDecalExpired,
+  buildDecalStamps, decalOpacity, isDecalExpired,
 } from './gfx/decals.js';
 import { setEffectsCamera, setEffectsView, buildParticleTextures,
          resetEffectFields, fxNoteDecal, drawSmokeUnder, drawBuildingFires,
          drawEffects } from './gfx/effects.js';
 import { getTerrainCanvas } from './gfx/terrain.js';
+import { rebuildDecalLayer, drawDecalLayer, stampDecalLayer } from './gfx/decal-layer.js';
 import { getTrampleCanvas } from './gfx/decals.js';
 import { drawCavalry, drawCannon, paintArtilleryWheelPhase } from './gfx/mounted.js';
 import { drawWorker, VL_W, VL_H, VL_AX, VL_AY } from './gfx/villager.js';
@@ -42,7 +43,7 @@ import { drawGateThreshold } from './gfx/gatehouse-ground.js';
 import { drawMillTrack } from './gfx/mill-tracks.js';
 import { drawTrainGround, drawTrainVehicle } from './gfx/train.js';
 import {
-  getVisibleSettlementLanterns, drawSettlementLantern, drawSettlementPaths, resetSettlementPathCache,
+  getVisibleSettlementLanterns, drawSettlementLantern, drawSettlementPaths, resetSettlementPathCache, settlementGroundRevision,
 } from './gfx/settlement-paths.js';
 import {
   getWitchFlightFrame, getWitchFlightVisual, isBroomWitch, unitElevation, witchViewDirection,
@@ -100,10 +101,12 @@ export const camera = { x: 660, y: WORLD.h / 2, zoom: 0.9, rotation: 0 };
 
 let canvas, ctx, mmCanvas, mmCtx;
 let cw = 0, ch = 0, dpr = 1;
-let decalCanvas = null, decalCtx = null;
+
 let nextDecalFadeRepaintAt = 0;
+let decalRevision = 0;
+let groundView = null, previousViewKey = '', cachedViewKey = '';
 let mmTerrain = null;
-let sprites = null; // sprites[side][type] = {frames: [dir][frame], w,h,ax,ay}
+let sprites = null; // Per-side unit definitions and their lazily baked poses.
 const visibleBuildings = [];
 const livingMills = new Map();
 const sceneItems = [];
@@ -370,15 +373,11 @@ export function minimapToWorld(mx, my) {
 export function startBattle(world) {
   bdResetCaches();   // drop baked building stamps from the previous battle
   resetSettlementPathCache();
+  cachedViewKey = previousViewKey = '';
   buildTerrain();
-  decalCanvas = document.createElement('canvas');
-  decalCanvas.width = WORLD.w;
-  decalCanvas.height = WORLD.h;
-  decalCtx = decalCanvas.getContext('2d');
-  setDecalCtx(decalCtx);
   buildDecalStamps(world);
   nextDecalFadeRepaintAt = 0;
-  redrawDecalCanvas(world);
+  rebuildBattleDecals(world);
   buildParticleTextures();
   resetEffectFields();   // so a rematch does not inherit last game's powder
   sprites = world.sides.map((side, sideIndex) => buildNationSprites(side.nation, sideIndex));
@@ -394,31 +393,26 @@ export function startBattle(world) {
   clampCamera();
 }
 
-function redrawDecalCanvas(world) {
-  if (!decalCtx) return;
-  decalCtx.clearRect(0, 0, WORLD.w, WORLD.h);
-  for (const decal of world.decals || []) {
-    paintDecal(decal, { opacity: decalOpacity(decal, world.time), stampWear: false });
-  }
+function rebuildBattleDecals(world) {
+  decalRevision++;
+  rebuildDecalLayer(world.decals || [], world.time);
 }
 
 function updateTimedDecals(world) {
   if (!world?.decals?.length) return;
   const now = Number.isFinite(world.time) ? world.time : 0;
-  let removed = false;
+  let write = 0;
   let fading = false;
-  const kept = [];
   for (const decal of world.decals) {
-    if (isDecalExpired(decal, now)) {
-      removed = true;
-      continue;
-    }
+    if (isDecalExpired(decal, now)) continue;
     if (decalOpacity(decal, now) < 1) fading = true;
-    kept.push(decal);
+    if (world.decals[write] !== decal) world.decals[write] = decal;
+    write++;
   }
-  if (removed) world.decals = kept;
+  const removed = write !== world.decals.length;
+  if (removed) world.decals.length = write;
   if (removed || (fading && now >= nextDecalFadeRepaintAt)) {
-    redrawDecalCanvas(world);
+    rebuildBattleDecals(world);
     nextDecalFadeRepaintAt = now + 1;
   } else if (!fading) {
     nextDecalFadeRepaintAt = now + 1;
@@ -953,10 +947,12 @@ function buildNationSprites(nationKey, side = 0) {
   };
 
   for (const [type, def] of Object.entries(defs)) {
-    const right = [], left = [];
+    const frames = [[], []];
     const bakedPoses = new Map();
     const rampartInfantry = def.military && canOccupyWall({ type, nation: nationKey });
-    for (let frameIndex = 0; frameIndex < def.frames.length; frameIndex++) {
+    // The default campaign includes several remote factions. Only paint the
+    // poses that actually enter the camera, and share aliases and both facings.
+    function bakePose(frameIndex) {
       const [
         pose, leg, action = null, sourceFrame = frameIndex, sourceKind = 'default',
         sourceRowOffset = 0,
@@ -983,9 +979,9 @@ function buildNationSprites(nationKey, side = 0) {
         : null;
       const cached = bakedPoses.get(bakeKey);
       if (cached) {
-        right.push(cached[0]);
-        left.push(cached[1]);
-        continue;
+        frames[0][frameIndex] = cached[0];
+        frames[1][frameIndex] = cached[1];
+        return;
       }
       const row = (production?.sourceRow ?? 0) + resolvedSourceRowOffset;
       const poseBounds = getRegisteredCharacterPose(production?.key, row, resolvedSourceFrame, def.ax, def.ay);
@@ -1055,9 +1051,9 @@ function buildNationSprites(nationKey, side = 0) {
         if (sourceKind === 'combat') paintFallbackWorkerMusket(g, action, def.w, def.h);
       }
       if (sourceKind === 'witch-flight') tintWitchRobe(g, type);
-      right.push(c);
       const reflected = mirror(c);
-      left.push(reflected);
+      frames[0][frameIndex] = c;
+      frames[1][frameIndex] = reflected;
       if (poseBounds) {
         c.worldLeft = box.x - def.ax;
         reflected.worldLeft = -c.worldLeft - box.w;
@@ -1075,7 +1071,11 @@ function buildNationSprites(nationKey, side = 0) {
       w: def.w, h: def.h, ax: def.ax, ay: def.ay,
       flightFrameStart: def.flightFrameStart,
       paintedPoses: Boolean(def.production || def.flightProduction),
-      frames: [right, left],
+      getPose(direction, frameIndex) {
+        const facing = frames[direction];
+        if (!facing[frameIndex]) bakePose(frameIndex);
+        return facing[frameIndex];
+      },
     };
   }
   return out;
@@ -1164,7 +1164,7 @@ function drawWitchFlightShadow(context, unit, alpha, viewRotation) {
   const sprite = sprites[unit.side][unit.unitType];
   const dir = witchViewDirection(unit, viewRotation).facing > 0 ? 0 : 1;
   const frame = sprite.flightFrameStart == null ? 0 : sprite.flightFrameStart + getWitchFlightFrame(unit);
-  const stamp = witchShadowStamp(sprite.frames[dir][frame], sprite);
+  const stamp = witchShadowStamp(sprite.getPose(dir, frame), sprite);
   const x = unit.px + (unit.x - unit.px) * alpha;
   const y = unit.py + (unit.y - unit.py) * alpha;
   const lift = Math.min(1, height / 32);
@@ -1432,7 +1432,7 @@ function drawUnit(u, alpha, rotation, hoverKind) {
     ctx.beginPath(); ctx.ellipse(0.6, 0.4, 5.3, 1.7, 0, 0, Math.PI * 2); ctx.fill();
   }
   if (witchVisual) drawWitchFlightAtmospherics(ctx, sp, witchVisual, flightDirection, u.id);
-  const pose = sp.frames[dir][frame];
+  const pose = sp.getPose(dir, frame);
   drawAnimatedCharacterFrame(ctx, u.wallElevation > 0 ? pose : infantryFrameOnGround(pose), sp,
     witchVisual?.motion || getCharacterMotion(u, visualFacing));
   drawThrowingTorch(u, 0, 0, visualFacing);
@@ -1440,15 +1440,55 @@ function drawUnit(u, alpha, rotation, hoverKind) {
   ctx.restore();
 }
 
+function paintVillageGround(g, world, decalView, rotation) {
+  g.save();
+  g.resetTransform();
+  g.fillStyle = '#1a2112';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.restore();
+  const extents = rotatedViewHalfExtents(camera, cw, ch);
+  drawTerrain(g, camera.x, camera.y, extents.x * 2, extents.y * 2);
+  drawDecalLayer(g, decalView);
+  for (const field of visibleBuildings) {
+    if (field.type !== 'farm' || !Number.isFinite(field.millId)) continue;
+    const mill = livingMills.get(field.millId);
+    if (mill) drawMillTrack(g, mill, field, world, rotation);
+  }
+  drawSettlementPaths(g, world, decalView, rotation);
+}
+
+// Resampling large terrain and road tiles is expensive on high-DPI displays.
+// Reuse their exact viewport pixels while the camera and ground are unchanged.
+// A continuous pan draws directly, without copying each intermediate view.
+function drawVillageGround(world, bounds, rotation) {
+  const revision = settlementGroundRevision(world, rotation);
+  const key = [camera.x, camera.y, camera.zoom, rotation, canvas.width, canvas.height, cw, ch, dpr,
+    revision, decalRevision, world.navigationVersion || 0].join('|');
+  if (cachedViewKey !== key && previousViewKey !== key) {
+    previousViewKey = key;
+    paintVillageGround(ctx, world, bounds, rotation);
+    return;
+  }
+  if (cachedViewKey !== key) {
+    groundView ??= document.createElement('canvas');
+    if (groundView.width !== canvas.width) groundView.width = canvas.width;
+    if (groundView.height !== canvas.height) groundView.height = canvas.height;
+    const g = groundView.getContext('2d', { alpha: false });
+    g.setTransform(ctx.getTransform());
+    paintVillageGround(g, world, bounds, rotation);
+    cachedViewKey = key;
+  }
+  previousViewKey = key;
+  ctx.save();
+  ctx.resetTransform();
+  ctx.drawImage(groundView, 0, 0);
+  ctx.restore();
+}
+
 export function draw(
   world, alpha, dragRect, placementPreview = null, resourceHover = null, movePreview = null,
   hoverKind = null,
 ) {
-  // margins outside the world
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#1a2112';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
   const z = camera.zoom;
   const rotation = normalizeViewRotation(camera.rotation);
   const cos = Math.cos(rotation), sin = Math.sin(rotation);
@@ -1461,30 +1501,27 @@ export function draw(
     dpr * (ch / 2 - z * (sin * camera.x + cos * camera.y)),
   );
 
-  const viewExtents = rotatedViewHalfExtents(camera, cw, ch);
-  drawTerrain(ctx, camera.x, camera.y, viewExtents.x * 2, viewExtents.y * 2);
-
   const visibleWorld = getVisibleWorldBounds(camera, cw, ch, 0, WORLD.w, WORLD.h);
 
   // flush new decals, then blit
   updateTimedDecals(world);
   if (world.pendingDecals.length) {
+    decalRevision++;
     if (!world.decals) world.decals = [];
     for (const d of world.pendingDecals) {
-      paintDecal(d, { opacity: decalOpacity(d, world.time) });
+      stampDecalLayer(d, decalOpacity(d, world.time), true);
       fxNoteDecal(world, d);
       world.decals.push(d);
     }
     // A very long artillery campaign should not grow the save indefinitely.
-    if (world.decals.length > 5000) world.decals.splice(0, world.decals.length - 5000);
+    if (world.decals.length > 5000) {
+      world.decals.splice(0, world.decals.length - 5000);
+      rebuildBattleDecals(world);
+    }
     world.pendingDecals.length = 0;
   }
   const decalView = getVisibleWorldBounds(camera, cw, ch, 64, WORLD.w, WORLD.h);
-  const decalX = Math.floor(decalView.left);
-  const decalY = Math.floor(decalView.top);
-  const decalW = Math.max(1, Math.ceil(decalView.right) - decalX);
-  const decalH = Math.max(1, Math.ceil(decalView.bottom) - decalY);
-  ctx.drawImage(decalCanvas, decalX, decalY, decalW, decalH, decalX, decalY, decalW, decalH);
+
 
   visibleBuildings.length = 0;
   livingMills.clear();
@@ -1495,12 +1532,7 @@ export function draw(
     }
   }
 
-  for (const field of visibleBuildings) {
-    if (field.type !== 'farm' || !Number.isFinite(field.millId)) continue;
-    const mill = livingMills.get(field.millId);
-    if (mill) drawMillTrack(ctx, mill, field, world, rotation);
-  }
-  drawSettlementPaths(ctx, world, decalView, rotation);
+  drawVillageGround(world, decalView, rotation);
   for (const building of visibleBuildings) {
     if (building.type === STATION_TYPE || building.type === STATION_CONSTRUCTOR_TYPE) drawStationGround(ctx, building);
     else if (building.type === 'gate' && building.complete) drawGateThreshold(ctx, building);
@@ -1586,7 +1618,7 @@ export function draw(
       // Facing in world space keeps the shadow fixed when the player turns the camera.
       const frame = getMilitaryFrame(unit);
       const worldFacing = regimentViewFacing(unit, 0, facing >= 0 ? 1 : -1, frame === MILITARY_FRAME.ATTACK);
-      const pose = regiment.frames[worldFacing > 0 ? 0 : 1][frame];
+      const pose = regiment.getPose(worldFacing > 0 ? 0 : 1, frame);
       drawRegimentShadow(ctx, pose, regiment, x, y, SCALE);
     }
     let depth = depthAt(x, y);
