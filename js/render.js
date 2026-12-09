@@ -36,7 +36,7 @@ import { drawFortificationGroundShadows } from './gfx/fortification-shadows.js';
 import { drawRailwayEntity } from './gfx/railways.js';
 import { drawStationGround } from './gfx/station-ground.js';
 import { drawGateThreshold } from './gfx/gatehouse-ground.js';
-import { getHogwartsPavingSite, routeHogwartsLane } from './gfx/hogwarts-paving.js';
+import { drawMillTrack } from './gfx/mill-tracks.js';
 import { drawTrainGround, drawTrainVehicle } from './gfx/train.js';
 import {
   getVisibleSettlementLanterns, drawSettlementLantern, drawSettlementPaths, resetSettlementPathCache,
@@ -55,8 +55,8 @@ import {
   viewMirrorsHorizontalFacing,
 } from './camera.js';
 import { playerTeam } from './teams.js';
+import { getFieldCropBands } from './gfx/fields.js';
 import { setBuildingRefs, bdResetCaches, drawResourceNode, drawFarm, drawHogwartsGroundShadows,
-         getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing,
          drawFarmForeground, drawFoundation, drawCompleteBuilding, drawBuilding,
          drawBuildingCollapse, drawRampartCover, drawWallStairCover, getFortificationRenderProfile } from './gfx/buildings.js';
 import { setCompositeRefs, setCompositeView, setCompositeTrampleLayer,
@@ -102,6 +102,7 @@ let nextDecalFadeRepaintAt = 0;
 let mmTerrain = null;
 let sprites = null; // sprites[side][type] = {frames: [dir][frame], w,h,ax,ay}
 const visibleBuildings = [];
+const livingMills = new Map();
 const sceneItems = [];
 const scenePool = [];
 const visibleSupports = new Map();
@@ -1427,69 +1428,6 @@ function drawUnit(u, alpha, rotation, hoverKind) {
   ctx.restore();
 }
 
-const millFieldRoutes = new WeakMap();
-
-function getMillAccess(mill, field, nation, rotation) {
-  // Placement and camera bearings seldom change. In particular the visibility
-  // routing around a glasshouse should run once, not on every simulation frame.
-  const cached = millFieldRoutes.get(field);
-  if (cached?.mill === mill && cached.rotation === rotation && cached.nation === nation
-      && cached.fieldAngle === field.rotation && cached.millAngle === mill.rotation
-      && cached.millX === mill.x && cached.millY === mill.y
-      && cached.fieldX === field.x && cached.fieldY === field.y) return cached.points;
-  const dx = field.x - mill.x, dy = field.y - mill.y;
-  const distance = Math.hypot(dx, dy);
-  if (distance < 1) return [];
-  const ux = dx / distance, uy = dy / distance;
-  const angle = field.rotation || 0, cos = Math.cos(angle), sin = Math.sin(angle);
-  const reach = Math.min(distance * 0.45, 1 / Math.hypot(
-    (ux * cos + uy * sin) / (BUILDING_TYPES.farm.w * 0.42),
-    (-ux * sin + uy * cos) / (BUILDING_TYPES.farm.h * 0.39),
-  ));
-  const end = { x: field.x - ux * reach, y: field.y - uy * reach };
-  let points;
-  if (nation === 'hogwarts') {
-    const profile = getHogwartsBuildingGroundProfile(mill);
-    const facing = getHogwartsBuildingFacing(mill.type, mill.rotation, rotation);
-    const site = getHogwartsPavingSite(mill, profile, rotation, facing);
-    const approach = routeHogwartsLane(site.mouth, end, [site]);
-    points = approach ? [site.door, ...approach] : [site.door, site.mouth, end];
-  } else {
-    const bend = ((field.fieldSlot || 0) % 2 ? -1 : 1) * Math.min(6, distance * 0.045);
-    points = [mill, { x: (mill.x + end.x) / 2 - uy * bend, y: (mill.y + end.y) / 2 + ux * bend }, end];
-  }
-  const geometry = points.map((point, i) => {
-    const previous = points[Math.max(0, i - 1)], next = points[Math.min(i + 1, points.length - 1)];
-    const vx = next.x - previous.x, vy = next.y - previous.y, length = Math.hypot(vx, vy) || 1;
-    return { x: point.x, y: point.y, nx: -vy / length, ny: vx / length };
-  });
-  millFieldRoutes.set(field, { mill, rotation, nation, fieldAngle: field.rotation, millAngle: mill.rotation,
-    millX: mill.x, millY: mill.y, fieldX: field.x, fieldY: field.y, points: geometry });
-  return geometry;
-}
-
-function drawMillAccess(g, mill, field, nation, rotation) {
-  const route = getMillAccess(mill, field, nation, rotation);
-  if (!route.length) return;
-  g.save();
-  g.lineCap = g.lineJoin = 'round';
-  for (const [offset, width, tint] of [
-    [0, 12, 'rgba(94,75,49,.13)'], [0, 8.5, 'rgba(157,132,89,.46)'],
-    [-2.4, 1.25, 'rgba(83,63,43,.43)'], [2.4, 1.3, 'rgba(83,63,43,.38)'],
-  ]) {
-    g.strokeStyle = tint;
-    g.lineWidth = width;
-    g.beginPath();
-    g.moveTo(route[0].x + route[0].nx * offset, route[0].y + route[0].ny * offset);
-    for (let i = 1; i < route.length; i++) {
-      const p = route[i];
-      g.lineTo(p.x + p.nx * offset, p.y + p.ny * offset);
-    }
-    g.stroke();
-  }
-  g.restore();
-}
-
 export function draw(
   world, alpha, dragRect, placementPreview = null, resourceHover = null, movePreview = null,
   hoverKind = null,
@@ -1537,7 +1475,9 @@ export function draw(
   ctx.drawImage(decalCanvas, decalX, decalY, decalW, decalH, decalX, decalY, decalW, decalH);
 
   visibleBuildings.length = 0;
+  livingMills.clear();
   for (const building of world.buildings) {
+    if (building.alive && building.type === 'mill') livingMills.set(building.id, building);
     if (building.alive && circleIntersectsBounds(building, visibleWorld, 190)) {
       visibleBuildings.push(building);
     }
@@ -1545,8 +1485,8 @@ export function draw(
 
   for (const field of visibleBuildings) {
     if (field.type !== 'farm' || !Number.isFinite(field.millId)) continue;
-    const mill = world.buildings.find(b => b.id === field.millId && b.alive && b.type === 'mill');
-    if (mill) drawMillAccess(ctx, mill, field, mill.nation || world.sides[mill.side]?.nation, rotation);
+    const mill = livingMills.get(field.millId);
+    if (mill) drawMillTrack(ctx, mill, field, world, rotation);
   }
   drawSettlementPaths(ctx, world, decalView, rotation);
   for (const building of visibleBuildings) {
@@ -1568,8 +1508,11 @@ export function draw(
     if (building.type === TRACK_TYPE) {
       drawRailwayEntity(ctx, building, world.time);
     } else if (building.type === 'farm' && building.complete) {
-      drawBuilding(building, world);
-      queueSceneItem('crop', building, depth + building.h * 0.45);
+      const mill = livingMills.get(building.millId);
+      drawBuilding(building, world, mill);
+      for (const band of getFieldCropBands(building, rotation, mill)) {
+        queueSceneItem('crop', building, depth + band.depth, band);
+      }
     } else {
       // Draw the lintel in front of troops underneath an open gate. Defenders
       // on the bridge use its deck as their minimum depth.
@@ -1653,12 +1596,12 @@ export function draw(
         break;
       case 'building':
         if (RAILWAY_BUILDING_TYPES.has(entity.type)) drawRailwayEntity(ctx, entity, world.time, rotation, true);
-        else drawBuilding(entity, world);
+        else drawBuilding(entity, world, entity.type === 'farm' ? livingMills.get(entity.millId) : null);
         break;
       case 'resource': drawResourceNode(entity); break;
       case 'terrainTree': drawTerrainTree(ctx, entity, rotation); break;
       case 'lantern': drawSettlementLantern(ctx, entity, world.time, rotation); break;
-      case 'crop': drawFarmForeground(entity); break;
+      case 'crop': drawFarmForeground(entity, support); break;
       case 'trainCar': drawTrainVehicle(ctx, entity, support, world.time, rotation); break;
       case 'model': drawPrintedModel(ctx, entity, world.time); break;
       case 'collapse': drawBuildingCollapse(entity, world.time); break;

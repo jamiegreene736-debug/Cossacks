@@ -91,11 +91,15 @@ function obstacleAvoidance(world, unit, dirX, dirY) {
   let ax = 0;
   let ay = 0;
   let strength = 0;
-  const consider = (x, y, radius, alive = true) => {
-    if (!alive) return;
-    const dx = probeX - x;
-    const dy = probeY - y;
-    const safe = Math.max(18, radius + unit.radius + 34);
+  const job = unit.type === 'villager' && unit.job;
+  const consider = (object, fallbackRadius) => {
+    // A worker must enter the harvest or construction site and approach its
+    // delivery doorway. Repulsion from those destinations prevents landing.
+    if (job && object.id != null && (object.id === job.targetId
+      || (job.phase === 'deliver' && object.id === job.dropoffId))) return;
+    const dx = probeX - object.x;
+    const dy = probeY - object.y;
+    const safe = Math.max(18, (object.radius || fallbackRadius) + unit.radius + 34);
     const d = Math.hypot(dx, dy);
     if (d >= safe || d < 1e-6) return;
     const weight = (safe - d) / safe;
@@ -104,12 +108,11 @@ function obstacleAvoidance(world, unit, dirX, dirY) {
     strength = Math.max(strength, weight);
   };
   for (const building of world.buildings || []) {
-    if (!building?.alive) continue;
-    consider(building.x, building.y, building.radius || 40, true);
+    if (building?.alive) consider(building, 40);
   }
   for (const resource of world.resources || []) {
     if (!resource?.alive || resource.amount <= 0) continue;
-    consider(resource.x, resource.y, resource.radius || 28, true);
+    consider(resource, 28);
   }
   return { x: ax, y: ay, strength: clamp(strength, 0, 1) };
 }
@@ -196,8 +199,12 @@ export function moveBroomWitch(unit, directionX, directionY, speed, distance, st
   const airborneT = clamp(unit.flightHeight / Math.max(1, WITCH_FLIGHT_HEIGHT), 0, 1);
   const course = unit.flightCourse || { sign: 1, curvature: 0, phase: 0, startedAt: unit.flightTime || 0 };
   const playful = Math.sin((unit.flightTime - course.startedAt) / WITCH_PLAYFUL_PERIOD * TAU + course.phase) * 0.055;
-  const curveWeight = course.sign * course.curvature * (0.22 + arrivalT * 0.78) * airborneT + playful * airborneT;
-  const avoidance = obstacleAvoidance(options.world, unit, initial.x, initial.y);
+  // A navigation waypoint can run through a narrow gap between buildings.
+  // Keep the visual bank and acceleration while steering along that tested leg.
+  const routedWork = unit.type === 'villager' && unit.job && unit.navigationPath?.length > 0;
+  const curveWeight = routedWork ? 0
+    : course.sign * course.curvature * (0.22 + arrivalT * 0.78) * airborneT + playful * airborneT;
+  const avoidance = obstacleAvoidance(routedWork ? null : options.world, unit, initial.x, initial.y);
   const steered = normalize(
     initial.x - initial.y * curveWeight + avoidance.x * (0.85 + avoidance.strength),
     initial.y + initial.x * curveWeight + avoidance.y * (0.85 + avoidance.strength),

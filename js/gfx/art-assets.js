@@ -244,6 +244,8 @@ const ART_URLS = Object.freeze({
   countryRoad: new URL('../../assets/terrain/country-road.jpg', import.meta.url).href,
   countryWater: new URL('../../assets/terrain/country-water.jpg', import.meta.url).href,
   countrySoil: new URL('../../assets/terrain/country-soil.jpg', import.meta.url).href,
+  fieldCrops: new URL('../../assets/terrain/field-crops.webp', import.meta.url).href,
+  fieldFurrows: new URL('../../assets/terrain/field-furrows.webp', import.meta.url).href,
   countryStubble: new URL('../../assets/terrain/country-stubble.jpg', import.meta.url).href,
   englishVillager: new URL('../../assets/units/english-villager.webp', import.meta.url).href,
   ottomanVillager: new URL('../../assets/units/ottoman-villager.webp', import.meta.url).href,
@@ -271,6 +273,10 @@ const ART_URLS = Object.freeze({
 
 const artImages = new Map();
 let preloadPromise = null;
+
+// Trunk contacts in the four repaired 512px tree cells.
+export const COUNTRY_TREE_ROOT_X = Object.freeze([268, 256, 264, 252]);
+export const COUNTRY_TREE_ROOT_Y = 502;
 
 // The first two photographs end in a vertical cut through live foliage,
 // inside their transparent cells. Build the missing crown from a leafy bough

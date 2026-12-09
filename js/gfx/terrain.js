@@ -1,7 +1,7 @@
 // Terrain: modelled diorama board — material field, parcels, hedgerows,
 // road and stream baked into tiles, with depth-sorted woodland canopies.
 import { TEAM_START_SLOTS, WORLD } from '../config.js';
-import { getProductionArt } from './art-assets.js';
+import { getProductionArt, COUNTRY_TREE_ROOT_X, COUNTRY_TREE_ROOT_Y } from './art-assets.js';
 let terrainCanvas = null;
 // ===========================================================================
 //  TERRAIN SUBSYSTEM — "Kriegsspiel Table": a modelled 1:72 diorama board
@@ -702,6 +702,28 @@ function paintGrassRelief(g, scale) {
 
 const COUNTRY_VEGETATION_CELL = 512;
 
+const cleanedShrubSheets = new WeakMap();
+
+function countryShrubArt() {
+  const source = getProductionArt('countryVegetation');
+  if (!source) return null;
+  if (cleanedShrubSheets.has(source)) return cleanedShrubSheets.get(source);
+  // The photographic shrub plates have a nearly transparent grey backdrop.
+  // Remove the matte while preserving fine branch and leaf edge coverage.
+  const sheet = document.createElement('canvas');
+  sheet.width = source.width; sheet.height = source.height;
+  const ctx = sheet.getContext('2d');
+  ctx.drawImage(source, 0, 0);
+  const pixels = ctx.getImageData(0, 0, sheet.width, sheet.height);
+  for (let i = 3; i < pixels.data.length; i += 4) {
+    const alpha = pixels.data[i];
+    if (alpha < 64) pixels.data[i] = Math.max(0, (alpha - 14) * 64 / 50);
+  }
+  ctx.putImageData(pixels, 0, 0);
+  cleanedShrubSheets.set(source, sheet);
+  return sheet;
+}
+
 function drawCountryVegetation(g, image, frame, x, baseY, width, flip) {
   // Tree/vegetation cells already include transparent padding. Clipping them to
   // a narrow teardrop path shaved the canopy and looked cut-off at close zoom.
@@ -1202,7 +1224,7 @@ function paintHedgeFast(g, pts, opts) {
   const width = opts.width || 1;
   const walk = makeWalker(pts);
   const len = walk(1).total;
-  const productionVegetation = getProductionArt('countryVegetation');
+  const productionVegetation = countryShrubArt();
 
   g.save();
   g.lineCap = 'round';
@@ -2317,41 +2339,53 @@ function buildFoliagePalettes() {
   };
 }
 
-function drawTreeShadow(g, x, y, r) {
-  const height = r * 2.1;
+// Actual trunk contact in each 512px atlas cell. Both billboard and cast
+// silhouette pivot here, including mirrored variants.
+const shadowMasks = new WeakMap();
 
-  // Cast shadow on the world plane; the crown turns independently.
-  const off = height * SUN.lenMul;
-  const sx = x + SUN.shadow.x * off;
-  const sy = y + SUN.shadow.y * off * 0.62;
-  const R = r * 1.35;
-  const grad = g.createRadialGradient(sx, sy, r * 0.15, sx, sy, R);
-  grad.addColorStop(0, 'rgba(' + SUN.shadowRGB + ',0.50)');
-  grad.addColorStop(0.55, 'rgba(' + SUN.shadowRGB + ',0.26)');
-  grad.addColorStop(1, 'rgba(' + SUN.shadowRGB + ',0)');
-  g.save();
-  g.translate(sx, sy);
-  g.scale(1, SUN.squash + 0.08);
-  g.translate(-sx, -sy);
-  g.fillStyle = grad;
-  g.beginPath();
-  g.arc(sx, sy, R, 0, 6.2831853);
-  g.fill();
-  g.restore();
+function registerTreeArt(tree, image, variant) {
+  const { species, r } = tree;
+  const frame = species === 'conifer' ? 2 : species === 'poplar' ? 3 : variant & 1;
+  tree.image = image;
+  tree.sourceSize = COUNTRY_VEGETATION_CELL;
+  tree.sourceX = frame * tree.sourceSize;
+  tree.rootX = COUNTRY_TREE_ROOT_X[frame] / tree.sourceSize;
+  tree.width = r * (species === 'poplar' ? 2.55 : species === 'conifer' ? 3.05 : 3.35);
+  tree.foot = tree.width * (1 - COUNTRY_TREE_ROOT_Y / tree.sourceSize);
+  tree.flip = (variant & 2) !== 0;
+}
 
-  // Contact darkening stays exactly under the trunk.
-  const ao = g.createRadialGradient(x, y, 0, x, y, r * 0.62);
-  ao.addColorStop(0, 'rgba(' + SUN.shadowRGB + ',0.42)');
-  ao.addColorStop(1, 'rgba(' + SUN.shadowRGB + ',0)');
+function treeShadowMask(tree) {
+  let frames = shadowMasks.get(tree.image);
+  if (!frames) shadowMasks.set(tree.image, frames = new Map());
+  if (frames.has(tree.sourceX)) return frames.get(tree.sourceX);
+
+  const mask = document.createElement('canvas');
+  mask.width = mask.height = 160;
+  const ctx = mask.getContext('2d');
+  ctx.drawImage(tree.image, tree.sourceX, 0, tree.sourceSize, tree.sourceSize, 0, 0, mask.width, mask.height);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = 'rgb(' + SUN.shadowRGB + ')';
+  ctx.fillRect(0, 0, mask.width, mask.height);
+  frames.set(tree.sourceX, mask);
+  return mask;
+}
+
+function drawTreeShadow(g, tree) {
+  const { x, y, width, foot } = tree;
+  const cast = SUN.lenMul;
+  const spread = tree.understory ? 0.85 : 0.78;
   g.save();
   g.translate(x, y);
-  g.scale(1, 0.46);
-  g.translate(-x, -y);
-  g.fillStyle = ao;
-  g.beginPath();
-  g.arc(x, y, r * 0.62, 0, 6.2831853);
-  g.fill();
+  // Lateral branches project across the light, height projects along it.
+  // The ground bake fixes this footprint in the world through every camera turn.
+  g.transform(SUN.shadow.y * spread, -SUN.shadow.x * spread,
+    -SUN.shadow.x * cast, -SUN.shadow.y * cast, 0, 0);
+  if (tree.flip) g.scale(-1, 1);
+  g.globalAlpha *= tree.understory ? 0.24 : 0.37;
+  g.drawImage(treeShadowMask(tree), -width * (tree.rootX ?? 0.5), foot - width, width, width);
   g.restore();
+  contactShadow(g, x, y, tree.r * (tree.understory ? 0.95 : 0.58), 0, 1.04);
 }
 
 function drawTree(g, x, y, r, opts) {
@@ -2361,15 +2395,16 @@ function drawTree(g, x, y, r, opts) {
   const variant = o.variant !== undefined ? (o.variant & 15) : ((Math.random() * 16) | 0);
   const shadow = o.shadow !== undefined ? o.shadow : true;
   const trunkH = r * (species === 'poplar' ? 1.05 : species === 'conifer' ? 0.5 : 0.72);
-  if (shadow) drawTreeShadow(g, x, y, r);
 
   const productionTrees = getProductionArt('countryTrees');
   if (productionTrees && species !== 'bare') {
-    const frame = species === 'conifer' ? 2 : species === 'poplar' ? 3 : variant & 1;
-    const width = r * (species === 'poplar' ? 2.55 : species === 'conifer' ? 3.05 : 3.35);
-    drawCountryVegetation(g, productionTrees, frame, x, y + 4, width, (variant & 2) !== 0);
+    const tree = { x, y, r, species };
+    registerTreeArt(tree, productionTrees, variant);
+    if (shadow) drawTreeShadow(g, tree);
+    drawTerrainTree(g, tree, 0);
     return;
   }
+  if (shadow) contactShadow(g, x, y, r, trunkH, 1);
 
   // ---- trunk ---------------------------------------------------------------
   const tw = Math.max(1.6, r * (species === 'poplar' ? 0.11 : 0.17));
@@ -2706,11 +2741,7 @@ function prepareTerrainTrees(trees) {
     const variant = rndi(0, 7);
     tree.flip = (variant & 2) !== 0;
     if (art && species !== 'bare') {
-      tree.image = art;
-      tree.sourceSize = COUNTRY_VEGETATION_CELL;
-      tree.sourceX = (species === 'conifer' ? 2 : species === 'poplar' ? 3 : variant & 1) * tree.sourceSize;
-      tree.width = r * (species === 'poplar' ? 2.55 : species === 'conifer' ? 3.05 : 3.35);
-      tree.foot = 4;
+      registerTreeArt(tree, art, variant);
     } else {
       const key = species + (variant & 3);
       let stamp = procedural.get(key);
@@ -2727,9 +2758,13 @@ function prepareTerrainTrees(trees) {
     }
     // The furthest corner of the sprite, allowing any camera angle and a
     // trunk outside the viewport whose crown still overhangs the screen.
-    tree.reach = Math.hypot(tree.width * 0.5, tree.width - tree.foot);
+    tree.reach = sceneryReach(tree);
   }
-  visibleTreeIndex = createTerrainTreeIndex(trees);
+}
+
+function sceneryReach(tree) {
+  const rootX = tree.rootX ?? 0.5;
+  return Math.hypot(tree.width * Math.max(rootX, 1 - rootX), tree.width - tree.foot);
 }
 
 function createTerrainTreeIndex(trees) {
@@ -2766,26 +2801,59 @@ function drawTerrainTree(g, tree, rotation) {
   if (rotation) g.rotate(-rotation);
   if (tree.flip) g.scale(-1, 1);
   g.drawImage(tree.image, tree.sourceX, 0, tree.sourceSize, tree.sourceSize,
-    -tree.width * 0.5, tree.foot - tree.width, tree.width, tree.width);
+    -tree.width * (tree.rootX ?? 0.5), tree.foot - tree.width, tree.width, tree.width);
   g.restore();
 }
 
 // ---- placement -------------------------------------------------------------
+
+function withinCultivatedField(x, y, parcels) {
+  for (const p of parcels) {
+    const dx = x - p.cx, dy = y - p.cy;
+    if (Math.abs(dx) > p.rx + p.ry || Math.abs(dy) > p.rx + p.ry) continue;
+    const cos = Math.cos(p.ang), sin = Math.sin(p.ang);
+    if (Math.abs(dx * cos + dy * sin) < p.rx * 0.93
+      && Math.abs(dy * cos - dx * sin) < p.ry * 0.91) return true;
+  }
+  return false;
+}
+
+// A patch of exposed humus and broken leaf litter fades out into the grass.
+// Stamp variants are generated independently of the map's layout seed.
+function woodlandFloor(variant) {
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 128;
+  const ctx = tile.getContext('2d');
+  for (let lobe = 0; lobe < 6; lobe++) {
+    const x = 64 + (ihash(variant, lobe, 10) - 0.5) * 45;
+    const y = 64 + (ihash(variant, lobe, 11) - 0.5) * 40;
+    const size = 24 + ihash(variant, lobe, 12) * 16;
+    const tint = ctx.createRadialGradient(x, y, 2, x, y, size);
+    tint.addColorStop(0, 'rgba(61,49,33,0.26)');
+    tint.addColorStop(1, 'rgba(84,67,39,0)');
+    ctx.fillStyle = tint;
+    ctx.fillRect(x - size, y - size, size * 2, size * 2);
+  }
+  const leaves = ['#655b40', '#938361', '#aea275', '#544d37'];
+  for (let i = 0; i < 105; i++) {
+    const a = ihash(variant, i, 13) * Math.PI * 2;
+    const d = Math.sqrt(ihash(variant, i, 14)) * 52;
+    const x = 64 + Math.cos(a) * d, y = 64 + Math.sin(a) * d;
+    ctx.globalAlpha = 0.5 * (1 - d / 66);
+    ctx.fillStyle = leaves[i % leaves.length];
+    ctx.beginPath();
+    ctx.ellipse(x, y, 0.8 + ihash(variant, i, 15) * 1.45, 0.7, a, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return tile;
+}
 
 function placeWoods(g, road, stream, parcels) {
   const trees = [];
   const forbid = function (x, y) {
     if (x < 10 || x > WORLD.w - 10 || y < 10 || y > WORLD.h - 10) return true;
     if (calmness(x, y) > 0.30) return true;
-    for (const p of parcels) {
-      // Keep agricultural headlands open. Apply the same orientation as the
-      // furrows, leaving occasional trees on the outer hedgerows.
-      const dx = x - p.cx, dy = y - p.cy;
-      if (Math.abs(dx) > p.rx + p.ry || Math.abs(dy) > p.rx + p.ry) continue;
-      const cos = Math.cos(p.ang), sin = Math.sin(p.ang);
-      if (Math.abs(dx * cos + dy * sin) < p.rx * 0.93
-        && Math.abs(dy * cos - dx * sin) < p.ry * 0.91) return true;
-    }
+    if (withinCultivatedField(x, y, parcels)) return true;
     if (distToPolyline(road, x, y) < 60) return true;
     if (distToPolyline(stream, x, y) < 34) return true;
     return false;
@@ -2849,28 +2917,21 @@ function placeWoods(g, road, stream, parcels) {
       rnd(34, 62), Math.random() < 0.18 ? 'poplar' : Math.random() < 0.12 ? 'bare' : 'broadleaf');
   }
 
-  // Leaf litter, projected shadows and small scrub belong to the ground
-  // bake. Each tall crown later enters the same depth sort as the troops.
-  for (const tree of trees) {
-    const radius = tree.r * 1.65;
-    g.save();
-    g.translate(tree.x, tree.y); g.scale(1, 0.57);
-    const litter = g.createRadialGradient(0, 0, radius * 0.12, 0, 0, radius);
-    litter.addColorStop(0, 'rgba(67,62,39,0.48)');
-    litter.addColorStop(0.58, 'rgba(98,87,49,0.24)');
-    litter.addColorStop(1, 'rgba(98,87,49,0)');
-    g.fillStyle = litter;
-    g.fillRect(-radius, -radius, radius * 2, radius * 2);
-    g.restore();
-    drawTreeShadow(g, tree.x, tree.y, tree.r);
-  }
   prepareTerrainTrees(trees);
+  const floor = Array.from({ length: 8 }, (_, i) => woodlandFloor(i));
+  for (const tree of trees) {
+    const size = tree.r * 3.8;
+    const variant = Math.floor(ihash(tree.x, tree.y, 24) * floor.length);
+    g.drawImage(floor[variant], tree.x - size * 0.5, tree.y - size * 0.38, size, size * 0.76);
+  }
+  for (const tree of trees) drawTreeShadow(g, tree);
   return trees;
 }
 
-function placeUndergrowth(g, road, stream, trees) {
+function placeUndergrowth(g, road, stream, trees, parcels) {
+  const shrubs = [];
   const items = [];
-  const productionVegetation = getProductionArt('countryVegetation');
+  const productionVegetation = countryShrubArt();
   const productionAccents = getProductionArt('landscapeAccents');
   const ok = function (x, y) {
     return !(x < 12 || x > WORLD.w - 12 || y < 12 || y > WORLD.h - 12
@@ -2929,20 +2990,35 @@ function placeUndergrowth(g, road, stream, trees) {
         g, productionAccents, 3, it.x, it.y + it.r * 0.35,
         it.r * 2.8, ((it.x * 5 + it.y) | 0) % 2 === 0,
       );
-    } else if (it.k === 'bush' && productionVegetation) {
-      drawCountryVegetation(
-        g, productionVegetation, 2, it.x, it.y + it.r * 0.55,
-        it.r * 3.2, ((it.x + it.y) | 0) % 2 === 0,
-      );
-    } else if (it.k === 'scrub' && productionVegetation) {
-      drawCountryVegetation(
-        g, productionVegetation, 1, it.x, it.y + it.r * 0.45,
-        it.r * 3.55, ((it.x * 3 + it.y) | 0) % 2 === 0,
-      );
+    } else if ((it.k === 'bush' || it.k === 'scrub') && productionVegetation) {
+      if (withinCultivatedField(it.x, it.y, parcels)) continue;
+      const bush = it.k === 'bush';
+      const frame = bush ? 2 : 1;
+      const width = it.r * (bush ? 3.2 : 3.55);
+      const shrub = {
+        ...it, understory: true, image: productionVegetation,
+        sourceSize: COUNTRY_VEGETATION_CELL, sourceX: frame * COUNTRY_VEGETATION_CELL,
+        width, foot: width * (1 - (bush ? 397 : 390) / COUNTRY_VEGETATION_CELL),
+        flip: ((it.x * 3 + it.y) | 0) % 2 === 0,
+      };
+      if (it.r >= (bush ? 12 : 15)) {
+        shrub.reach = sceneryReach(shrub);
+        drawTreeShadow(g, shrub);
+        shrubs.push(shrub);
+      } else {
+        // Prostrate scrub follows the ground even as the view turns.
+        g.save();
+        g.translate(it.x, it.y);
+        g.scale(shrub.flip ? -1 : 1, 0.42);
+        g.drawImage(shrub.image, shrub.sourceX, 0, shrub.sourceSize, shrub.sourceSize,
+          -width / 2, shrub.foot - width, width, width);
+        g.restore();
+      }
     } else if (it.k === 'bush') drawBush(g, it.x, it.y, it.r);
     else if (it.k === 'rock') drawRock(g, it.x, it.y, it.r);
     else drawScrub(g, it.x, it.y, it.r);
   }
+  return shrubs;
 }
 
 // ===========================================================================
@@ -3180,7 +3256,9 @@ function buildTerrain() {
 
   // ---- L9  TREES, BUSHES, ROCKS, SCRUB ------------------------------------
   const trees = placeWoods(g, road, stream, parcels);
-  placeUndergrowth(g, road, stream, trees);
+  const shrubs = placeUndergrowth(g, road, stream, trees, parcels);
+  const scenery = trees.concat(shrubs);
+  visibleTreeIndex = createTerrainTreeIndex(scenery);
 
   // ---- L10 TABLE-EDGE FALLOFF ---------------------------------------------
   paintEdgeFalloff(g);
@@ -3220,8 +3298,8 @@ function buildTerrain() {
   // tree silhouettes even though the high-resolution ground tiles omit them.
   tg.save();
   tg.scale(terrainCanvas.width / WORLD.w, terrainCanvas.height / WORLD.h);
-  trees.sort((a, b) => a.y - b.y);
-  for (const tree of trees) drawTerrainTree(tg, tree, 0);
+  scenery.sort((a, b) => a.y - b.y);
+  for (const tree of scenery) drawTerrainTree(tg, tree, 0);
   tg.restore();
 
   // ---- slice into frustum-cullable tiles ----------------------------------

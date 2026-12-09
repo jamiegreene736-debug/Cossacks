@@ -17,7 +17,8 @@ import {
 } from '../wall-kit.js';
 import { viewMirrorsHorizontalFacing } from '../camera.js';
 import { createResourceVisualLayout, getResourceVisualProfile } from '../resource-visuals.js';
-import { getProductionArt } from './art-assets.js';
+import { COUNTRY_TREE_ROOT_X, COUNTRY_TREE_ROOT_Y, getProductionArt } from './art-assets.js';
+import { drawFieldBand, drawFieldConstruction, drawFieldSoil, getFieldCropBands, resetFieldArt } from './fields.js';
 import { drawWallStairMasonry, wallStairCoverBounds } from './wall-stairs.js';
 
 let ctx = null;
@@ -3792,241 +3793,6 @@ function bdStump(g, x, y, r, rr) {
 }
 
 /* ---------------------------------------------------------------------------
-   8. THE FARM — a ploughed parcel, not a building
-   Farms carry no shell at all: they are a sculpted plough parcel in exactly
-   the idiom terrain.js uses for its own parcels, so a player's farm and the
-   board's field are the same modelled material. What distinguishes a farm is
-   that it is ENCLOSED (a post-and-rail boundary), MARKED (a side-colour stake)
-   and that its crop visibly depletes.
-
-   Growth reads backwards from `amount`: a farm is built ripe and is eaten down
-   to stubble, so stage 3 is full-standing corn and stage 0 is bare earth.
-   ------------------------------------------------------------------------ */
-
-function bdPaintFarm(g, def, side, stage, seed) {
-  const w = def.w, h = def.h;
-  const hw = w * 0.5, hh = h * 0.5;
-  const rr = bdRnd(seed);
-  const points = [
-    [-hw * 0.94, -hh * 0.56], [-hw * 0.42, -hh * 0.88], [hw * 0.26, -hh * 0.91],
-    [hw * 0.91, -hh * 0.67], [hw * 0.98, -hh * 0.08], [hw * 0.90, hh * 0.68],
-    [hw * 0.35, hh * 0.91], [-hw * 0.34, hh * 0.88], [-hw * 0.94, hh * 0.58],
-    [-hw, -hh * 0.02],
-  ].map(([x, y]) => [x + rr(-1.8, 1.8), y + rr(-1.4, 1.4)]);
-  const parcel = c => {
-    c.moveTo(points[0][0], points[0][1]);
-    for (let index = 1; index < points.length; index++) c.lineTo(points[index][0], points[index][1]);
-    c.closePath();
-  };
-
-  // A soft compressed shadow and grass-darkened verge seat the field in the
-  // terrain. The previous hard outlined rounded rectangle read as a UI card.
-  bdContactShadow(g, 3, 7, hw * 0.92, hh * 0.55, 0.62);
-  g.save();
-  g.beginPath(); parcel(g);
-  g.fillStyle = bdRgba(BT.TURF_DEEP, 0.55);
-  g.fill();
-  g.translate(-1.3, -1.2);
-  g.scale(0.975, 0.955);
-  g.beginPath(); parcel(g);
-  const earth = g.createLinearGradient(-hw, -hh, hw, hh);
-  earth.addColorStop(0, '#786044');
-  earth.addColorStop(0.44, '#59452F');
-  earth.addColorStop(1, '#35291F');
-  g.fillStyle = earth;
-  g.fill();
-  g.restore();
-
-  g.save();
-  g.beginPath(); parcel(g); g.clip();
-
-  // Broad ridge/trough pairs establish actual relief. Crop is planted on the
-  // crests below; the darker gaps stay visible instead of becoming flat straw
-  // hatching. Slightly bowed lines keep the parcel hand-worked.
-  const rowPitch = 7.2;
-  for (let row = -5; row <= 5; row++) {
-    const y = row * rowPitch + 1;
-    const bend = (row % 3 - 1) * 1.1;
-    g.strokeStyle = bdRgba(BT.EARTH_DARK, 0.72);
-    g.lineWidth = 3.7;
-    g.beginPath();
-    g.moveTo(-hw - 12, y + 9);
-    g.quadraticCurveTo(0, y + bend, hw + 12, y - 9);
-    g.stroke();
-    g.strokeStyle = bdRgba(BT.EARTH_LIGHT, 0.28);
-    g.lineWidth = 1.25;
-    g.beginPath();
-    g.moveTo(-hw - 12, y + 6.9);
-    g.quadraticCurveTo(0, y + bend - 2.1, hw + 12, y - 11.1);
-    g.stroke();
-  }
-
-  // Wheel ruts form a muted headland on the near edge and visually point back
-  // toward the mill complex without drawing a bright gameplay connector.
-  for (const offset of [-2.6, 2.6]) {
-    g.strokeStyle = bdRgba(BT.MUD, 0.48);
-    g.lineWidth = 1.25;
-    g.beginPath();
-    g.moveTo(-hw, hh * 0.66 + offset);
-    g.bezierCurveTo(-hw * 0.25, hh * 0.55 + offset, hw * 0.3, hh * 0.72 + offset, hw, hh * 0.56 + offset);
-    g.stroke();
-  }
-
-  // Crops grow in coherent rows. Layering dim lower stalks, warm stems and
-  // sparse lit ears produces depth at normal zoom while retaining soil lanes.
-  if (stage > 0) {
-    const stemStep = [99, 5, 4, 3][stage];
-    const height = [0, 4.0, 6.3, 8.4][stage];
-    const canopyWidth = [0, 0.8, 1.1, 1.45][stage];
-    const body = stage === 1 ? '#667746' : stage === 2 ? '#8B7D4A' : '#9D8948';
-    const light = stage === 1 ? '#94A25A' : BT.STRAW_LIGHT;
-    for (let row = -5; row <= 5; row++) {
-      const rowY = row * rowPitch - 1;
-      const depth = (row + 5) / 10;
-      const halfColumns = 17 - Math.floor(Math.abs(row) * 1.25);
-      const span = halfColumns * 3.25;
-      const bend = (row % 3 - 1) * 1.1;
-
-      // A shadowed canopy ribbon makes the crop read as a planted row at game
-      // scale. The previous isolated marks looked like laid bricks once crop
-      // density dropped below full growth.
-      g.strokeStyle = bdRgba(BT.EARTH_DARK, 0.32);
-      g.lineWidth = canopyWidth + 1.3;
-      g.beginPath(); g.moveTo(-span, rowY + span * 0.15 + 1.2);
-      g.quadraticCurveTo(0, rowY + bend + 1.2, span, rowY - span * 0.15 + 1.2); g.stroke();
-      const canopy = g.createLinearGradient(-span, rowY, span, rowY);
-      canopy.addColorStop(0, bdRgba(bdMix(body, BT.EARTH_DARK, 0.34), 0.46));
-      canopy.addColorStop(0.48, bdRgba(body, 0.54));
-      canopy.addColorStop(1, bdRgba(bdMix(body, light, 0.18), 0.46));
-      g.strokeStyle = canopy;
-      g.lineWidth = canopyWidth;
-      g.beginPath(); g.moveTo(-span, rowY + span * 0.15);
-      g.quadraticCurveTo(0, rowY + bend, span, rowY - span * 0.15); g.stroke();
-      g.strokeStyle = bdRgba(light, 0.28);
-      g.lineWidth = 0.35;
-      g.beginPath(); g.moveTo(-span, rowY + span * 0.15 - canopyWidth * 0.38);
-      g.quadraticCurveTo(0, rowY + bend - canopyWidth * 0.38,
-        span, rowY - span * 0.15 - canopyWidth * 0.38); g.stroke();
-
-      for (let column = -halfColumns; column <= halfColumns; column += stemStep) {
-        const px = column * 3.25 + rr(-0.9, 0.9);
-        const py = rowY - px * 0.15 + rr(-0.8, 0.8);
-        const stalkHeight = height * (0.82 + depth * 0.2) * rr(0.82, 1.12);
-        const lean = rr(-0.14, 0.20);
-        g.strokeStyle = bdRgba(BT.EARTH_DARK, 0.20);
-        g.lineWidth = 1.7;
-        g.beginPath(); g.moveTo(px + 0.8, py + 0.8); g.lineTo(px + lean * stalkHeight + 0.8, py - stalkHeight + 0.8); g.stroke();
-        g.strokeStyle = bdRgba(body, 0.80);
-        g.lineWidth = 0.95;
-        g.beginPath(); g.moveTo(px, py); g.lineTo(px + lean * stalkHeight, py - stalkHeight); g.stroke();
-        g.strokeStyle = bdRgba(light, 0.55);
-        g.lineWidth = 0.42;
-        g.beginPath(); g.moveTo(px - 0.45, py - 0.5); g.lineTo(px + lean * stalkHeight - 0.45, py - stalkHeight); g.stroke();
-        // A second shorter blade turns each mark into a small fan of wheat,
-        // avoiding both hay-hatching and the brick-like look of thick bands.
-        g.strokeStyle = bdRgba(body, 0.60);
-        g.lineWidth = 0.62;
-        g.beginPath(); g.moveTo(px + 0.6, py + 0.2);
-        g.lineTo(px - lean * stalkHeight * 0.55 + 1.1, py - stalkHeight * 0.72); g.stroke();
-        if (stage >= 2 && (column + row) % (stage === 3 ? 2 : 4) === 0) {
-          g.fillStyle = bdRgba(light, 0.72);
-          g.beginPath();
-          g.ellipse(px + lean * stalkHeight, py - stalkHeight - 0.7, 0.62, 1.5, lean, 0, BD_TAU);
-          g.fill();
-        }
-      }
-    }
-  } else {
-    for (let row = -5; row <= 5; row++) {
-      for (let column = -16; column <= 16; column += 2) {
-        const px = column * 3.25 + rr(-0.7, 0.7);
-        const py = row * rowPitch - px * 0.15 + rr(-0.5, 0.5);
-        g.strokeStyle = bdRgba(BT.STRAW, 0.46);
-        g.lineWidth = 0.75;
-        g.beginPath(); g.moveTo(px, py); g.lineTo(px + rr(-0.4, 0.4), py - rr(1.2, 2.5)); g.stroke();
-      }
-    }
-  }
-
-  // Turned clods, flints and weeds break the repeated rows at the margins.
-  for (let index = 0; index < 44; index++) {
-    const edge = rr(0, 1) > 0.5;
-    const px = edge ? rr(-hw, hw) : (rr(0, 1) > 0.5 ? -hw : hw) + rr(-4, 4);
-    const py = edge ? (rr(0, 1) > 0.5 ? -hh : hh) + rr(-3, 3) : rr(-hh, hh);
-    g.fillStyle = bdRgba(rr(0, 1) > 0.35 ? BT.EARTH_DARK : BT.ROCK_LIGHT, rr(0.2, 0.48));
-    g.beginPath(); g.ellipse(px, py, rr(0.5, 1.5), rr(0.35, 1.0), rr(-0.5, 0.5), 0, BD_TAU); g.fill();
-  }
-  g.restore();
-
-  // Low survey stakes keep ownership legible without fencing the whole parcel
-  // or turning it back into a freestanding cartoon object.
-  const timber = bdRamp(BMAT.TIMBER);
-  for (const [sx, sy] of [[-hw * 0.88, hh * 0.48], [hw * 0.86, -hh * 0.49]]) {
-    bdBeam(g, timber, sx, sy + 2, sx, sy - 6, 1.05, { cap: 'butt' });
-  }
-  g.fillStyle = BD_SIDE[side].rim;
-  g.fillRect(-hw * 0.88 + 1, hh * 0.48 - 6, 5.5, 2.2);
-
-  if (stage <= 2) {
-    bdSack(g, hw * 0.68, hh * 0.56, 6.5, 8.5, seed * 19 + stage);
-    if (stage <= 1) bdSack(g, hw * 0.77, hh * 0.55, 6, 7.5, seed * 23 + stage);
-  }
-}
-
-// The foreground pass is composited after units. Only the near crop rows are
-// repeated here, so a farmer's boots and lower legs disappear naturally among
-// the wheat while the torso, arms and hoe remain readable.
-function bdPaintFarmForeground(g, def, stage, seed) {
-  if (stage <= 0) return;
-  const hw = def.w * 0.5, hh = def.h * 0.5;
-  const rr = bdRnd(seed + 991);
-  const rowPitch = 7.2;
-  const stemStep = [99, 5, 4, 3][stage];
-  const height = [0, 4.0, 6.3, 8.4][stage];
-  const canopyWidth = [0, 0.8, 1.1, 1.45][stage];
-  const body = stage === 1 ? '#667746' : stage === 2 ? '#8B7D4A' : '#9D8948';
-  const light = stage === 1 ? '#94A25A' : BT.STRAW_LIGHT;
-  g.save();
-  g.beginPath();
-  g.moveTo(-hw * 0.96, 1); g.lineTo(hw * 0.97, -7);
-  g.lineTo(hw * 0.88, hh * 0.72); g.lineTo(-hw * 0.92, hh * 0.78); g.closePath();
-  g.clip();
-  for (let row = 0; row <= 5; row++) {
-    const rowY = row * rowPitch + 1;
-    const halfColumns = 17 - Math.floor(Math.abs(row) * 1.25);
-    const span = halfColumns * 3.25;
-    const bend = (row % 3 - 1) * 1.1;
-    g.strokeStyle = bdRgba(body, 0.48);
-    g.lineWidth = canopyWidth;
-    g.beginPath(); g.moveTo(-span, rowY + span * 0.15);
-    g.quadraticCurveTo(0, rowY + bend, span, rowY - span * 0.15); g.stroke();
-    g.strokeStyle = bdRgba(light, 0.28);
-    g.lineWidth = 0.35;
-    g.beginPath(); g.moveTo(-span, rowY + span * 0.15 - canopyWidth * 0.38);
-    g.quadraticCurveTo(0, rowY + bend - canopyWidth * 0.38,
-      span, rowY - span * 0.15 - canopyWidth * 0.38); g.stroke();
-    for (let column = -halfColumns; column <= halfColumns; column += stemStep) {
-      const px = column * 3.25 + rr(-0.8, 0.8);
-      const py = rowY - px * 0.15 + rr(-0.65, 0.65);
-      const stalkHeight = height * (0.9 + row * 0.025) * rr(0.86, 1.12);
-      const lean = rr(-0.12, 0.18);
-      g.strokeStyle = bdRgba(body, 0.88);
-      g.lineWidth = 1.05;
-      g.beginPath(); g.moveTo(px, py); g.lineTo(px + lean * stalkHeight, py - stalkHeight); g.stroke();
-      g.strokeStyle = bdRgba(light, 0.62);
-      g.lineWidth = 0.45;
-      g.beginPath(); g.moveTo(px - 0.4, py - 0.4); g.lineTo(px + lean * stalkHeight - 0.4, py - stalkHeight); g.stroke();
-      g.strokeStyle = bdRgba(body, 0.66);
-      g.lineWidth = 0.65;
-      g.beginPath(); g.moveTo(px + 0.6, py + 0.2);
-      g.lineTo(px - lean * stalkHeight * 0.55 + 1.1, py - stalkHeight * 0.72); g.stroke();
-    }
-  }
-  g.restore();
-}
-
-
-/* ---------------------------------------------------------------------------
    8B. STONE FORTIFICATIONS
 
    Walls and gates are long, oriented terrain pieces rather than house shells.
@@ -6080,8 +5846,6 @@ function bdBake(box, scale, paint) {
 
 const bdBuildingCache = new Map();
 const bdCourtyardCache = new Map();
-const bdFarmCache = new Map();
-const bdFarmForegroundCache = new Map();
 const bdResourceCache = new Map();
 const bdFortFoundationCache = new Map();
 
@@ -6090,8 +5854,7 @@ function bdResetCaches() {
   bdBuildingCache.clear();
   resetHogwartsShadows();
   bdCourtyardCache.clear();
-  bdFarmCache.clear();
-  bdFarmForegroundCache.clear();
+  resetFieldArt();
   bdResourceCache.clear();
   bdFortFoundationCache.clear();
   bdFoliagePal = null;
@@ -7679,33 +7442,6 @@ export function drawWallStairCover(unit, stair, alpha = 1) {
   ctx.restore();
 }
 
-function bdFarmSprite(def, side, stage) {
-  const key = side + '|' + stage;
-  let s = bdFarmCache.get(key);
-  if (s) return s;
-  const box = bdBoxFor('farm', def);
-  s = bdBake(box, BD_SCALE, function (g, scale) {
-    bdPaintFarm(g, def, side, stage, side * 613 + stage * 71 + 3);
-    bdPassSurfacePatina(g, box, side * 613 + stage * 71 + 3);
-    bdPassGalleryLight(g, box);
-    bdPassMatteVarnish(g, box);
-  });
-  bdFarmCache.set(key, s);
-  return s;
-}
-
-function bdFarmForegroundSprite(def, side, stage) {
-  const key = side + '|' + stage;
-  let sprite = bdFarmForegroundCache.get(key);
-  if (sprite) return sprite;
-  const box = bdBoxFor('farm', def);
-  sprite = bdBake(box, BD_SCALE, function (g) {
-    bdPaintFarmForeground(g, def, stage, side * 613 + stage * 71 + 3);
-  });
-  bdFarmForegroundCache.set(key, sprite);
-  return sprite;
-}
-
 /**
  * Resource clusters. Baked per node and per DEPLETION STEP, so a wood
  * physically thins as it is felled — trees are replaced by stumps rather than
@@ -7762,28 +7498,17 @@ function bdDrawVegetationFrame(g, image, frame, x, baseY, width, flip, alpha = 1
   // Country-tree cells already carry transparent padding. A teardrop clip plus
   // soft side-fade was cropping broad canopies; at 4x bake that read as a hard
   // cut-off. Blit the authored alpha silhouette at bake density instead.
-  const height = width;
-  const left = x - width / 2;
-  const top = baseY - height;
+  const trunkX = COUNTRY_TREE_ROOT_X[frame];
+  const scale = width / BD_VEGETATION_CELL;
   g.save();
   g.globalAlpha *= alpha;
   g.imageSmoothingEnabled = true;
   if ('imageSmoothingQuality' in g) g.imageSmoothingQuality = 'high';
-  if (flip) {
-    g.translate(x, 0);
-    g.scale(-1, 1);
-    g.drawImage(
-      image,
-      frame * BD_VEGETATION_CELL, 0, BD_VEGETATION_CELL, BD_VEGETATION_CELL,
-      -width / 2, top, width, height,
-    );
-  } else {
-    g.drawImage(
-      image,
-      frame * BD_VEGETATION_CELL, 0, BD_VEGETATION_CELL, BD_VEGETATION_CELL,
-      left, top, width, height,
-    );
-  }
+  g.translate(x, baseY);
+  if (flip) g.scale(-1, 1);
+  // Register the bottom of the actual trunk, including the transparent margin.
+  g.drawImage(image, frame * BD_VEGETATION_CELL, 0, BD_VEGETATION_CELL, BD_VEGETATION_CELL,
+    -trunkX * scale, -COUNTRY_TREE_ROOT_Y * scale, width, width);
   g.restore();
   return true;
 }
@@ -7804,14 +7529,28 @@ function bdPaintResourceFloor(g, res, profile, rr) {
     : floor === 'light_litter'
       ? bdMix(BT.EARTH, BT.STRAW, 0.26)
       : bdMix(BT.EARTH_DARK, BT.TRUNK_LIT, 0.24);
-  const ground = bdRamp(bdLawful(isWood ? earth : bdMix(BT.EARTH, BT.TURF_MID, 0.34)));
+  const ground = bdLawful(isWood ? earth : bdMix(BT.EARTH, BT.TURF_MID, 0.34));
   const rx = radius * (isWood ? 0.96 : profile.crop === 'orchard' ? 1.32 : 0.90);
   const ry = radius * (isWood ? 0.52 : 0.46);
 
-  g.save();
-  g.globalAlpha = isWood ? 0.40 : 0.44;
-  bdEllipse(g, 0, radius * 0.12, rx, ry, ground, { litW: 0.75, edge: true });
-  g.restore();
+  // Small overlapping patches leave the meadow visible between trunks.
+  // Leave the floor unoutlined so irregular litter can thin out into grass.
+  const soil = bdRnd((res.seed * 1000 + 1701) | 0);
+  for (let i = 0; i < 12; i++) {
+    const angle = soil(0, BD_TAU), distance = Math.sqrt(soil(0, 1));
+    const x = Math.cos(angle) * distance * rx * 0.8;
+    const y = radius * 0.12 + Math.sin(angle) * distance * ry * 0.78;
+    g.save();
+    g.translate(x, y);
+    g.scale(rx * soil(0.24, 0.60), ry * soil(0.25, 0.61));
+    const dirt = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    dirt.addColorStop(0, bdRgba(ground, 0.29));
+    dirt.addColorStop(0.62, bdRgba(ground, 0.12));
+    dirt.addColorStop(1, bdRgba(ground, 0));
+    g.fillStyle = dirt;
+    g.fillRect(-1, -1, 2, 2);
+    g.restore();
+  }
 
   const marks = isWood ? 76 : 42;
   for (let index = 0; index < marks; index++) {
@@ -7858,7 +7597,7 @@ function bdDrawDetailedWoodNode(g, res, profile, frac, rr) {
   for (const item of layout) {
     if (!survivors.has(item)) continue;
     const width = res.radius * profile.treeWidth * item.scale;
-    bdContactShadow(g, item.x, item.y + 3, width * 0.44, width * 0.72, 0.68);
+    bdContactShadow(g, item.x, item.y + 3, width * 0.31, width * 0.39, 0.55);
   }
 
   for (const item of layout) {
@@ -7878,19 +7617,22 @@ function bdDrawDetailedWoodNode(g, res, profile, frac, rr) {
     }
   }
 
-  // Forestry evidence belongs only on a wood node: split logs, a mossed
-  // windfall and fresh stumps. No fruit or crop props can enter this painter.
-  const bottom = res.radius * 0.58 + 12;
-  bdLogPile(g, -res.radius * 0.50, bottom, res.radius * 0.34, 2, res.id + 61);
-  const log = bdRamp(BMAT.LOG);
-  bdBeam(
-    g, log, res.radius * 0.18, bottom - 3, res.radius * 0.61, bottom + 3,
-    Math.max(4, res.radius * 0.075), { cap: 'round' },
-  );
-  bdEllipse(
-    g, res.radius * 0.61, bottom + 3, Math.max(2, res.radius * 0.038),
-    Math.max(3, res.radius * 0.052), log, { litW: 0.65, edge: true },
-  );
+  // The cut ends stay attached to their trunks. Stack timber on the clearing
+  // only after harvesting begins, when gaps appear in the stand.
+  if (liveCount < layout.length) {
+    const stump = layout.findLast(item => !survivors.has(item));
+    const r = res.radius, x = stump.x - r * 0.24, y = stump.y + r * 0.12;
+    const timber = bdRamp(BMAT.LOG);
+    bdContactShadow(g, x + r * 0.15, y, r * 0.25, 1.5, 0.75);
+    for (let row = 0; row < 3; row++) {
+      const x1 = x + (row % 2) * r * 0.083, y1 = y - row * r * 0.037;
+      const x2 = x1 + r * 0.30, y2 = y1 - r * 0.11;
+      const thickness = r * 0.060;
+      bdBeam(g, timber, x1, y1, x2, y2, thickness, { cap: 'round' });
+      bdEllipse(g, x1, y1, thickness * 0.43, thickness * 0.53,
+        bdRamp(BT.TRUNK_LIT), { litW: 0.38, edge: true });
+    }
+  }
 }
 
 function bdDrawBerryGarden(g, res, frac, rr) {
@@ -7929,7 +7671,7 @@ function bdDrawAppleOrchard(g, res, profile, frac, rr) {
   const layout = createResourceVisualLayout(res);
   for (const item of layout) {
     const width = res.radius * profile.treeWidth * item.scale;
-    bdContactShadow(g, item.x, item.y + 4, width * 0.42, width * 0.72, 0.64);
+    bdContactShadow(g, item.x, item.y + 4, width * 0.30, width * 0.38, 0.51);
   }
   for (let index = 0; index < layout.length; index++) {
     const item = layout[index];
@@ -8171,10 +7913,7 @@ function bdResourceSprite(res) {
 function bdConstructionSprite(building, nation, worldTime) {
   const def = BUILDING_TYPES[building.type];
   if (!def) return null;
-  if (building.type === 'farm') {
-    const stage = building.progress > 0.88 ? 2 : building.progress > 0.58 ? 1 : 0;
-    return bdFarmSprite(def, building.side, stage);
-  }
+
 
   const nat = NATIONS[nation] || NATIONS.england;
   const variant = bdVisualVariant(building, nation);
@@ -8340,57 +8079,6 @@ function bdDrawRepairOverlay(building, worldTime, ground, visualScale) {
   ctx.restore();
 }
 
-function bdDrawFarmFoundation(g, building, sprite) {
-  const p = bdClamp(building.progress, 0, 1);
-  const w = building.w, h = building.h;
-  const hw = w * 0.5, hh = h * 0.5;
-  const worked = bdClamp((p - 0.04) / 0.90, 0, 1);
-
-  if (sprite && worked > 0) {
-    const left = -hw - 12;
-    const right = hw + 12;
-    g.save();
-    g.beginPath();
-    g.rect(left, sprite.y, (right - left) * worked, sprite.h);
-    g.clip();
-    g.globalAlpha = 0.88 + worked * 0.12;
-    g.drawImage(sprite.c, sprite.x, sprite.y, sprite.w, sprite.h);
-    g.restore();
-  }
-
-  // Survey stakes, taut cord, a staged rail stack and a plough trace describe
-  // field construction without erecting the house-like scaffold farms used to
-  // inherit from every other building.
-  const T = bdRamp(BMAT.TIMBER);
-  const cord = bdRgba(BT.STRAW_LIGHT, 0.72);
-  const stakes = [
-    [-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh],
-  ];
-  for (const [x, y] of stakes) bdBeam(g, T, x, y + 3, x, y - 6, 1.45, { cap: 'butt' });
-  g.save();
-  g.strokeStyle = cord;
-  g.lineWidth = 0.65;
-  g.setLineDash([3, 2]);
-  g.strokeRect(-hw, -hh - 4, w, h + 4);
-  g.restore();
-
-  const railY = hh + 8;
-  const rails = Math.max(1, Math.round((1 - p) * 5));
-  for (let i = 0; i < rails; i++) {
-    bdBeam(g, T, hw * 0.15 - i * 1.2, railY - i * 2.5,
-      hw * 0.80 - i * 0.8, railY - i * 3.0, 2.0, { cap: 'butt' });
-  }
-  if (worked > 0.08 && worked < 0.98) {
-    const x = -hw + w * worked;
-    const I = bdRamp(BMAT.IRON);
-    bdBeam(g, T, x - 7, hh * 0.48, x + 3, hh * 0.28, 1.6, { cap: 'butt' });
-    bdPoly(g, [x + 1, hh * 0.23, x + 9, hh * 0.28, x + 7, hh * 0.35, x - 1, hh * 0.30],
-      I, { litW: 0.5, edge: true });
-  }
-
-  bdBanner(g, -hw + 5, -hh + 6, 20, building.side,
-    { w: 12, h: 9, dir: building.side === 0 ? 1 : -1 });
-}
 
 function bdDrawFortificationFoundation(g, building, world) {
   const def = BUILDING_TYPES[building.type];
@@ -8488,7 +8176,7 @@ function bdDrawFortificationFoundation(g, building, world) {
   }
 }
 
-function drawFoundation(building, nation, worldTime, world) {
+function drawFoundation(building, nation, worldTime, world, fieldMill = null) {
   const w = building.w, h = building.h;
   const p = Math.max(0, Math.min(1, building.progress));
   const hw = w * 0.44, hh = h * 0.40;
@@ -8514,12 +8202,11 @@ function drawFoundation(building, nation, worldTime, world) {
     bdDrawFortificationFoundation(g, building, world);
     return;
   }
-  const sprite = bdConstructionSprite(building, nation, worldTime);
-
   if (building.type === 'farm') {
-    bdDrawFarmFoundation(g, building, sprite);
+    drawFieldConstruction(g, building, fieldMill, camera.rotation || 0);
     return;
   }
+  const sprite = bdConstructionSprite(building, nation, worldTime);
 
   const artSpec = getArchitectureProductionArtSpec(nation);
   const constructionArt = artSpec ? getProductionArt(artSpec.construction) : null;
@@ -8659,32 +8346,15 @@ function drawFoundation(building, nation, worldTime, world) {
     { w: 11, h: 8, dir: building.side === 0 ? -1 : 1 });
 }
 
-function bdFarmStage(building) {
-  const def = BUILDING_TYPES.farm;
-  const maxAmount = Math.max(1, def.amount || 1);
-  // NOTE: createBuilding() in economy.js sets `amount` but NOT `maxAmount` on
-  // buildings — only resource nodes carry maxAmount. Verified in source; the
-  // ceiling has to come from BUILDING_TYPES.
-  const frac = Math.max(0, Math.min(1, (building.amount || 0) / maxAmount));
-  return frac > 0.66 ? 3 : frac > 0.33 ? 2 : frac > 0.04 ? 1 : 0;
+function drawFarm(building, mill = null) {
+  drawFieldSoil(ctx, building, mill);
 }
 
-/** FARMS — one blit of the parcel at its current crop stage. */
-function drawFarm(building) {
-  const def = BUILDING_TYPES.farm;
-  const stage = bdFarmStage(building);
-  const s = bdFarmSprite(def, building.side, stage);
-  if (s) ctx.drawImage(s.c, s.x, s.y, s.w, s.h);
-}
-
-/** Near crop rows are redrawn after units so farmers stand within the wheat. */
-function drawFarmForeground(building) {
+function drawFarmForeground(building, band = null) {
   if (!building?.alive || !building.complete || building.type !== 'farm') return;
-  const def = BUILDING_TYPES.farm;
-  const sprite = bdFarmForegroundSprite(def, building.side, bdFarmStage(building));
-  if (!sprite) return;
-  ctx.drawImage(sprite.c, building.x + sprite.x, building.y + sprite.y,
-    sprite.w, sprite.h);
+  const rotation = camera.rotation || 0;
+  if (band) drawFieldBand(ctx, building, band, rotation);
+  else for (const layer of getFieldCropBands(building, rotation)) drawFieldBand(ctx, building, layer, rotation);
 }
 
 /** COMPLETED BUILDINGS — one blit, plus the two live overlays. */
@@ -8787,9 +8457,9 @@ function bdDrawWavingBritishFlag(g, worldTime, socket) {
 
 const visibleRampartStamps = new WeakMap();
 
-function drawCompleteBuilding(building, nation, worldTime, world = null) {
+function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMill = null) {
   const def = BUILDING_TYPES[building.type];
-  if (building.type === 'farm') { drawFarm(building); return; }
+  if (building.type === 'farm') { drawFarm(building, fieldMill); return; }
 
   const hpFraction = building.hp / Math.max(1, building.maxHp);
   const damageStage = hpFraction < 0.30 ? 2 : hpFraction < 0.66 ? 1 : 0;
@@ -8995,7 +8665,7 @@ function bdBarColour(table, frac) {
  * The per-building entry point. One blit for the piece, plus selection and
  * health, both in the reserved UI hue family.
  */
-function drawBuilding(building, world) {
+function drawBuilding(building, world, fieldMill = null) {
   ctx.save();
   ctx.translate(building.x, building.y);
   const nation = building.nation || world.sides[building.side].nation;
@@ -9043,8 +8713,8 @@ function drawBuilding(building, world) {
   const visualGroundY = bdVisualGroundY(building);
   ctx.save();
   bdApplyBuildingArtTransform(ctx, building, nation, presentation, camera.rotation);
-  if (building.complete) drawCompleteBuilding(building, nation, world.time, world);
-  else drawFoundation(building, nation, world.time, world);
+  if (building.complete) drawCompleteBuilding(building, nation, world.time, world, fieldMill);
+  else drawFoundation(building, nation, world.time, world, fieldMill);
   if (building.complete) bdDrawRepairOverlay(building, world.time, ground, visualScale);
   ctx.restore();
 
