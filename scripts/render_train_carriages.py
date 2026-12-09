@@ -157,6 +157,16 @@ def chassis(length, span, tender=False):
             wire((9, y, 3.66), (22, y, 7.4), 0.25, "797366")
 
 
+def livery_panel(role, half_length, across, bottom, top):
+    # The artwork replaces the exterior skin. Bogies, roof and gangways retain
+    # their own geometry and occlude the panel naturally on end-on views.
+    for side in (-1, 1):
+        left, right = -side * half_length, side * half_length
+        y = side * across
+        face([(left, y, top), (right, y, top), (right, y, bottom),
+              (left, y, bottom)], "ffffff", role)
+
+
 def coach():
     chassis(67.8, 23.5)
     bufferbeam(33.55, 36.5, 17)
@@ -232,6 +242,7 @@ def coach():
         for x in [-27.5, 27.5]:
             for dz in [-0.6, 0.6]:
                 box(x, side * 10.52, 13.22 + dz, 1.55, 0.15, 0.20, "deb370")
+    livery_panel("coach_livery", 32.93, 10.78, 8.9, 24.0)
     # Coach ends and accordion gangways.
     for side in (-1, 1):
         for h, w, z in [("662631", 18.9, 16.4), ("312e2c", 8, 16.5)]:
@@ -255,9 +266,7 @@ def coach():
         t = i * pi / 20
         roofprofile.append((10.56 * cos(t), 24.0 + 4.95 * sin(t)))
     for (y, z), (Y, Z) in itertools.pairwise(roofprofile):
-        face(
-            [(-33.7, y, z), (33.7, y, z), (33.7, Y, Z), (-33.7, Y, Z)], "414648", "roof"
-        )
+        face([(-33.7,y,z), (33.7,y,z), (33.7,Y,Z), (-33.7,Y,Z)], "414648", "roof")
     for end in (-33.7, 33.7):
         face([(end, y, z) for y, z in roofprofile], "4a4e4e", "roof")
     for x in [-28, -18.8, -9.4, 0, 9.4, 18.8, 28]:
@@ -300,6 +309,7 @@ def tender():
             (0, side * 10.35, 16.0), (0, side * 10.43, 16.0), 1.0, "9a3d38", "paint", 12
         )
         box(0, side * 8.92, 22.0, 45.5, 1.25, 0.5, "434441", "metal")
+    livery_panel("tender_livery", 22.05, 10.50, 9.55, 21.85)
     for end in [-1, 1]:
         box(end * 22.1, 0, 15.6, 0.85, 18.6, 12.3, "7f2932")
         for y in [-7.4, 7.4]:
@@ -369,7 +379,7 @@ def render(source, idx, samples):
         "sensor": sensor,
         "fill": {
             "type": "constant",
-            "radiance": {"type": "rgb", "value": [0.58, 0.64, 0.73]},
+            "radiance": {"type": "rgb", "value": [0.26, 0.31, 0.40]},
         },
         "key": {
             "type": "directional",
@@ -394,6 +404,7 @@ def render(source, idx, samples):
                 "roof": 0.017,
                 "coal": 0.006,
                 "cloth": 0.015,
+                "coach_livery": 0.015, "tender_livery": 0.025,
                 "paint": 0.08,
             }[name],
             "base": {"type": "diffuse", "reflectance": attr},
@@ -406,15 +417,27 @@ def render(source, idx, samples):
                     "roof": 0.51,
                     "coal": 0.46,
                     "cloth": 0.63,
+                    "coach_livery": 0.35, "tender_livery": 0.35,
                     "paint": 0.29,
                 }[name],
             },
         }
+        livery = name.endswith("_livery")
+        textured = livery or name in ("roof", "coal")
+        if textured:
+            path = Path(__file__).with_name("railway-materials") / (name.split("_")[0] + ".jpg")
+            material["base"]["reflectance"] = {"type": "bitmap", "filename": str(path), "wrap_mode": "clamp"}
         # Both sides are visible on the deliberately thin rolled steel and glazing.
         props["bsdf"] = mi.load_dict({"type": "twosided", "bsdf": material})
-        m = mi.Mesh(name, len(v), len(faces), props)
+        m = mi.Mesh(name, len(v), len(faces), props, has_vertex_texcoords=textured)
         q = mi.traverse(m)
         q["vertex_positions"] = (v @ proj.T).flatten()
+        if livery:
+            q["vertex_texcoords"] = np.tile([0, 0, 1, 0, 1, 1, 0, 1], len(v) // 4)
+        elif name == "roof":
+            q["vertex_texcoords"] = np.column_stack(((v[:,0] + 33.7) / 67.4, (v[:,1] + 10.56) / 21.12)).flatten()
+        elif name == "coal":
+            q["vertex_texcoords"] = np.column_stack(((v[:,0] + 11.1) / 33.3, (v[:,1] + 9.5) / 19)).flatten()
         q["faces"] = faces.flatten()
         q.update()
         m.add_attribute("vertex_color", 3, colors.flatten())

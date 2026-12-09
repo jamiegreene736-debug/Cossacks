@@ -6,20 +6,24 @@ from pathlib import Path
 import argparse
 import tempfile
 
+import drjit as dr
 import mitsuba as mi
 import numpy as np
 from PIL import Image
 
 mi.set_variant("scalar_rgb")
+dr.set_thread_count(5)
 T = mi.ScalarTransform4f
 ROOT = Path(__file__).resolve().parents[1]
 MATERIALS = {
     # sRGB paint, metallic, microsurface roughness
-    "wine": ("a32436", 0.35, 0.23),
+    "wine": ("92201c", 0.20, 0.30),
+    "boiler": ("92201c", 0.12, 0.32),
+    "headboard": ("731d19", 0.1, 0.34),
     "shade": ("631a24", 0.38, 0.30),
     "board": ("32383c", 0.64, 0.30),
-    "black": ("25292a", 0.57, 0.29),
-    "roof": ("33383b", 0.44, 0.32),
+    "black": ("171b1b", 0.44, 0.36),
+    "roof": ("242728", 0.24, 0.47),
     "iron": ("494b4a", 0.77, 0.27),
     "steel": ("8c9293", 0.81, 0.19),
     "brass": ("d1a25a", 0.74, 0.22),
@@ -166,7 +170,7 @@ def build():
             shaft("brass", "x", (x, s * 7.9, 18.9), -0.28, 0.28, 0.48)
     # Tapered enamel boiler with lining, smokebox, dished front door and dart.
     lathe(
-        "wine",
+        "boiler",
         "x",
         (0, 0, 22.6),
         [(-29, 0), (-29, 9.25), (-20, 9.25), (-11, 8.8), (9, 8.35), (24, 7.85), (26, 7.85), (26, 0)],
@@ -223,6 +227,17 @@ def build():
                         x = -9.25 + j * 1.85 + col * 0.4 if s < 0 else 1.0 - j * 1.85 - col * 0.4
                         z = 22.78 - row * 0.285
                         box("brass", x, x + 0.30, *sorted((y + s * 0.37, y + s * 0.41)), z, z + 0.24)
+    # Raised destination headboard bridges the smokebox door below the chimney.
+    # Its curved crown and brass rim read even when the lettering is sub-pixel.
+    for i in range(20):
+        y0, y1 = -7.8 + i * .78, -7.8 + (i + 1) * .78
+        arch = lambda y: 32.7 - .031 * y * y
+        for material, x, bottom, top in (("brass", 44.9, -1.90, 1.90),
+                                         ("headboard", 45.0, -1.63, 1.63)):
+            quad(material, (x,y0,arch(y0)+bottom), (x,y1,arch(y1)+bottom),
+                 (x,y1,arch(y1)+top), (x,y0,arch(y0)+top))
+    for y in (-4, 4):
+        tube("iron", (42.6,y,27.1), (44.8,y,31), .38)
     # Bell-mouthed copper-capped chimney, dome, whistle and paired safety valves.
     lathe(
         "black",
@@ -351,7 +366,7 @@ def build():
     lathe("black", "z", (46.1, 0, 0), [(26.95, 2.05), (27.4, 1.95), (28.15, 0.8), (28.2, 0)], 20)
 
 
-def write_mesh(path, verts, faces):
+def write_mesh(path, verts, faces, material):
     # Planar UVs on each sheet of metal keep weathering fixed to the engine.
     arr = np.asarray(verts, dtype=np.float32)
     quads = arr.reshape((-1, 4, 3))
@@ -361,6 +376,17 @@ def write_mesh(path, verts, faces):
     for axis, axes in enumerate(((1, 2), (0, 2), (0, 1))):
         selected = face_axis == axis
         uv[selected] = quads[selected][:, :, list(axes)] / 28
+    if material == "boiler":
+        # Both sides meet at the crown. The handrail sits below the highlight.
+        uv[:, :, 0] = (quads[:, :, 0] + 29) / 55
+        uv[:, :, 1] = np.arctan2(abs(quads[:, :, 1]), quads[:, :, 2] - 22.6) / pi
+    elif material == "roof":
+        uv[:, :, 0] = (quads[:, :, 0] + 46.5) / 23.8
+        uv[:, :, 1] = (quads[:, :, 1] + 11.5) / 23
+    elif material == "headboard":
+        y = quads[:, :, 1]
+        uv[:, :, 0] = (y + 7.8) / 15.6
+        uv[:, :, 1] = .5 - (quads[:, :, 2] - (32.7 - .031 * y * y)) / 3.26
     vertex_data = np.column_stack((arr, uv.reshape((-1, 2))))
     with open(path, "wb") as f:
         header = f"ply\nformat binary_little_endian 1.0\nelement vertex {len(arr)}\nproperty float x\nproperty float y\nproperty float z\nproperty float s\nproperty float t\nelement face {len(faces)}\nproperty list uchar int vertex_indices\nend_header\n"
@@ -400,9 +426,9 @@ def sky():
     az = (lon + 0.5) * 2 * pi / w
     up = np.maximum(np.sin(elev), 0)[..., None]
     rgb = np.where(
-        (elev > 0)[..., None], np.array([0.91, 1, 1.12]) * (0.77 + 0.35 * up), np.array([0.25, 0.23, 0.19])
+        (elev > 0)[..., None], np.array([0.91, 1, 1.12]) * (0.37 + 0.42 * up), np.array([0.10, 0.095, 0.08])
     )
-    for direction, height, spread, gain in [(2.2, 0.58, 0.27, 3.6), (4.9, 0.32, 0.45, 0.65)]:
+    for direction, height, spread, gain in [(2.2, 0.58, 0.19, 2.0), (4.9, 0.32, 0.45, 0.65)]:
         angular = np.arccos(
             np.clip(np.sin(elev) * sin(height) + np.cos(elev) * cos(height) * np.cos(az - direction), -1, 1)
         )
@@ -418,7 +444,7 @@ def render(destination, preview, frame_count, samples):
             if not vertices[mat]:
                 continue
             path = Path(scratch) / f"{mat}.ply"
-            write_mesh(path, vertices[mat], triangles[mat])
+            write_mesh(path, vertices[mat], triangles[mat], mat)
             rgb = np.array([int(value[i : i + 2], 16) / 255 for i in (0, 2, 4)])
             linear = np.where(rgb > 0.04045, ((rgb + 0.055) / 1.055) ** 2.4, rgb / 12.92)
             paint = (
@@ -426,10 +452,14 @@ def render(destination, preview, frame_count, samples):
                 if mat in ("wine", "shade", "roof", "black", "board", "iron")
                 else {"type": "rgb", "value": linear.tolist()}
             )
+            if mat in ("boiler", "headboard", "roof"):
+                paint = {"type": "bitmap", "filename": str(ROOT / "scripts/railway-materials" / (mat + ".jpg")),
+                         "wrap_mode": "clamp"}
             params[mat] = {
                 "type": "ply",
                 "filename": str(path),
                 "face_normals": True,
+                "flip_tex_coords": False,
                 "bsdf": {"type": "principled", "base_color": paint, "metallic": metal, "roughness": rough},
             }
         camera = T.look_at(origin=[0, -150, 166], target=[0, 0, 16], up=[0, 0, 1]) @ T.scale([66, 66, 66])

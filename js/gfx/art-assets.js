@@ -255,6 +255,8 @@ const ART_URLS = Object.freeze({
   englishWomanVillager: new URL('../../assets/units/english-woman-villager.webp', import.meta.url).href,
   ottomanWomanVillager: new URL('../../assets/units/ottoman-woman-villager.webp', import.meta.url).href,
   womanVillagerCannon: new URL('../../assets/units/woman-villager-cannon.webp', import.meta.url).href,
+  hogsmeadePlatform: new URL('../../assets/railway/hogsmeade-platform.webp', import.meta.url).href,
+  hogsmeadeMasonry: new URL('../../assets/railway/hogsmeade-masonry.webp', import.meta.url).href,
   hogwartsLocomotive: new URL('../../assets/railway/hogwarts-locomotive.webp', import.meta.url).href,
   hogwartsPassengerCoach: new URL('../../assets/railway/passenger-coach.webp', import.meta.url).href,
   hogwartsCoalTender: new URL('../../assets/railway/coal-tender.webp', import.meta.url).href,
