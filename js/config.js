@@ -558,7 +558,7 @@ export const BUILDING_TYPES = {
   },
   wall_stairs: {
     label: 'Stone Staircase',
-    description: 'Steps for musketeers and polearm guards to reach the battlements.',
+    description: 'Villagers and foot soldiers can climb these steps to walk along connected walls and gates.',
     w: WALL_STAIR_GEOMETRY.width, h: WALL_STAIR_GEOMETRY.run, radius: 37, visualScale: 1.05, hp: 760, buildTime: 9,
     cost: { wood: 15, stone: 55 }, wallAttachment: true, hotkey: 'X',
     wallModule: 'ramp',

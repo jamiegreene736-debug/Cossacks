@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { issuePrimaryUnitCommand } from '../js/input.js';
+import { pointBlocksGround } from '../js/navigation.js';
 import { Commander } from '../js/ai.js';
-import { createBuilding } from '../js/economy.js';
+import { assignBuilders, createBuilding } from '../js/economy.js';
 import { applyAttackOrder, applyMoveOrder, haltOrder } from '../js/formations.js';
 import {
   assignInfantryToWall, resolveWallStairAttachment, wallSlot, wallStairPoint,
@@ -172,4 +174,51 @@ test('two marching files occupy separate stair treads and separate lanes on the 
   }
   assert.equal(crossed.size, 2);
   assert.ok(Math.abs(crossed.get(guard.id) - crossed.get(other.id)) >= 10);
+});
+
+test('a builder can leave the finished masonry, climb, cross the gate and descend for work', () => {
+  const { world, first, last, stair } = fort();
+  world.units = [];
+  first.complete = false;
+  first.progress = 0;
+  const worker = spawnUnit(world, 0, 'villager', first.x, first.y - stair.stairSide);
+  assert.ok(assignBuilders(world, [worker], first));
+  for (let i = 0; i < 300 && !first.complete; i++) step(world, 1 / 30);
+  assert.ok(first.complete);
+  assert.equal(pointBlocksGround(world, worker.x, worker.y, worker.radius + 2), false);
+
+  const clickDeck = wall => {
+    const slot = wallSlot(wall, 4);
+    return issuePrimaryUnitCommand(world, [worker], slot.x, slot.y - slot.elevation);
+  };
+  assert.ok(clickDeck(first));
+  assert.equal(worker.wallOrder?.stairId, stair.id);
+  assert.equal(worker.job, null);
+  marchUntil(world, worker, () => worker.wallElevation > 0 && worker.wallElevation < 40);
+  marchUntil(world, worker, () => worker.wallMount?.wallId === first.id);
+  assert.ok(clickDeck(last));
+  marchUntil(world, worker, () => worker.wallElevation > 40);
+  marchUntil(world, worker, () => worker.wallMount?.wallId === last.id);
+
+  const site = createBuilding(0, 'house', last.x, last.y + stair.stairSide * 180, false);
+  world.buildings.push(site);
+  const initialProgress = site.progress;
+  assert.ok(assignBuilders(world, [worker], site));
+  marchUntil(world, worker, () => Boolean(worker.wallTravel?.descending));
+  marchUntil(world, worker, () => !worker.wallTravel);
+  assert.equal(worker.wallElevation, 0);
+  assert.equal(site.progress, initialProgress);
+  marchUntil(world, worker, () => site.complete);
+});
+
+test('a villager keeps their work order when the wall has no completed staircase', () => {
+  const { world, first, foot, stair } = fort();
+  stair.complete = false;
+  const worker = spawnUnit(world, 0, 'woman_villager', foot.x, foot.y);
+  assignBuilders(world, [worker], stair);
+  const job = worker.job;
+  const result = assignInfantryToWall(world, [worker], first);
+  assert.equal(result.assigned, 0);
+  assert.match(result.message, /complete a Stone Staircase/);
+  assert.equal(worker.job, job);
 });

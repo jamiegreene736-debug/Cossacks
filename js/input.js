@@ -681,6 +681,8 @@ function hoverableWorkerTargetAt(screenX, screenY) {
   if (!world || placement || workers.length === 0) return null;
   const point = screenToWorld(screenX, screenY);
   if (elevatedUnitAt(world, point.x, point.y)) return null;
+  const surface = visibleWallAt(world, point.x, point.y, controlledSide);
+  if (surface) return isRepairableBuilding(surface, workers[0].side) ? surface : null;
   const construction = findEntityAt(world, point.x, point.y, controlledSide);
   if (construction?.entityKind === 'building' && !construction.complete) return construction;
   if (isRepairableBuilding(construction, workers[0].side)) return construction;

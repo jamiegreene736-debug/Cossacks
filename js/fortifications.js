@@ -406,7 +406,7 @@ function freeWallPosition(candidate, occupied, previousKey) {
 }
 
 export function canOccupyWall(unit) {
-  return unit.type === 'musk' || unit.type === 'pike' || unit.type === 'captain_spaulding'
+  return unit.type === 'villager' || unit.type === 'musk' || unit.type === 'pike' || unit.type === 'captain_spaulding'
     || (getTrainableUnitTypes(unit.nation, 'barracks').includes(unit.type)
       && !getTrainableUnitTypes(unit.nation, 'stable').includes(unit.type));
 }
@@ -514,16 +514,20 @@ export function assignInfantryToWall(world, units, target, point = null) {
     unit.orderY = access.approach.y;
     unit.orderTarget = null;
     unit.target = null;
+    if (unit.type === 'villager') {
+      unit.job = null;
+      unit.workAction = null;
+    }
     unit.state = 'move';
     assigned++;
   }
   const capacity = !assigned && !stairs.length ? 0
     : assigned + slots.filter(slot => freeWallPosition(slot, occupied)).length;
-  const message = assigned ? `${assigned} soldier${assigned === 1 ? '' : 's'} ordered to the wall walk.`
+  const message = assigned ? `${assigned} unit${assigned === 1 ? '' : 's'} ordered to the wall walk.`
     : !stairs.length ? 'Build and complete a Stone Staircase on this wall first.'
-    : unreachable ? 'The soldiers cannot reach a staircase on this wall.'
-    : !eligible.length ? 'Select foot soldiers to occupy the wall.'
-    : 'That wall walk has no open firing positions.';
+    : unreachable ? 'The selected units cannot reach a staircase on this wall.'
+    : !eligible.length ? 'Select villagers or foot soldiers to use the wall walk.'
+    : 'That wall walk has no open positions.';
   return { assigned, capacity, message };
 }
 
@@ -960,7 +964,10 @@ export function resolveUnitFortificationCollision(unit, fortifications, worldTim
   let resolved = false;
   for (const wall of fortifications) {
     if (!wall.alive || !(wall.complete || (isWallSegmentType(wall.type) && wall.progress >= 0.24))) continue;
-    const frames = solidFrames(wall, unit.radius + 1.5, worldTime);
+    // A builder can be inside a foundation when it becomes solid. Leave the
+    // unit just beyond the route planner's inclusive two-unit clearance.
+    const clearance = unit.radius + 2.05;
+    const frames = solidFrames(wall, clearance, worldTime);
     for (const frame of frames) {
       const local = pointLocal(frame, unit.x, unit.y);
       if (Math.abs(local.along) >= frame.halfLength || Math.abs(local.across) >= frame.halfThickness) continue;
@@ -977,7 +984,7 @@ export function resolveUnitFortificationCollision(unit, fortifications, worldTim
     }
     if (wall.type === 'gate') {
       for (const drum of gateGroundDrums(wall, world)) {
-        if (clearDrum(unit, drum, drum.radius + unit.radius + 1.5, frames)) resolved = true;
+        if (clearDrum(unit, drum, drum.radius + clearance, frames)) resolved = true;
       }
     }
   }
