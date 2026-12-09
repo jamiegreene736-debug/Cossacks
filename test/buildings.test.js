@@ -123,7 +123,7 @@ test('themed production silhouettes preserve human-readable architectural propor
     tower: getProductionBuildingVisibleSize('tower', 'hogwarts', 378, 465),
     townCenter: getProductionBuildingVisibleSize('town_center', 'hogwarts', 531, 705),
     stable: getProductionBuildingVisibleSize('stable', 'hogwarts', 380, 451),
-    castle: getProductionBuildingVisibleSize('castle', 'hogwarts', 384, 483),
+    castle: getProductionBuildingVisibleSize('castle', 'hogwarts', 1448, 1086),
   };
   const starwars = {
     house: getProductionBuildingVisibleSize('house', 'starwars', 720, 560),
@@ -152,7 +152,7 @@ test('production buildings enforce role-based human height floors across every f
     ['hogwarts', 'tower', 378, 465],
     ['starwars', 'barracks', 720, 560],
     ['nightmare_circus', 'barracks', 391, 437],
-    ['hogwarts', 'castle', 768, 1024],
+    ['hogwarts', 'castle', 1448, 1086],
     ['nightmare_circus', 'castle', 380, 461],
   ];
 
@@ -246,13 +246,15 @@ test('StarWars source trimming removes authored transparent-canvas scale drift',
   assert.ok(tower.height > 220);
 });
 
-test('Hogwarts castle source trimming preserves the full masonry without empty headroom', () => {
-  const castle = getProductionBuildingVisibleSize('castle', 'hogwarts', 768, 1024);
-
-  assert.deepEqual(castle.sourceRect, { x: 28, y: 482, width: 712, height: 514 });
-  assert.ok(castle.width > 360, 'trimmed castle should keep the same detailed broad silhouette');
-  assert.ok(castle.height < 275, 'transparent source headroom should not push the castle into the HUD');
-  assert.ok(castle.height > castle.minimumDisplayHeight, 'trimmed castle still reads as monumental');
+test('the Hogwarts castle uses its full cutout and meets the lane at its lowest tread', () => {
+  const castle = getProductionBuildingVisibleSize('castle', 'hogwarts', 1448, 1086);
+  const registration = getHogwartsBuildingGroundProfile('castle');
+  assert.deepEqual(castle.sourceRect, { x: 0, y: 0, width: 1448, height: 1086 });
+  assert.ok(castle.width > 360 && castle.height < 280, 'the keep fits the existing village footprint');
+  assert.ok(castle.height > castle.minimumDisplayHeight);
+  const pixelsPerUnit = castle.sourceRect.width / castle.width;
+  assert.equal(Math.round(724 + registration.doorX * pixelsPerUnit), 414);
+  assert.equal(Math.round((registration.doorY - registration.top) * pixelsPerUnit), 1039);
 });
 
 test('Hogwarts mine source trimming removes detached cut-off fragments', () => {

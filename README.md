@@ -98,6 +98,8 @@ does not alter unit combat stats or give the CPU free resources.
 
 [Compare the Hogwarts village and its doorsteps in four camera views](docs/images/hogwarts-village-comparison.jpg) · [Inspect the 24 village building types](docs/images/hogwarts-building-inventory.jpg)
 
+[Compare the redesigned Hogwarts castle and training barracks in-game](docs/images/hogwarts-castle-redesign.jpg)
+
 [Compare the working village, harvest fields, and woodland at gameplay zoom](docs/images/village-landscape-comparison.jpg)
 
 [Compare infantry and cavalry in formation and at inspection zoom](docs/images/regiment-comparison.jpg)

@@ -472,7 +472,9 @@ test('fantasy architecture is backed by substantial high-detail production asset
     const metadata = await stat(assetUrl);
     assert.ok(metadata.size > minimumBytes, `${filename} should retain its source depth`);
     if (filename === 'hogwarts-castle.webp') {
-      assert.deepEqual(webpDimensions(await readFile(assetUrl)), { width: 768, height: 1024 });
+      const castle = await readFile(assetUrl);
+      assert.deepEqual(webpDimensions(castle), { width: 1448, height: 1086 });
+      assert.ok(webpHasAlpha(castle), 'the castle grounds should reveal the local terrain');
     }
     if (filename === 'world-playground.webp') {
       const playground = await readFile(assetUrl);
