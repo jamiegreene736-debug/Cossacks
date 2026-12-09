@@ -47,13 +47,13 @@ function drawLitWindows(ctx, bearing, index, time) {
   const side = Math.cos(bearing);
   const dusk = Math.max(0, Math.sin(time * 0.035 - 1.15));
   if (dusk < 0.12 || Math.abs(side) < 0.35) return;
-  const glass = Math.sign(side) * 10.57;
+  const glass = Math.sign(side) * 10.78;
   ctx.fillStyle = 'rgba(255,194,109,' + dusk * 0.24 + ')';
-  const compartments = index % 2 === 0 ? [-18.9, 0, 18.9] : [-9.45, 9.45];
+  const compartments = index % 2 === 0 ? [-21.6, -4.4, 13.1] : [-13.1, 4.4, 21.6];
   for (const along of compartments) {
     ctx.beginPath();
     // Leave the upper ventilator, wooden mullions and brass sill in shadow.
-    for (const [i, [dx, z]] of [[-3, 17.7], [3, 17.7], [3, 20.9], [-3, 20.9]].entries()) {
+    for (const [i, [dx, z]] of [[-2.8, 15.6], [2.8, 15.6], [2.8, 20.4], [-2.8, 20.4]].entries()) {
       const [x, y] = point(bearing, along + dx, glass, z);
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     }

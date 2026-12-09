@@ -112,7 +112,14 @@ function bakeStationYard(blueprint, flags) {
     contact.addColorStop(1, 'rgba(42,36,29,0)');
     g.fillStyle = contact;
     g.fillRect(-130, -11, 252, 7);
-    for (const x of [-151, -91, -31, 29, 89, 149]) {
+    for (const [left, right] of [[-155, -68], [54, 153]]) {
+      const shade = g.createLinearGradient(0, -5, 0, 19);
+      shade.addColorStop(0, 'rgba(36,36,30,.23)');
+      shade.addColorStop(1, 'rgba(49,48,37,.08)');
+      g.fillStyle = shade;
+      g.fillRect(left + 2, -5, right - left, 24);
+    }
+    for (const x of [-151, -111.5, -72, 58, 103.5, 149]) {
       g.beginPath();
       g.ellipse(x + 1, 17.5, 3.4, 1.5, -0.12, 0, Math.PI * 2);
       g.fillStyle = 'rgba(52,44,33,.28)';

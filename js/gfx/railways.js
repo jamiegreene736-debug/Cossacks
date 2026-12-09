@@ -1,3 +1,5 @@
+import { getProductionArt } from './art-assets.js';
+import { drawStationHall } from './hogsmeade-station.js';
 import { drawStationGround } from './station-ground.js';
 import { drawRailSegment } from './rail-track.js';
 export { drawRailSegment };
@@ -168,51 +170,16 @@ function drawVolumetricFogVolume(ctx, volume, worldTime, profile = mixFogProfile
 
 
 
-function brickWall(ctx, x, y, w, h) {
-  const grad = ctx.createLinearGradient(x, y, x + w, y + h);
-  grad.addColorStop(0, '#7f2b24');
-  grad.addColorStop(0.24, '#b64b38');
-  grad.addColorStop(0.58, '#93342b');
-  grad.addColorStop(1, '#54201c');
-  ctx.fillStyle = grad;
-  ctx.fillRect(x, y, w, h);
-  ctx.strokeStyle = 'rgba(41,17,13,.55)';
-  ctx.lineWidth = 0.75;
-  const course = 6;
-  for (let yy = y + course; yy < y + h; yy += course) line(ctx, x, yy, x + w, yy, ctx.strokeStyle, 0.75);
-  for (let row = 0, yy = y; yy < y + h; row++, yy += course) {
-    const offset = row % 2 ? 9 : 0;
-    for (let xx = x - offset; xx < x + w; xx += 18) {
-      line(ctx, xx, yy, xx, Math.min(y + h, yy + course), 'rgba(48,20,14,.48)', 0.65);
+function drawLamp(ctx, x, y, worldTime, art) {
+  if (art) {
+    const night = nightAmount(worldTime);
+    drawLanternPool(ctx, x, y, 0.35 + night * 0.5);
+    ctx.drawImage(art, 0, 0, 52, 192, x-9.75, y-72, 19.5, 72);
+    if (night > .25) {
+      fillRadial(ctx,x,y-58,1,14,[[0,'rgba(255,216,140,.18)'],[1,'rgba(255,202,120,0)']]);
     }
+    return;
   }
-  ctx.strokeStyle = 'rgba(255,224,180,.24)';
-  ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
-}
-
-function archedWindow(ctx, x, y, w, h) {
-  const glass = ctx.createLinearGradient(x, y, x + w, y + h);
-  glass.addColorStop(0, '#f2ecd0');
-  glass.addColorStop(0.42, '#9bb0a9');
-  glass.addColorStop(1, '#273737');
-  ctx.beginPath();
-  ctx.moveTo(x, y + h);
-  ctx.lineTo(x, y + w * 0.5);
-  ctx.quadraticCurveTo(x + w * 0.5, y - w * 0.18, x + w, y + w * 0.5);
-  ctx.lineTo(x + w, y + h);
-  ctx.closePath();
-  ctx.fillStyle = glass;
-  ctx.fill();
-  ctx.strokeStyle = '#3b3028';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  line(ctx, x + w * 0.5, y + 3, x + w * 0.5, y + h, 'rgba(40,35,30,.72)', 0.75);
-  line(ctx, x + 3, y + h * 0.56, x + w - 3, y + h * 0.56, 'rgba(40,35,30,.72)', 0.75);
-}
-
-
-
-function drawLamp(ctx, x, y, worldTime) {
   line(ctx, x, y, x, y - 64, '#1d2224', 2.1);
   line(ctx, x - 8, y - 43, x + 8, y - 43, '#1d2224', 1.1);
   const glow = 0.68 + Math.sin(worldTime * 2.1 + x) * 0.08;
@@ -224,7 +191,11 @@ function drawLamp(ctx, x, y, worldTime) {
   ctx.globalCompositeOperation = 'source-over';
 }
 
-function drawLuggage(ctx, x, y) {
+function drawLuggage(ctx, x, y, art) {
+  if (art) {
+    ctx.drawImage(art, 54, 0, 128, 139, x-4, y-20, 27, 29);
+    return;
+  }
   roundedRect(ctx, x, y, 15, 11, 2, '#6d3b1e', 'rgba(22,12,6,.65)', 0.8);
   roundedRect(ctx, x + 18, y - 5, 18, 15, 2, '#4d2a19', 'rgba(22,12,6,.65)', 0.8);
   line(ctx, x + 22, y - 5, x + 22, y + 10, 'rgba(230,174,92,.48)', 0.8);
@@ -264,90 +235,42 @@ export function drawHogwartsStation(ctx, station, worldTime = 0, cameraRotation 
   }, worldTime);
   ctx.restore();
 
-  const hall = () => {
-    const xMin = -130, xMax = 121, rear = -51, front = -10, ridge = (rear + front) / 2;
-    const eaves = 48, peak = 65;
-    const y = cos >= 0 ? front : rear;
-    const x = sin >= 0 ? xMax : xMin;
-    const paintWall = (a, b, width, main) => {
-      let start = project(...a), end = project(...b);
-      // A wall that faces away shows its reverse elevation. Keep the local
-      // façade axis left-to-right so letters always read correctly.
-      if (start[0] > end[0]) [start, end] = [end, start];
-      if (end[0] - start[0] < 0.2) return;
-      ctx.save();
-      ctx.transform((end[0] - start[0]) / width, (end[1] - start[1]) / width, 0, 1, ...start);
-      ctx.beginPath();
-      ctx.rect(0, -eaves, width, eaves);
-      ctx.clip();
-      brickWall(ctx, 0, -eaves, width, eaves);
-      ctx.fillStyle = '#c0ac8c';
-      ctx.fillRect(0, -eaves, width, 3);
-      ctx.fillRect(0, -4, width, 4);
-      ctx.fillStyle = '#8b7768';
-      ctx.fillRect(0, -40, width, 1.2);
-      if (main) {
-        for (const u of [14, 45, 77, 156, 188, 220]) archedWindow(ctx, u, -36, 15, 26);
-        roundedRect(ctx, 108, -30, 25, 30, 3, '#3b312a', '#ba9e74', 2);
-        roundedRect(ctx, 81, -48, 92, 13, 1, '#25312b', '#d6b575', 1);
-        ctx.fillStyle = '#f2e5bd';
-        ctx.textAlign = 'center';
-        ctx.font = 'bold 8px Georgia, serif';
-        ctx.fillText('HOGWARTS EXPRESS', 127, -38);
-        roundedRect(ctx, 178, -47, 40, 10, 1, '#632e24', '#bd9d66', 0.8);
-        ctx.font = 'bold 6px Georgia, serif';
-        ctx.fillText('PLAT. 9¾', 198, -40);
-        ellipse(ctx, 143, -22, 6.5, 6.5, '#eee3bd', '#785e35', 1.3);
-        line(ctx, 143, -22, 143, -26.5, '#493e34', 0.85);
-        line(ctx, 143, -22, 146, -20, '#493e34', 0.85);
-      } else {
-        archedWindow(ctx, width / 2 - 8, -36, 16, 25);
-      }
-      ctx.restore();
-    };
-    paintWall([xMin, y], [xMax, y], xMax - xMin, true);
-    paintWall([x, rear], [x, front], front - rear, false);
-    face([[x, rear, eaves], [x, ridge, peak], [x, front, eaves]], '#8c503a', '#594737');
-    const slopes = [rear - 2, front + 2].sort((a, b) => cos * (a - b));
-    for (const edge of slopes) {
-      face([[xMin - 3, edge, eaves], [xMax + 3, edge, eaves],
-        [xMax + 3, ridge, peak], [xMin - 3, ridge, peak]], edge < ridge ? '#424a4a' : '#57605d', '#323c3b');
-      for (let t = 0.18; t < 1; t += 0.19) {
-        const yy = edge + (ridge - edge) * t, zz = eaves + (peak - eaves) * t;
-        stroke([xMin - 3, yy, zz], [xMax + 3, yy, zz], '#707571', 0.6);
-        const gap = Math.min(0.19, 1 - t);
-        ctx.beginPath();
-        for (let x = xMin + Math.round(t * 10) % 2 * 4; x < xMax; x += 9) {
-          ctx.moveTo(...project(x, yy, zz));
-          ctx.lineTo(...project(x, yy + (ridge - edge) * gap, zz + (peak - eaves) * gap));
-        }
-        ctx.strokeStyle = 'rgba(30,40,38,.35)';
-        ctx.lineWidth = 0.65;
-        ctx.stroke();
-      }
-    }
-    stroke([xMin - 4, ridge, peak], [xMax + 4, ridge, peak], '#938477', 2);
-    for (const cx of [-97, 86]) {
-      const end = cx + (sin >= 0 ? 5 : -5);
-      const side = ridge + (cos >= 0 ? 4 : -4);
-      face([[cx - 5, side, 60], [cx + 5, side, 60], [cx + 5, side, 79], [cx - 5, side, 79]], '#8c5446');
-      face([[end, ridge - 4, 60], [end, ridge + 4, 60], [end, ridge + 4, 79], [end, ridge - 4, 79]], '#694436');
-      face([[cx - 6, ridge - 5, 79], [cx + 6, ridge - 5, 79], [cx + 6, ridge + 5, 79], [cx - 6, ridge + 5, 79]], '#a08062', '#654d3e');
-      face([[cx - 3, ridge - 2, 79], [cx + 3, ridge - 2, 79], [cx + 3, ridge + 2, 79], [cx - 3, ridge + 2, 79]], '#413b35');
-    }
-  };
+  const hall = () => drawStationHall(ctx, angle, project);
 
+  const art = getProductionArt('hogsmeadePlatform');
   const canopy = () => {
-    for (const x of [-151, -91, -31, 29, 89, 149]) {
-      stroke([x, 17], [x, 17, 32], '#313b37', 2.7);
-      stroke([x, 17, 22], [x + 8, 17, 32], '#424d46', 1.5);
+    for (const x of [-118, 97]) {
+      const [px, py] = project(x, 17);
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.scale(0.6, 0.6);
+      drawLuggage(ctx, 0, -8, art);
+      ctx.restore();
     }
-    face([[-159, -9, 38], [157, -9, 38], [157, 18, 32], [-159, 18, 32]], '#4b5c59', '#283a36');
-    for (let x = -150; x < 157; x += 9) {
-      stroke([x, -9, 38], [x, 18, 32], '#70807b', 0.65);
+    // A short glazed shelter at each end leaves the entrance and clock visible.
+    for (const [left, right] of [[-155,-68],[54,153]]) {
+      for (const x of [left+4,(left+right)/2,right-4]) {
+        stroke([x,17,0],[x,17,27], '#353c33', 1.8);
+        stroke([x-.4,16.8,1],[x-.4,16.8,26], '#89937c', .55);
+        for (const dx of [-5,5]) stroke([x,17,18.5],[x+dx,17,26], '#475145', 1.05);
+      }
+      const from = project(left,-10,34), to = project(right,18,27);
+      const glass = ctx.createLinearGradient(...from, ...to);
+      glass.addColorStop(0, 'rgba(61,85,81,.82)');
+      glass.addColorStop(.42, 'rgba(153,169,157,.60)');
+      glass.addColorStop(.55, 'rgba(100,126,120,.68)');
+      glass.addColorStop(1, 'rgba(65,88,82,.80)');
+      face([[left,-10,34],[right,-10,34],[right,18,27],[left,18,27]],
+        glass, '#343d38');
+      for (let x=left+1; x<right; x+=7.6) {
+        stroke([x,-10,34],[x,18,27], '#39483f', .8);
+        stroke([x+.7,-10,34],[x+.7,18,27], '#bdc4ab', .53);
+      }
+      for (let x=left; x+3<right; x+=3) {
+        face([[x,18,27],[x+3,18,27],[x+1.5,18,24.7]], '#c4ba9c');
+      }
+      stroke([left,18,27],[right,18,27], '#334335', 1.4);
     }
-    face([[-159, 18, 32], [157, 18, 32], [157, 18, 29], [-159, 18, 29]], '#354841');
-    stroke([-159, 18, 32], [157, 18, 32], '#b4ab8c', 1.1);
   };
 
   const lamps = () => {
@@ -356,17 +279,10 @@ export function drawHogwartsStation(ctx, station, worldTime = 0, cameraRotation 
       ctx.save();
       ctx.translate(px, py);
       ctx.scale(0.44, 0.44);
-      drawLamp(ctx, 0, 0, worldTime);
+      drawLamp(ctx, 0, 0, worldTime, art);
       ctx.restore();
     }
-    for (const x of [-118, 97]) {
-      const [px, py] = project(x, 17);
-      ctx.save();
-      ctx.translate(px, py);
-      ctx.scale(0.6, 0.6);
-      drawLuggage(ctx, 0, -8);
-      ctx.restore();
-    }
+
   };
 
   if (cos >= 0) { hall(); canopy(); lamps(); }
