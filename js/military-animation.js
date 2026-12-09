@@ -4,9 +4,23 @@ import {
 
 // Cached military atlases keep locomotion separate from combat presentation.
 // Foot and mounted units use authored six-pose cycles, then return to ready as
-// soon as movement ends. Field guns append four wheel phases to idle/fire.
+// soon as movement ends. Field guns use a full crew stride and a separate stationary cycle.
 
-export const ARTILLERY_ROLL_FRAMES = 4;
+export const ARTILLERY_WALK_FRAMES = 12;
+export const ARTILLERY_IDLE_FRAMES = 8;
+export const ARTILLERY_STRIDE = 24;
+
+// Source columns are ready, fire, twelve marching poses, then the seven
+// remaining idle poses. Column zero is shared with the idle loop.
+export function artilleryPoseFrames() {
+  return [
+    ['idle', 0, null, 0], ['fire', 0, null, 1],
+    ...Array.from({ length: ARTILLERY_WALK_FRAMES }, (_, i) =>
+      ['roll', i / ARTILLERY_WALK_FRAMES, null, i + 2]),
+    ...Array.from({ length: ARTILLERY_IDLE_FRAMES - 1 }, (_, i) =>
+      ['idle', (i + 1) / ARTILLERY_IDLE_FRAMES, null, 2 + ARTILLERY_WALK_FRAMES + i]),
+  ];
+}
 export const MILITARY_WALK_FRAME_COUNT = CHARACTER_WALK_FRAME_COUNT;
 
 const WALK_BOB = Object.freeze({
@@ -26,14 +40,18 @@ function getWalkPhase(unit) {
   return getCharacterGaitPhase(unit) * MILITARY_WALK_FRAME_COUNT;
 }
 
-export function getMilitaryFrame(unit) {
+export function getMilitaryFrame(unit, worldTime = 0) {
   if (unit.unitType === 'starwars_pulse_cannon') return unit.fireT > 0 ? 1 : 0;
   if ((unit.unitType || unit.type) === 'gun') {
-    if (unit.fireT > 0 || !unit.moving) return unit.fireT > 0 ? 1 : 0;
-    // The foreground tyre is about 10 world units in radius with 12 spokes.
-    const distance = unit.gaitDistance ?? ((unit.animT || 0) * 54);
-    const spokePitch = 2 * Math.PI * 10 / 12;
-    return 2 + Math.floor(distance * ARTILLERY_ROLL_FRAMES / spokePitch) % ARTILLERY_ROLL_FRAMES;
+    if (unit.fireT > 0) return 1;
+    if (unit.moving) {
+      const distance = unit.gaitDistance ?? ((unit.animT || 0) * ARTILLERY_STRIDE);
+      const offset = (unit.walkPhaseOffset || 0) / CHARACTER_WALK_FRAME_COUNT;
+      const cycle = distance / ARTILLERY_STRIDE + offset;
+      return 2 + Math.floor((cycle % 1) * ARTILLERY_WALK_FRAMES);
+    }
+    const idlePhase = Math.floor(worldTime * 2.5 + (unit.id || 0) * 0.618) % ARTILLERY_IDLE_FRAMES;
+    return idlePhase ? 1 + ARTILLERY_WALK_FRAMES + idlePhase : 0;
   }
 
   if (unit.moving) {

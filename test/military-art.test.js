@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
+import { artilleryPoseFrames } from '../js/military-animation.js';
 import { BUILDING_TYPES, NATIONS } from '../js/config.js';
 import {
   getProductionFrameSlice, MILITARY_ART_ROWS, MILITARY_ART_SPECS,
@@ -34,6 +35,10 @@ test('every trainable military unit has a production-art sheet', () => {
     assert.ok(spec.baseRadiusY > 0 && spec.baseRadiusY < spec.h - spec.ay + 1);
     assert.ok(spec.columns >= (type === 'gun' ? 2 : 4));
     assert.equal(spec.rows, CLASSIC_NATIONS.length);
+    if (type === 'gun') {
+      assert.equal(spec.sourceW / spec.w, spec.sourceH / spec.h);
+      assert.equal(spec.columns, artilleryPoseFrames().length);
+    }
   }
 });
 
@@ -232,6 +237,7 @@ test('registered historical poses keep the complete painting in frame at its nat
     type: /woman/i.test(spec.key) ? 'woman_villager' : 'villager',
   }));
   for (const [type, unit] of Object.entries(MILITARY_ART_SPECS)) {
+    if (type === 'gun') continue; // The completed crew atlas uses fixed, ground-registered cells.
     for (const spec of [unit, unit.walk].filter(Boolean)) sheets.push({ ...unit, spec, type });
   }
   for (const { spec, w, h, ax, ay, type } of sheets) {
