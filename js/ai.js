@@ -219,8 +219,10 @@ export class Commander {
     };
     const options = plans[type] || [[250, 0]];
     const cursor = this.planCursor[type] || 0;
+    // The prebuilt Star Wars district already occupies the inner planning rings.
+    const searchSites = tc.nation === 'starwars' ? 192 : 96;
     for (let attempt = 0; attempt < 8; attempt++) {
-      const index = (cursor + attempt) % 96;
+      const index = (cursor + attempt) % searchSites;
       const base = options[index % options.length];
       const ring = Math.floor(index / options.length);
       const angle = index * Math.PI * (3 - Math.sqrt(5));
@@ -234,7 +236,7 @@ export class Commander {
       // A resource shortage cannot be solved by trying another tile.
       if (result.message?.startsWith('Need ')) return false;
     }
-    this.planCursor[type] = (cursor + 8) % 96;
+    this.planCursor[type] = (cursor + 8) % searchSites;
     return false;
   }
 
@@ -285,7 +287,7 @@ export class Commander {
         queueUnit(world, building, unitType, count);
       }
       if (tc) {
-        const rally = homeGuardRallyPoint(tc, dir);
+        const rally = homeGuardRallyPoint(tc, dir, { world });
         setRallyPoint(building, rally.x, rally.y);
       }
     }
@@ -312,7 +314,7 @@ export class Commander {
         assignInfantryToWall(world, candidates.slice(0, available), access);
       }
     }
-    return applyHomeGuardFormation(guards.filter(u => !u.wallOrder), tc, sideFrontDirection(world, this.side));
+    return applyHomeGuardFormation(guards.filter(u => !u.wallOrder), tc, sideFrontDirection(world, this.side), { world });
   }
 
   manageArmy() {
@@ -352,7 +354,7 @@ export class Commander {
     for (const unit of wave) this.committed.add(unit.id);
     // Dress the wave at home before the final attack order. The staging delay
     // keeps the settlement guard readable instead of piling troops mid-map.
-    applyHomeGuardFormation(wave, tc, sideFrontDirection(world, this.side));
+    applyHomeGuardFormation(wave, tc, sideFrontDirection(world, this.side), { world });
     for (const unit of wave) {
       unit.deferredAttack = { target: enemyTc, at: world.time + this.profile.stagingDelay };
     }

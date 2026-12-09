@@ -45,8 +45,8 @@ function* rallyOffsets(formation) {
 export function rallyRecruit(world, building, unit, rally) {
   const dx = rally.x - building.x, dy = rally.y - building.y;
   const length = Math.hypot(dx, dy);
-  const fx = length ? dx / length : sideFrontDirection(world, building.side);
-  const fy = length ? dy / length : 0;
+  const fx = rally.fx ?? (length ? dx / length : sideFrontDirection(world, building.side));
+  const fy = rally.fy ?? (length ? dy / length : 0);
   const spacing = formationSpacing([unit]);
   const spot = (file, row) => ({
     x: rally.x - fy * file * spacing.across + fx * row * spacing.depth,
@@ -64,6 +64,7 @@ export function rallyRecruit(world, building, unit, rally) {
   const arrivalFacing = Math.abs(fx) > .1 ? Math.sign(fx) : sideFrontDirection(world, building.side);
   let routeAttempts = 0;
   for (const [file, row] of rallyOffsets(formation)) {
+    if (rally.fx !== undefined && row * spacing.depth < -42) continue;
     const point = spot(file, row);
     if (!openGround(world, point, clearance)) continue;
     // Include a little arrival tolerance so a settled soldier keeps its file.

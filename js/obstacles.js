@@ -17,6 +17,11 @@ function ordinaryStructureFrame(building, padding = 0) {
   const axis = { x: Math.cos(rotation), y: Math.sin(rotation) };
   const normal = { x: -axis.y, y: axis.x };
   const presentation = getBuildingPresentation(building.type, def, building.nation || null);
+  if (presentation?.groundRadius) {
+    const radius = presentation.groundRadius + padding;
+    return { x: building.x, y: building.y, axis: { x: 1, y: 0 }, normal: { x: 0, y: 1 },
+      radius, halfLength: radius, halfThickness: radius };
+  }
   const scale = presentation?.visualScale || Math.max(1, def.visualScale || 1);
   const displayArtWidth = presentation?.displayArtWidth || def.w * scale;
   return {
@@ -80,6 +85,7 @@ function localPoint(frame, x, y) {
 export function pointInsideStructure(building, x, y, clearance = 0) {
   const frame = structureObstacleFrame(building, clearance);
   if (!frame) return false;
+  if (frame.radius) return Math.hypot(x - frame.x, y - frame.y) <= frame.radius;
   const local = localPoint(frame, x, y);
   return Math.abs(local.along) <= frame.halfLength
     && Math.abs(local.across) <= frame.halfThickness;
@@ -88,6 +94,7 @@ export function pointInsideStructure(building, x, y, clearance = 0) {
 export function distanceToStructure(building, x, y) {
   const frame = structureObstacleFrame(building);
   if (!frame) return Infinity;
+  if (frame.radius) return Math.max(0, Math.hypot(x - frame.x, y - frame.y) - frame.radius);
   const local = localPoint(frame, x, y);
   const dx = Math.max(0, Math.abs(local.along) - frame.halfLength);
   const dy = Math.max(0, Math.abs(local.across) - frame.halfThickness);
@@ -100,6 +107,10 @@ export function nearestPointOutsideStructure(building, fromX, fromY, clearance =
   const local = localPoint(frame, fromX, fromY);
   if (Math.abs(local.along) < 1e-6 && Math.abs(local.across) < 1e-6) {
     local.along = (building.id || 0) % 2 ? frame.halfLength : -frame.halfLength;
+  }
+  if (frame.radius) {
+    const scale = (frame.radius + COLLISION_EPSILON) / Math.hypot(local.along, local.across);
+    return { x: frame.x + local.along * scale, y: frame.y + local.across * scale };
   }
   const ratio = Math.max(
     Math.abs(local.along) / frame.halfLength,
@@ -128,6 +139,10 @@ export function segmentIntersectsStructure(
   const end = localPoint(frame, x1, y1);
   const dx = end.along - start.along;
   const dy = end.across - start.across;
+  if (frame.radius) {
+    const t = Math.max(0, Math.min(1, -(start.along * dx + start.across * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(start.along + dx * t, start.across + dy * t) <= frame.radius;
+  }
   let enter = 0;
   let exit = 1;
 
@@ -154,6 +169,8 @@ export function structuresOverlap(first, second, clearance = 0) {
   const left = structureObstacleFrame(first);
   const right = structureObstacleFrame(second);
   if (!left || !right) return false;
+  if (left.radius) return distanceToStructure(second, left.x, left.y) < left.radius + clearance;
+  if (right.radius) return distanceToStructure(first, right.x, right.y) < right.radius + clearance;
   const dx = right.x - left.x;
   const dy = right.y - left.y;
   for (const axis of [left.axis, left.normal, right.axis, right.normal]) {
@@ -191,6 +208,15 @@ export function resolveUnitStructureCollision(unit, buildings) {
     const local = localPoint(frame, unit.x, unit.y);
     if (Math.abs(local.along) > frame.halfLength
       || Math.abs(local.across) > frame.halfThickness) continue;
+
+    if (frame.radius) {
+      if (Math.hypot(local.along, local.across) > frame.radius) continue;
+      const outside = nearestPointOutsideStructure(building, unit.x, unit.y, (unit.radius || 0) + 2);
+      unit.x = outside.x;
+      unit.y = outside.y;
+      collided = true;
+      continue;
+    }
 
     const alongPenetration = frame.halfLength - Math.abs(local.along);
     const acrossPenetration = frame.halfThickness - Math.abs(local.across);
