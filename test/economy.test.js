@@ -889,3 +889,24 @@ test('a rally between obstacles forms a column along the requested direction', (
   assert.ok(world.units.every(unit => unit.formation === 'column' && unit.orderX === x));
   assert.equal(new Set(world.units.map(unit => unit.orderY)).size, 3);
 });
+
+test('an edge barracks rallies in bounds and reuses a slot once its soldier leaves', () => {
+  const world = makeWorld();
+  const barracks = createBuilding(0, 'barracks', WORLD.w - 95, 2100, true);
+  world.buildings.push(barracks);
+  world.resources = [];
+  queueUnit(world, barracks, 'musk', 3, { free: true, trainTime: .01 });
+  stepEconomy(world, .02);
+  const first = world.units[0];
+  const slot = { x: first.orderX, y: first.orderY };
+  assert.ok(first.x <= WORLD.w - 30 && slot.x <= WORLD.w - 30);
+  stepEconomy(world, .02);
+  const second = world.units[1];
+  assert.notDeepEqual([second.orderX, second.orderY], [slot.x, slot.y]);
+  first.orderX = WORLD.w - 700;
+  first.orderY = 2500;
+  stepEconomy(world, .02);
+  const third = world.units[2];
+  assert.deepEqual([third.orderX, third.orderY], [slot.x, slot.y]);
+  assert.equal(first.orderX, WORLD.w - 700);
+});
