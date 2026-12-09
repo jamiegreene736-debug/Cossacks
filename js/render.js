@@ -1490,7 +1490,7 @@ export function draw(
   livingMills.clear();
   for (const building of world.buildings) {
     if (building.alive && building.type === 'mill') livingMills.set(building.id, building);
-    if (building.alive && circleIntersectsBounds(building, visibleWorld, 190)) {
+    if (building.alive && circleIntersectsBounds(building, visibleWorld, building.type === 'castle' ? 300 : 190)) {
       visibleBuildings.push(building);
     }
   }
@@ -1563,7 +1563,7 @@ export function draw(
     }
   }
   for (const destruction of world.destructions || []) {
-    if (circleIntersectsBounds(destruction, visibleWorld, 190)) {
+    if (circleIntersectsBounds(destruction, visibleWorld, destruction.type === 'castle' ? 300 : 190)) {
       queueSceneItem('collapse', destruction, depthAt(destruction.x, destruction.y));
     }
   }

@@ -62,6 +62,11 @@ let terrainField = null;        // Float32Array material field, WORLD/4
 let terrainFieldW = 0, terrainFieldH = 0, terrainFieldStep = 4;
 let terrainFeatures = null;     // { road, stream, parcels, hedges, trees, ford }
 let visibleTreeIndex = null;
+let pathSceneryIndex = null;
+
+export function visitPathScenery(bounds, callback) {
+  pathSceneryIndex?.(bounds, callback);
+}
 
 // ---------------------------------------------------------------------------
 //  Lighting model — ONE sun for the entire game. Nothing invents its own.
@@ -2928,7 +2933,7 @@ function placeWoods(g, road, stream, parcels) {
   return trees;
 }
 
-function placeUndergrowth(g, road, stream, trees, parcels) {
+function placeUndergrowth(g, road, stream, trees, parcels, pathObjects) {
   const shrubs = [];
   const items = [];
   const productionVegetation = countryShrubArt();
@@ -2984,6 +2989,9 @@ function placeUndergrowth(g, road, stream, trees, parcels) {
 
   items.sort(function (a, b) { return a.y - b.y; });
   for (const it of items) {
+    if (it.k === 'rock' || it.k === 'deadwood') {
+      pathObjects.push({ x: it.x, y: it.y, reach: it.r * (it.k === 'deadwood' ? 1.4 : 1) });
+    }
     if (it.k === 'deadwood' && productionAccents) {
       contactShadow(g, it.x, it.y, it.r * 1.45, it.r * 0.55, 0.72);
       drawCountryVegetation(
@@ -3256,9 +3264,12 @@ function buildTerrain() {
 
   // ---- L9  TREES, BUSHES, ROCKS, SCRUB ------------------------------------
   const trees = placeWoods(g, road, stream, parcels);
-  const shrubs = placeUndergrowth(g, road, stream, trees, parcels);
+  const pathObjects = [];
+  const shrubs = placeUndergrowth(g, road, stream, trees, parcels, pathObjects);
   const scenery = trees.concat(shrubs);
   visibleTreeIndex = createTerrainTreeIndex(scenery);
+  for (const prop of scenery) pathObjects.push({ x: prop.x, y: prop.y, reach: prop.r });
+  pathSceneryIndex = createTerrainTreeIndex(pathObjects);
 
   // ---- L10 TABLE-EDGE FALLOFF ---------------------------------------------
   paintEdgeFalloff(g);

@@ -1,9 +1,11 @@
 // Cart traffic wears the meadow between a mill door and each field entrance.
+import { getPathObjects } from './path-objects.js';
+import { visitPathScenery } from './terrain.js';
 import { TRACK_TYPE } from '../railways.js';
 import { getProductionArt } from './art-assets.js';
 import { fieldAccessPoint } from './field-geometry.js';
 import { getHogwartsBuildingFacing, getHogwartsBuildingGroundProfile } from './buildings.js';
-import { getHogwartsPavingSite, routeHogwartsLane, prepareLane, pointOnLane } from './hogwarts-paving.js';
+import { getHogwartsPavingSite, routeSettlementLane, prepareLane, pointOnLane } from './hogwarts-paving.js';
 
 const stamps = new WeakMap();
 const DENSITY = 2;
@@ -24,7 +26,8 @@ export function millTrackPoints(mill, field, world, rotation) {
   const end = fieldAccessPoint(field, mill);
   const millSite = obstacle(mill, rotation, world);
   const start = millSite.mouth || mill;
-  const obstructions = millSite.mouth ? [millSite] : [];
+  const obstructions = getPathObjects(start, end, world.resources, 7, visitPathScenery);
+  if (millSite.mouth) obstructions.push(millSite);
   // The eight attached plots sit in a single mill district. Only neighbours
   // within reach of its cart tracks can obstruct these short journeys.
   for (const b of world.buildings) {
@@ -32,7 +35,7 @@ export function millTrackPoints(mill, field, world, rotation) {
         || Math.abs(b.x - mill.x) > 285 || Math.abs(b.y - mill.y) > 285) continue;
     if (b.w > 0 && b.h > 0) obstructions.push(obstacle(b, rotation, world));
   }
-  const route = routeHogwartsLane(start, end, obstructions);
+  const route = routeSettlementLane(start, end, obstructions);
   if (!route) return [];
   return millSite.door ? [millSite.door, ...route] : route;
 }

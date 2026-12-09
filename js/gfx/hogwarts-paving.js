@@ -44,7 +44,7 @@ function ellipsePoint(p, site) {
   return { x: (x * site.cos + y * site.sin) / site.rx, y: (-x * site.sin + y * site.cos) / site.ry };
 }
 
-function cutsFoundation(a, b, site) {
+export function cutsFoundation(a, b, site) {
   // Broad phase is important for large towns. Routes are baked once per layout.
   const r = Math.max(site.rx, site.ry);
   if (site.center.x + r < Math.min(a.x, b.x) || site.center.x - r > Math.max(a.x, b.x)
@@ -122,13 +122,14 @@ function visibilityRoute(start, end, nearby) {
   return null;
 }
 
-export function routeHogwartsLane(start, end, sites) {
+export function routeSettlementLane(start, end, sites) {
   const padding = 175;
   const nearby = sites.filter(site => {
     const r = Math.max(site.rx, site.ry) + padding;
     return site.center.x >= Math.min(start.x, end.x) - r && site.center.x <= Math.max(start.x, end.x) + r
       && site.center.y >= Math.min(start.y, end.y) - r && site.center.y <= Math.max(start.y, end.y) + r;
   });
+  if (nearby.some(site => cutsFoundation(start, start, site) || cutsFoundation(end, end, site))) return null;
   const points = visibilityRoute(start, end, nearby);
   if (!points) return null;
   if (points.length === 2 && distance(start, end) > 75) {
@@ -157,7 +158,9 @@ export function routeHogwartsLane(start, end, sites) {
     });
   }
   smooth.push(points[points.length - 1]);
-  return smooth;
+  // Rounding a clear corner can clip a second obstacle on the inside of the turn.
+  return smooth.slice(1).some((b, i) => nearby.some(site => cutsFoundation(smooth[i], b, site)))
+    ? points : smooth;
 }
 
 const STONES = ['#807b69', '#878171', '#827b6a', '#767768', '#8b8575', '#7c786b', '#8a8170'];

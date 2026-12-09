@@ -1758,7 +1758,10 @@ function updateWorkers(world, dt) {
       worker.job.carriedAmount = carriedAmount(worker) + gathered;
       if (jobTarget.amount <= 0) {
         jobTarget.amount = 0;
-        if (jobTarget.entityKind === 'resource') jobTarget.alive = false;
+        if (jobTarget.entityKind === 'resource') {
+          jobTarget.alive = false;
+          world.navigationVersion = (world.navigationVersion || 0) + 1;
+        }
       }
       if (worker.job.carriedAmount >= VILLAGER_CARRY_CAPACITY - 1e-6
         || jobTarget.amount <= 0) {
