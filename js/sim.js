@@ -24,7 +24,7 @@ import {
   isGatePassable, updateWallAssignment,
 } from './fortifications.js';
 import {
-  assignUnitPath, clearUnitPath, nearbyGroundBuildings, pointBlocksGround, segmentBlocksGround,
+  NAV_CELL, assignUnitPath, clearUnitPath, nearbyGroundBuildings, pointBlocksGround, segmentBlocksGround,
 } from './navigation.js';
 import {
   distanceToStructure, nearestPointOutsideStructure, resolveUnitStructureCollision,
@@ -864,6 +864,14 @@ function updateUnit(world, u, dt) {
           }
           waypoint = u.navigationPath[0];
         }
+      }
+      // Another soldier can occupy the exact grid corner. Advance as soon
+      // as the next leg is clear instead of pushing forever against that unit.
+      const next = u.navigationPath[u.navigationIndex + 1];
+      if (next && Math.hypot(u.x - waypoint.x, u.y - waypoint.y) < NAV_CELL
+        && !segmentBlocksGround(world, u.x, u.y, next.x, next.y, u.radius + 2)) {
+        waypoint = next;
+        u.navigationIndex++;
       }
       destX = waypoint.x;
       destY = waypoint.y;

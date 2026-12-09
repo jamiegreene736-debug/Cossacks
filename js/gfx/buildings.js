@@ -807,21 +807,12 @@ const BD_PAVING_STYLES = Object.freeze({
   starwars: Object.freeze({
     key: 'starwars',
     wornMix: 0.06,
-    mortar: () => bdLawful(bdMix(BT.ROCK_DARK, '#26313A', 0.52)),
-    palette: sideHex => {
-      const panelBase = bdLawful(bdMix(BMAT.SLATE, BT.ROCK_LIGHT, 0.26));
-      return {
-        base: panelBase,
-        sideTrace: bdLawful(bdMix(sideHex || '#7365D6', '#7D8FA0', 0.58)),
-        pavers: [
-          panelBase,
-          bdLawful(bdMix(BMAT.IRON, BT.ROCK_LIGHT, 0.24)),
-          bdLawful(bdMix(BMAT.SLATE, '#7E8A94', 0.30)),
-          bdLawful(bdMix(BT.ROCK_DARK, '#56606A', 0.34)),
-          bdLawful(bdMix(BT.ROCK, '#C0B08A', 0.16)),
-        ],
-      };
-    },
+    mortar: () => bdLawful(bdMix('#685544', BT.EARTH, 0.28)),
+    palette: sideHex => ({
+      base: '#8c7764',
+      sideTrace: bdMix('#887765', sideHex || '#887765', 0.08),
+      pavers: ['#907966', '#957e68', '#877362', '#897766', '#95816d'],
+    }),
   }),
 });
 
@@ -5963,6 +5954,13 @@ const BD_BUILDING_SOURCE_RECT_BY_NATION = Object.freeze({
   }),
 });
 
+// Height of the centre of the masonry base in each trimmed Star Wars cutout.
+// The front steps lie below this line and the roof rises above it.
+const STARWARS_BASE_V = Object.freeze({
+  town_center: 0.73, house: 0.78, mill: 0.74, lumber_camp: 0.69, mine: 0.73,
+  barracks: 0.77, stable: 0.71, foundry: 0.76, tower: 0.88, castle: 0.74,
+});
+
 const BD_CIRCUS_BUILDING_ART = Object.freeze({
   town_center: { key: 'circusTownCenter' }, house: { key: 'circusHouse' },
   mill: { key: 'circusHouse' }, lumber_camp: { key: 'circusHouse' },
@@ -6178,10 +6176,15 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   const artWidth = def.w * profile.artWidthScale;
   const minimumHumanHeights = BD_NATION_MINIMUM_HUMAN_HEIGHTS[nation]?.[type]
     ?? BD_MINIMUM_HUMAN_HEIGHTS[type] ?? 0;
-  const scaledArtWidth = artWidth * visualScale;
+  const crop = nation === 'starwars' && BD_BUILDING_SOURCE_RECT_BY_NATION.starwars[type];
+  const minimumDisplayHeight = minimumHumanHeights * BUILDING_HUMAN_REFERENCE_HEIGHT;
+  const scaledArtWidth = Math.max(artWidth * visualScale, crop ? minimumDisplayHeight * crop[2] / crop[3] : 0);
+  // The facade faces the camera. A round, map-fixed footprint contains its
+  // masonry at every bearing without changing simulation geometry on a turn.
+  const groundRadius = crop ? scaledArtWidth * 0.5 : 0;
   const plazaProfile = {
-    radiusW: nation === 'starwars' ? 0.62 : nation === 'hogwarts' ? 0.60 : 0.56,
-    radiusH: nation === 'starwars' ? 0.43 : nation === 'hogwarts' ? 0.39 : 0.36,
+    radiusW: nation === 'starwars' ? 0.585 : nation === 'hogwarts' ? 0.60 : 0.56,
+    radiusH: nation === 'starwars' ? 0.36 : nation === 'hogwarts' ? 0.39 : 0.36,
     footprintW: nation === 'hogwarts' ? 1.28 : 1.20,
     footprintH: nation === 'hogwarts' ? 0.82 : 0.76,
   };
@@ -6200,15 +6203,16 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
     nation,
     artWidth,
     displayArtWidth: artWidth * visualScale,
+    groundRadius,
     minimumHumanHeights,
-    minimumDisplayHeight: minimumHumanHeights * BUILDING_HUMAN_REFERENCE_HEIGHT,
+    minimumDisplayHeight,
     apronRx,
     apronRy,
     // The selection footprint is the shared visual centre of the structure
     // and its courtyard. Keeping this in the presentation contract prevents
     // production sprites and procedural painters from independently anchoring
     // paving to their front wall, which leaves most bricks below the building.
-    pavingCenterY: def.h * 0.22,
+    pavingCenterY: groundRadius ? 0 : def.h * 0.22,
   };
 }
 
@@ -6333,6 +6337,11 @@ export function getHogwartsFireColumns(building) {
 
 function bdApplyBuildingArtTransform(g, building, nation, presentation, cameraRotation) {
   const scale = presentation?.visualScale || 1;
+  if (presentation?.groundRadius) {
+    const facing = Math.cos((building.rotation || 0) + (cameraRotation || 0)) < -0.001 ? -1 : 1;
+    g.scale(facing * scale, scale);
+    return;
+  }
   if (nation === 'hogwarts' && BD_HOGWARTS_GROUND[building.type]) {
     g.scale(getHogwartsBuildingFacing(building.type, building.rotation, cameraRotation) * scale, scale);
     return;
@@ -6585,7 +6594,11 @@ export function drawBuildingCourtyard(g, node) {
     });
     bdCourtyardCache.set(key, sprite);
   }
-  g.drawImage(sprite.c, node.x + sprite.x, node.y + sprite.y, sprite.w, sprite.h);
+  g.save();
+  g.translate(node.x, node.y);
+  if (node.pavingAngle) g.rotate(node.pavingAngle);
+  g.drawImage(sprite.c, sprite.x, sprite.y, sprite.w, sprite.h);
+  g.restore();
 }
 
 // Project the painted roofline onto the ground. Work on a small alpha mask
@@ -6759,7 +6772,8 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const imageW = visible.unscaledWidth;
   const imageH = visible.unscaledHeight;
   const registration = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(type, artKey);
-  const bottom = registration ? (1 - registration.baseV) * imageH : def.h * 0.48 + 8;
+  const baseV = registration?.baseV || (nation === 'starwars' && STARWARS_BASE_V[type]);
+  const bottom = baseV ? (1 - baseV) * imageH : def.h * 0.48 + 8;
   const left = -imageW / 2;
   const top = bottom - imageH;
   const boxLeft = left - 18;
@@ -8672,6 +8686,7 @@ function drawBuilding(building, world, fieldMill = null) {
   const nation = building.nation || world.sides[building.side].nation;
   const ground = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(building);
 
+  const presentation = getBuildingPresentation(building.type, BUILDING_TYPES[building.type], nation);
   if (building.selected) {
     ctx.strokeStyle = '#E8DCA8';
     ctx.lineWidth = 2 / camera.zoom;
@@ -8687,6 +8702,13 @@ function drawBuilding(building, world, fieldMill = null) {
       ctx.beginPath(); ctx.moveTo(corners[0].x, corners[0].y);
       for (let index = 1; index < corners.length; index++) ctx.lineTo(corners[index].x, corners[index].y);
       ctx.closePath(); ctx.stroke();
+    } else if (presentation?.groundRadius) {
+      ctx.save();
+      ctx.rotate(-(camera.rotation || 0));
+      ctx.beginPath();
+      ctx.ellipse(0, 0, presentation.apronRx, presentation.apronRy, 0, 0, BD_TAU);
+      ctx.stroke();
+      ctx.restore();
     } else if (ground) {
       ctx.save();
       ctx.rotate(-(camera.rotation || 0));
@@ -8709,7 +8731,6 @@ function drawBuilding(building, world, fieldMill = null) {
   // from the origin would push the whole building down the board; this pivot
   // keeps foundations planted and sends the added mass upward into the roof,
   // tower and rampart where it belongs.
-  const presentation = getBuildingPresentation(building.type, BUILDING_TYPES[building.type], nation);
   const visualScale = presentation?.visualScale || 1;
   const visualGroundY = bdVisualGroundY(building);
   ctx.save();

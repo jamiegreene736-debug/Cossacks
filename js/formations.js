@@ -4,7 +4,8 @@
 
 import { WORLD } from './config.js';
 import { MILITARY_WALK_FRAME_COUNT } from './military-animation.js';
-import { clearUnitPath } from './navigation.js';
+import { structureObstacleFrame } from './obstacles.js';
+import { clearUnitPath, pointBlocksGround } from './navigation.js';
 
 const UNIT_FORMATION_FOOTPRINT = Object.freeze({
   villager: Object.freeze({ across: 16, depth: 15 }),
@@ -91,7 +92,7 @@ export function applyMoveOrder(units, dx, dy, formation, options = {}) {
   const c = centroidOf(units);
   let fx = dx - c.x, fy = dy - c.y;
   const len = Math.hypot(fx, fy);
-  if (len < 30) {
+  if (len < 30 || options.fixedFacing) {
     const requestedFacing = Math.hypot(options.facingX || 0, options.facingY || 0);
     if (requestedFacing > 0) {
       fx = (options.facingX || 0) / requestedFacing;
@@ -144,8 +145,43 @@ export function applyMoveOrder(units, dx, dy, formation, options = {}) {
   }
 }
 
+// Use the outside of the home settlement, including buildings added during
+// play. Distant outposts do not move the home guard across the battlefield.
+function settlementMuster(world, town, dir, slots) {
+  const buildings = world.buildings.filter(b => b.alive && b.side === town.side
+    && Math.hypot(b.x - town.x, b.y - town.y) <= 1000);
+  let fallback;
+  const depth = slots.reduce((max, slot) => Math.max(max, slot.b), 0);
+  for (const [fx, fy] of [[dir, 0], [0, 1], [0, -1], [-dir, 0]]) {
+    let edge = 0;
+    for (const b of buildings) {
+      const frame = structureObstacleFrame(b);
+      if (!frame) continue;
+      const extent = Math.abs(fx * frame.axis.x + fy * frame.axis.y) * frame.halfLength
+        + Math.abs(fx * frame.normal.x + fy * frame.normal.y) * frame.halfThickness;
+      edge = Math.max(edge, (b.x - town.x) * fx + (b.y - town.y) * fy + extent);
+    }
+    for (const extra of [0, 60, 140]) {
+      const distance = edge + 76 + depth + extra;
+      for (const shift of [0, 72, -72, 150, -150, 240, -240, 360, -360]) {
+        const x = town.x + distance * fx - fy * shift, y = town.y + distance * fy + fx * shift;
+        if (pointBlocksGround(world, x, y, 20)) continue;
+        const rally = { x, y, fx, fy };
+        fallback ??= rally;
+        if (slots.every(slot => !pointBlocksGround(world,
+          x - fy * slot.a - fx * slot.b, y + fx * slot.a - fy * slot.b, slot.radius))) return rally;
+      }
+    }
+  }
+  return fallback;
+}
+
 export function homeGuardRallyPoint(townCenter, frontDirection = 1, options = {}) {
   const dir = frontDirection < 0 ? -1 : 1;
+  if (options.world?.sides[townCenter.side]?.nation === 'starwars') {
+    const exterior = settlementMuster(options.world, townCenter, dir, options.slots || []);
+    if (exterior) return exterior;
+  }
   const distance = Number.isFinite(options.distance) ? options.distance : HOME_GUARD_DISTANCE;
   return {
     x: clamp(townCenter.x + dir * distance, HOME_GUARD_MAP_MARGIN, WORLD.w - HOME_GUARD_MAP_MARGIN),
@@ -194,26 +230,37 @@ export function applyHomeGuardFormation(units, townCenter, frontDirection = 1, o
   const gap = Number.isFinite(options.groupGap) ? options.groupGap : HOME_GUARD_GROUP_GAP;
   const totalAcross = plans.reduce((sum, plan) => sum + plan.acrossSpan, 0)
     + Math.max(0, plans.length - 1) * gap;
-  const rally = homeGuardRallyPoint(townCenter, frontDirection, options);
-  const dir = frontDirection < 0 ? -1 : 1;
   let cursor = -totalAcross / 2;
+  const exterior = options.world?.sides[townCenter.side]?.nation === 'starwars';
+  const slots = [];
+  for (const plan of plans) {
+    plan.offset = cursor + plan.acrossSpan / 2;
+    cursor += plan.acrossSpan + gap;
+    if (exterior) {
+      const radius = Math.max(...plan.units.map(u => u.radius || 7)) + 2;
+      for (const slot of getFormationSlots(plan.units, formation)) {
+        slots.push({ a: plan.offset + slot.a, b: slot.b, radius });
+      }
+    }
+  }
+  const rally = homeGuardRallyPoint(townCenter, frontDirection, { ...options, slots });
+  const dir = frontDirection < 0 ? -1 : 1;
   const assignments = [];
 
   for (const plan of plans) {
-    const y = clamp(
-      rally.y + cursor + plan.acrossSpan / 2,
-      HOME_GUARD_MAP_MARGIN,
-      WORLD.h - HOME_GUARD_MAP_MARGIN,
-    );
-    applyMoveOrder(plan.units, rally.x, y, formation, { facingX: dir, facingY: 0 });
+    const x = exterior ? rally.x - (rally.fy || 0) * plan.offset : rally.x;
+    const y = exterior ? rally.y + (rally.fx ?? dir) * plan.offset
+      : clamp(rally.y + plan.offset, HOME_GUARD_MAP_MARGIN, WORLD.h - HOME_GUARD_MAP_MARGIN);
+    applyMoveOrder(plan.units, x, y, formation, {
+      facingX: rally.fx ?? dir, facingY: rally.fy || 0, fixedFacing: exterior,
+    });
     assignments.push({
       type: plan.type,
       count: plan.units.length,
-      x: rally.x,
+      x,
       y,
       acrossSpan: plan.acrossSpan,
     });
-    cursor += plan.acrossSpan + gap;
   }
 
   return assignments;

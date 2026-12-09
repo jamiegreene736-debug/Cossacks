@@ -107,7 +107,8 @@ export function getSettlementPathNodes(buildings = [], sides = [], rotation = 0)
         nation,
         side: building.side,
         x: site ? site.center.x : building.x,
-        y: site ? site.center.y : building.y + (presentation.pavingCenterY || def.h * 0.22),
+        y: site ? site.center.y : building.y + (presentation.pavingCenterY ?? def.h * 0.22),
+        pavingAngle: presentation.groundRadius ? -rotation : 0,
         placementRotation: building.rotation || 0,
         obstacleX: building.x,
         obstacleY: building.y,
@@ -135,7 +136,8 @@ function endpointOnPaving(node, toward, blockers) {
   // If a deposit abuts the plaza, leave from the nearest clear edge instead.
   for (const offset of [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.6, -1.6, 2.3, -2.3, Math.PI]) {
     const ux = Math.cos(angle + offset), uy = Math.sin(angle + offset);
-    const radius = 1 / Math.hypot(ux / node.rx, uy / node.ry);
+    const radius = 1 / Math.hypot(Math.cos(angle + offset - node.pavingAngle) / node.rx,
+      Math.sin(angle + offset - node.pavingAngle) / node.ry);
     const point = { x: node.x + ux * Math.max(10, radius - overshoot),
       y: node.y + uy * Math.max(8, radius - overshoot * 0.55) };
     if (!blockers.some(site => cutsFoundation(point, point, site))) return point;
@@ -151,7 +153,7 @@ export function buildSettlementPathNetwork(buildings = [], sides = [], rotation 
   const nodes = getSettlementPathNodes(buildings, sides, rotation);
   if (nodes.length < 2 && !nodes[0]?.site) return { nodes, links: [] };
   const sites = nodes.map(node => node.site || {
-    center: { x: node.x, y: node.y }, cos: 1, sin: 0,
+    center: { x: node.x, y: node.y }, cos: Math.cos(node.pavingAngle), sin: Math.sin(node.pavingAngle),
     rx: node.rx, ry: node.ry, nodeId: node.id,
   });
   for (const b of buildings) {
@@ -259,7 +261,8 @@ function isInsideNodeApron(x, y, node, margin = 16) {
   const dy = y - node.y;
   const rx = node.rx + margin;
   const ry = node.ry + margin * 0.58;
-  return (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) <= 1;
+  const c = Math.cos(node.pavingAngle), s = Math.sin(node.pavingAngle);
+  return ((dx * c + dy * s) / rx) ** 2 + ((dy * c - dx * s) / ry) ** 2 <= 1;
 }
 
 function isTooCloseToStructure(x, y, node, margin = 22) {
@@ -492,8 +495,9 @@ export function drawSettlementPaths(ctx, world, visibleWorld, rotation = 0) {
     }
   }
   for (const node of cachedCourtyards) {
+    const extentY = node.pavingAngle ? Math.max(node.rx, node.ry) : node.ry;
     if (node.x + node.rx * 1.3 >= left && node.x - node.rx * 1.3 <= right
-      && node.y + node.ry * 1.3 >= top && node.y - node.ry * 1.3 <= bottom) {
+      && node.y + extentY * 1.3 >= top && node.y - extentY * 1.3 <= bottom) {
       drawBuildingCourtyard(ctx, node);
     }
   }

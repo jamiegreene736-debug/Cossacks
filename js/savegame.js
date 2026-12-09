@@ -172,6 +172,7 @@ function repairSideTeams(world) {
     if (!Number.isInteger(unit.team)) unit.team = world.sides[unit.side]?.team ?? null;
   }
   for (const building of world.buildings || []) {
+    building.nation ??= world.sides[building.side]?.nation;
     if (!Number.isInteger(building.team)) building.team = world.sides[building.side]?.team ?? null;
   }
 }

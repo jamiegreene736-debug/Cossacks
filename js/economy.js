@@ -8,7 +8,7 @@ import {
 } from './config.js';
 import { countryParkVariant } from './countries.js';
 import { productionFront, rallyRecruit } from './production-rally.js';
-import { applyMoveOrder } from './formations.js';
+import { applyMoveOrder, homeGuardRallyPoint } from './formations.js';
 import {
   dismountWallUnits, fortificationAxis, fortificationFrame,
   fortificationsOverlap, fortificationsShareEndpoint,
@@ -18,7 +18,7 @@ import {
   resolveWallStairAttachment, snapFortificationPlacement,
 } from './fortifications.js';
 import {
-  distanceToStructure, nearestPointOutsideStructure, structureBlocksGround,
+  distanceToStructure, nearestPointOutsideStructure, structureBlocksGround, structureObstacleFrame,
   structureCorners, structuresOverlap,
 } from './obstacles.js';
 import { resolveWorkerAction } from './worker-animation.js';
@@ -236,10 +236,16 @@ function seedMapResources(world) {
 // Authored landmark villages can occupy the same coordinates as a seeded
 // orchard or quarry. Move only obstructed deposits to the nearest clear ring.
 function clearSettlementDeposits(world) {
+  // Keep the mill's field entrances clear when natural deposits are seeded.
+  const plots = world.buildings.filter(b => b.nation === 'starwars' && b.type === 'mill')
+    .flatMap(mill => getMillFieldSlots(mill).map(p => ({ ...p, type: 'farm', nation: 'starwars' })))
+    .filter(plot => world.buildings.every(b => !structuresOverlap(plot, b, 14)));
   for (const node of world.resources) {
     const open = (x, y) => x >= node.radius && y >= node.radius
       && x <= WORLD.w - node.radius && y <= WORLD.h - node.radius
-      && world.buildings.every(b => distanceToStructure(b, x, y) >= node.radius + 16)
+      && world.buildings.every(b => distanceToStructure(b, x, y) >= node.radius
+        + (b.nation === 'starwars' ? 48 : 16))
+      && plots.every(plot => distanceToStructure(plot, x, y) >= node.radius + 16)
       && world.resources.every(other => node === other
         || Math.hypot(x - other.x, y - other.y) >= node.radius + other.radius + 12);
     if (open(node.x, node.y)) continue;
@@ -322,14 +328,14 @@ export function initializeEconomy(world) {
     if (side.nation === 'starwars') {
       const landmarks = [
         ['house', -300, -190],
-        ['mill', 235, -260],
-        ['lumber_camp', -390, 35],
+        ['mill', 405, -280],
+        ['lumber_camp', -415, 45],
         ['mine', 395, 35],
-        ['barracks', -300, 285],
-        ['stable', 105, 330],
+        ['barracks', -315, 335],
+        ['stable', 105, 390],
         ['foundry', 540, 300],
-        ['tower', -560, -95],
-        ['castle', 120, -540],
+        ['tower', -610, -110],
+        ['castle', -25, -605],
       ];
       for (const [type, dx, dy] of landmarks) {
         const landmark = createBuilding(sideIndex, type, start.x + dx, start.y + dy, true, {
@@ -371,9 +377,12 @@ export function getTownCenter(world, side) {
 
 export function getMillFieldSlots(mill) {
   if (!mill) return [];
+  // Keep the eight attached plots beyond the enlarged Star Wars mill.
+  const radius = structureObstacleFrame(mill)?.radius || 0;
+  const plotScale = radius ? 1 + radius / 200 : 1;
   return MILL_FIELD_OFFSETS.map((offset, fieldSlot) => ({
-    x: mill.x + offset.x,
-    y: mill.y + offset.y,
+    x: mill.x + offset.x * plotScale,
+    y: mill.y + offset.y * plotScale,
     millId: mill.id,
     fieldSlot,
   }));
@@ -595,8 +604,9 @@ function affordableCount(side, cost) {
 }
 
 function openingWorkerPositions(townCenter, count) {
-  const radiusX = Math.max(170, townCenter.w * 0.78);
-  const radiusY = Math.max(118, townCenter.h * 0.62);
+  const rim = (structureObstacleFrame(townCenter)?.radius || 0) + 18;
+  const radiusX = Math.max(170, townCenter.w * 0.78, rim);
+  const radiusY = Math.max(118, townCenter.h * 0.62, rim);
   const positions = [];
   for (let index = 0; index < count; index++) {
     const angle = -Math.PI * 0.82 + index * Math.PI * 1.64 / Math.max(1, count - 1);
@@ -1194,7 +1204,10 @@ function rallyDestination(unit, target, x, y) {
 function applyRallyOrder(world, building, unit) {
   const explicit = Number.isFinite(building.rallyX) && Number.isFinite(building.rallyY);
   if (!explicit) {
-    const rally = productionFront(world, building, 14, 72) || { x: unit.x, y: unit.y };
+    const town = unit.type !== 'villager' && world.sides[building.side].nation === 'starwars'
+      && getTownCenter(world, building.side);
+    const rally = town ? homeGuardRallyPoint(town, sideFrontDirection(world, building.side), { world })
+      : productionFront(world, building, 14, 72) || { x: unit.x, y: unit.y };
     rallyRecruit(world, building, unit, rally);
     return 'move';
   }
