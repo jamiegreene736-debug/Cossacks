@@ -18,6 +18,7 @@ import {
 import { viewMirrorsHorizontalFacing } from '../camera.js';
 import { createResourceVisualLayout, getResourceVisualProfile } from '../resource-visuals.js';
 import { COUNTRY_TREE_ROOT_X, COUNTRY_TREE_ROOT_Y, getProductionArt } from './art-assets.js';
+import { drawDairyHerd } from './dairy-herd.js';
 import { drawFieldBand, drawFieldConstruction, drawFieldSoil, getFieldCropBands, resetFieldArt } from './fields.js';
 import { drawWallStairMasonry, wallStairCoverBounds } from './wall-stairs.js';
 
@@ -6810,6 +6811,9 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
     sprite.groundShadow = registerHogwartsShadow(image, source, left, top, imageW, imageH, type);
     if (type === 'playground') sprite.childrenOffsetY = bottom - (def.h * 0.48 + 8);
   }
+  if (artKey === 'englishDairyBarn') {
+    sprite.dairyPen = { x: left, y: top, w: imageW, h: imageH };
+  }
   if (artKey === 'englishTownCenter') {
     // Foot of the mast sits on the masonry of the right-hand roof parapet.
     // Keep its socket in sprite coordinates for every scale and view transform.
@@ -8534,6 +8538,8 @@ function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMi
   const s = bdBuildingSprite(building.type, def, building.side, nation,
     (nat && nat.roof) || BMAT.SLATE, variant, damageStage, animFrame);
   if (s) ctx.drawImage(s.c, s.x, s.y, s.w, s.h);
+
+  if (s?.dairyPen && building.alive) drawDairyHerd(ctx, s.dairyPen, building.id, worldTime);
 
   if (s?.flue && building.alive && damageStage < 2) {
     bdDrawHearthSmoke(ctx, s.flue, worldTime || 0, building.id);
