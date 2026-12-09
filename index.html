@@ -239,17 +239,20 @@
     </div>
   </div>
 
-  <!-- The original barn included painted cows. Refresh the renderer and its
-       shared art registry together for browsers returning to an older campaign. -->
+  <!-- Keep updated modules in sync for returning campaigns. -->
   <script type="importmap">
     {
       "imports": {
         "./js/sim.js": "./js/sim.js?wall-siege=1",
         "./js/audio.js": "./js/audio.js?wall-siege=1",
         "./js/gfx/effects.js": "./js/gfx/effects.js?wall-siege=1",
-        "./js/gfx/buildings.js": "./js/gfx/buildings.js?courtyards=1",
-        "./js/gfx/settlement-paths.js": "./js/gfx/settlement-paths.js?courtyards=1",
-        "./js/gfx/art-assets.js": "./js/gfx/art-assets.js?herd=2"
+        "./js/gfx/buildings.js": "./js/gfx/buildings.js?estate=1",
+        "./js/gfx/settlement-paths.js": "./js/gfx/settlement-paths.js?estate=1",
+        "./js/gfx/settlement-lantern.js": "./js/gfx/settlement-lantern.js?estate=1",
+        "./js/gfx/terrain.js": "./js/gfx/terrain.js?estate=1",
+        "./js/economy.js": "./js/economy.js?estate=1",
+        "./js/savegame.js": "./js/savegame.js?estate=1",
+        "./js/gfx/art-assets.js": "./js/gfx/art-assets.js?estate=1"
       }
     }
   </script>

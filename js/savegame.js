@@ -8,7 +8,7 @@ import {
   normalizeCpuDifficulty,
 } from './config.js';
 import {
-  repairEconomyLedgers, repairFieldAttachments, reserveEntityIds,
+  clearSettlementDeposits, repairEconomyLedgers, repairFieldAttachments, reserveEntityIds,
 } from './economy.js';
 import { createWorld, getUnitRuntimeStats, reserveUnitIds } from './sim.js';
 import { PLAYER_TEAM, RIVAL_TEAM } from './teams.js';
@@ -219,6 +219,7 @@ export function restoreGameSnapshot(snapshot) {
   repairFieldAttachments(world);
   normalizeRailwayState(world);
   normalizeFortificationGeometry(world);
+  clearSettlementDeposits(world, { castleConflictsOnly: true });
 
   const entities = new Map();
   for (const entity of [...world.units, ...world.buildings, ...world.resources]) entities.set(entity.id, entity);

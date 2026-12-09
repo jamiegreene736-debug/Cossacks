@@ -176,6 +176,7 @@ const ART_URLS = Object.freeze({
   englishStable: new URL('../../assets/buildings/english-stable.webp', import.meta.url).href,
   englishFoundry: new URL('../../assets/buildings/english-foundry.webp', import.meta.url).href,
   englishTower: new URL('../../assets/buildings/english-tower.webp', import.meta.url).href,
+  estateLantern: new URL('../../assets/items/estate-lantern.webp', import.meta.url).href,
   englishCastle: new URL('../../assets/buildings/english-grand-artillery-castle.webp', import.meta.url).href,
   ottomanTownCenter: new URL('../../assets/buildings/ottoman-town-center.webp', import.meta.url).href,
   ottomanHouse: new URL('../../assets/buildings/ottoman-house.webp', import.meta.url).href,

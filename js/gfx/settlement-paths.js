@@ -2,12 +2,12 @@ import { drawSettlementLantern, drawLanternGround } from './settlement-lantern.j
 export { drawSettlementLantern };
 import { getWorkshopYard, workshopGroundLayer } from './hogwarts-workshops.js';
 import { getPathObjects } from './path-objects.js';
-import { visitPathScenery } from './terrain.js';
+import { clearCastleScenery, visitPathScenery } from './terrain.js';
 import { fortificationAxis, gateGroundDrums } from '../fortifications.js';
 import { screenVectorToWorld } from '../camera.js';
 import { BUILDING_TYPES, WORLD } from '../config.js';
 import {
-  drawBuildingCourtyard, getBuildingPresentation, getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing,
+  drawBuildingCourtyard, englishCastleCourtRadius, getBuildingPresentation, getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing,
 } from './buildings.js';
 import {
   getHogwartsPavingSite, fitHogwartsLanding, cutsFoundation, routeSettlementLane, prepareLane, pointOnLane, drawHogwartsLane, drawHogwartsForecourt,
@@ -421,6 +421,12 @@ export function settlementGroundRevision(world, rotation) {
   if (signature === cachedSignature) return groundRevision;
   cachedSignature = signature;
   clearTiles();
+  const courts = [];
+  for (const b of world.buildings) {
+    const radius = b.alive && englishCastleCourtRadius(b, world.sides);
+    if (radius) courts.push({ x: b.x, y: b.y, radius });
+  }
+  clearCastleScenery(courts);
   const network = buildSettlementPathNetwork(world.buildings, world.sides, rotation, world.resources, visitPathScenery);
   cachedCourtyards = network.nodes.filter(node => !node.site);
   cachedLanterns = buildSettlementLanterns(network);
