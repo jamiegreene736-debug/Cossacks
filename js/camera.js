@@ -82,3 +82,21 @@ export function viewDirectionLabel(rotation) {
     % VIEW_DIRECTION_LABELS.length;
   return VIEW_DIRECTION_LABELS[turn];
 }
+
+// Side-on regiment art follows the projected march or aim direction. When
+// movement is almost directly into the screen, retain the established facing.
+export function regimentViewFacing(unit, rotation, fallback, aiming = unit.fireT > 0) {
+  let dx, dy;
+  if (unit.moving) {
+    dx = unit.x - unit.px;
+    dy = unit.y - unit.py;
+  } else if (aiming && unit.target) {
+    dx = unit.target.x - unit.x;
+    dy = unit.target.y - unit.y;
+  } else {
+    return fallback;
+  }
+  const horizontal = dx * Math.cos(rotation) - dy * Math.sin(rotation);
+  return Math.abs(horizontal) > Math.max(0.025, 0.12 * (Math.abs(dx) + Math.abs(dy)))
+    ? Math.sign(horizontal) : fallback;
+}

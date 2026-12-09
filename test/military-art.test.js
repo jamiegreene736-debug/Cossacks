@@ -262,3 +262,17 @@ test('the Ottoman march keeps boots and hooves registered from ready through the
     }
   }
 });
+
+test('mounted ranks are sized against infantry and keep that scale through a trot', async () => {
+  const { getRegisteredCharacterPose } = await import('../js/gfx/character-registration.js');
+  for (const row of [0, 1]) {
+    const rider = getRegisteredCharacterPose('cavalry', row, 0, 0, 0);
+    const foot = getRegisteredCharacterPose('musketeers', row, 0, 0, 0);
+    const ratio = rider.destH / foot.destH;
+    assert.ok(ratio > 1.36 && ratio < 1.53);
+    for (let i = 0; i < 6; i++) {
+      const moving = getRegisteredCharacterPose('cavalryWalk', row, i, 0, 0);
+      assert.ok(Math.abs(moving.destH - rider.destH) < rider.destH * 0.06);
+    }
+  }
+});

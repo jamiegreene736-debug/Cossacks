@@ -4,6 +4,8 @@
 import { WORLD, NATIONS, UNIT_TYPES, BUILDING_TYPES } from './config.js';
 import { buildTerrain, drawTerrain, drawTree, buildMinimapTerrain, visitVisibleTerrainTrees, drawTerrainTree } from './gfx/terrain.js';
 import { characterBakeBox, getRegisteredCharacterPose } from './gfx/character-registration.js';
+import { infantryEquipment, includeInfantryEquipment, paintInfantryPack, paintInfantryWeapon } from './gfx/infantry-equipment.js';
+import { drawCavalryPainting } from './gfx/cavalry-art.js';
 import { drawSoldier, INF_W, INF_H, INF_AX, INF_AY } from './gfx/infantry.js';
 import {
   setDecalCtx, buildDecalStamps, paintDecal, decalOpacity, isDecalExpired,
@@ -29,9 +31,10 @@ import {
 } from './gfx/art-assets.js';
 import { canOccupyWall, fortificationCorners, isFortificationType } from './fortifications.js';
 import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
-import { ARTILLERY_ROLL_FRAMES, getMilitaryFrame } from './military-animation.js';
+import { ARTILLERY_ROLL_FRAMES, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
 import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
+import { drawRegimentShadow } from './gfx/regiment-shadows.js';
 import { drawFortificationGroundShadows } from './gfx/fortification-shadows.js';
 import { drawRailwayEntity } from './gfx/railways.js';
 import { drawStationGround } from './gfx/station-ground.js';
@@ -52,7 +55,7 @@ import {
 import {
   clampCameraZoom, normalizeViewRotation, rotatedViewHalfExtents, screenPointToWorld,
   screenVectorToWorld, stepCameraZoom, turnView as nextViewRotation,
-  viewMirrorsHorizontalFacing,
+  regimentViewFacing, viewMirrorsHorizontalFacing,
 } from './camera.js';
 import { playerTeam } from './teams.js';
 import { getFieldCropBands } from './gfx/fields.js';
@@ -558,10 +561,10 @@ function paintProductionFooting(g, def, side) {
   if (!def.military) return;
   g.save();
   g.strokeStyle = SIDE_RIM[side];
-  g.globalAlpha = 0.83;
-  g.lineWidth = 1;
+  g.globalAlpha = def.shortMarker ? 0.62 : 0.83;
+  g.lineWidth = def.shortMarker ? 0.8 : 1;
   g.beginPath();
-  g.ellipse(def.ax, def.ay - 0.3, radius * 0.86, depth * 0.82, 0, 0.12, Math.PI - 0.12);
+  g.ellipse(def.ax, def.ay - 0.3, radius * 0.86, depth * 0.82, 0, def.shortMarker ? 1.03 : 0.12, Math.PI - (def.shortMarker ? 1.03 : 0.12));
   g.stroke();
   g.restore();
 }
@@ -987,7 +990,8 @@ function buildNationSprites(nationKey, side = 0) {
       const row = (production?.sourceRow ?? 0) + resolvedSourceRowOffset;
       const poseBounds = getRegisteredCharacterPose(production?.key, row, resolvedSourceFrame, def.ax, def.ay);
       const workerTool = type === 'villager' && action && sourceKind === 'default';
-      const box = characterBakeBox(def, poseBounds, workerTool || pose === 'flutter');
+      const kit = infantryEquipment(production?.key, row, resolvedSourceFrame, poseBounds);
+      const box = includeInfantryEquipment(characterBakeBox(def, poseBounds, workerTool || pose === 'flutter'), kit);
       const [c, g] = frameCanvas(box.w, box.h);
       g.translate(-box.x, -box.y);
       let separateFooting = false;
@@ -995,17 +999,22 @@ function buildNationSprites(nationKey, side = 0) {
         const onGround = sourceKind !== 'witch-flight'
           || row === 2 || (row === 0 && resolvedSourceFrame === 0);
         separateFooting = onGround && rampartInfantry && sourceKind !== 'witch-flight';
-        if (onGround && !separateFooting) paintProductionFooting(g, def, side);
+        if (onGround && !separateFooting && type !== 'cav') paintProductionFooting(g, def, side);
         g.imageSmoothingEnabled = true;
         g.imageSmoothingQuality = 'high';
         if (poseBounds) {
           const p = poseBounds;
-          if (pose === 'flutter') {
+          paintInfantryPack(g, kit);
+          if (type === 'cav') {
+            drawCavalryPainting(g, production.image, p, row, resolvedSourceFrame,
+              production.key === 'cavalryWalk', SIDE_RIM[side] || SIDE_RIM[0]);
+          } else if (pose === 'flutter') {
             paintWitchFlutter(g, production.image, p, def.ax, leg);
           } else {
             g.drawImage(production.image, p.sourceX, p.sourceY, p.sourceW, p.sourceH,
               p.destX, p.destY, p.destW, p.destH);
           }
+          paintInfantryWeapon(g, kit, production.image, p);
           if (type === 'gun' && pose === 'roll') {
             paintArtilleryWheelPhase(g, production.image, row, p, leg, ARTILLERY_ROLL_FRAMES);
           }
@@ -1056,7 +1065,7 @@ function buildNationSprites(nationKey, side = 0) {
       }
       if (separateFooting) {
         const footing = { ax: def.ax - box.x, ay: def.ay - box.y, baseRadiusX: def.baseRadiusX,
-          baseRadiusY: def.baseRadiusY, military: true, side };
+          baseRadiusY: def.baseRadiusY, military: true, shortMarker: type === 'musk' || type === 'pike', side };
         c.footing = footing;
         reflected.footing = { ...footing, ax: box.w - footing.ax };
       }
@@ -1408,8 +1417,11 @@ function drawUnit(u, alpha, rotation, hoverKind) {
   const flightDirection = witchVisual && witchViewDirection(u, rotation);
   const motionX = u.wallAscent || u.wallTravel
     ? Math.cos(rotation) * (u.x - u.px) - Math.sin(rotation) * (u.y - u.py) : 0;
-  const visualFacing = flightDirection?.facing ?? (Math.abs(motionX) > 0.03
+  const fallbackFacing = (Math.abs(motionX) > 0.03
     ? Math.sign(motionX) : (facingValue >= 0) !== rearView ? 1 : -1);
+  const regiment = unitType === 'musk' || unitType === 'pike' || unitType === 'cav';
+  const visualFacing = flightDirection?.facing ?? (regiment
+    ? regimentViewFacing(u, rotation, fallbackFacing, frame === MILITARY_FRAME.ATTACK) : fallbackFacing);
   const dir = visualFacing > 0 ? 0 : 1;
   ctx.save();
   ctx.translate(ix, iy);
@@ -1567,6 +1579,16 @@ export function draw(
     drawWitchFlightShadow(ctx, unit, alpha, rotation);
     const x = unit.px + (unit.x - unit.px) * alpha;
     const y = unit.py + (unit.y - unit.py) * alpha;
+    const type = unit.unitType || unit.type;
+    if (!unit.wallElevation && (type === 'musk' || type === 'pike' || type === 'cav')) {
+      const regiment = sprites[unit.side][type];
+      const facing = unit.moving && Number.isFinite(unit.visualFacing) ? unit.visualFacing : unit.facing;
+      // Facing in world space keeps the shadow fixed when the player turns the camera.
+      const frame = getMilitaryFrame(unit);
+      const worldFacing = regimentViewFacing(unit, 0, facing >= 0 ? 1 : -1, frame === MILITARY_FRAME.ATTACK);
+      const pose = regiment.frames[worldFacing > 0 ? 0 : 1][frame];
+      drawRegimentShadow(ctx, pose, regiment, x, y, SCALE);
+    }
     let depth = depthAt(x, y);
     let support = null;
     if (unit.wallElevation > 0) {

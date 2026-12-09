@@ -36,6 +36,17 @@ test('stopped troops return to ready and attack presentation', () => {
   assert.equal(getMilitaryFrame(unit), MILITARY_FRAME.ATTACK);
 });
 
+test('a stationed musketeer levels his piece before the volley only for a target in reach', () => {
+  const unit = { type: 'musk', x: 10, y: 0, fireT: 0, reload: 0.48, range: 120,
+    target: { alive: true, x: 105, y: 0 } };
+  assert.equal(getMilitaryFrame(unit), MILITARY_FRAME.ATTACK);
+  unit.target.x = 140;
+  assert.equal(getMilitaryFrame(unit), MILITARY_FRAME.READY);
+  unit.target.x = 105;
+  unit.reload = 2;
+  assert.equal(getMilitaryFrame(unit), MILITARY_FRAME.READY);
+});
+
 test('field guns rotate their cached spokes by ground covered and keep their fire pose', () => {
   const unit = { type: 'gun', moving: true, fireT: 0, gaitDistance: 0 };
   const steps = [];

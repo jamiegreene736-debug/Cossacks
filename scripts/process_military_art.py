@@ -14,7 +14,7 @@ import argparse
 from collections import deque
 from pathlib import Path
 
-from PIL import Image, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 
 def is_exterior_backdrop(pixel: tuple[int, int, int]) -> bool:
@@ -124,9 +124,66 @@ def cool_contact_shadows(image: Image.Image, cell_height: int) -> None:
             pixels[x, y] = (35, 42, 58, min(alpha, shadow_alpha))
 
 
+def clean_infantry_footing(image: Image.Image, columns: int, pike: bool) -> None:
+    """Lift the miniature off the painted studio platform at its boot soles."""
+    w, h = image.size
+    px = image.load()
+    for row in range(2):
+        for col in range(columns):
+            left, right = col * w // columns, (col + 1) * w // columns
+            crop = image.crop((left, row*h//2, right, (row+1)*h//2))
+            bbox = crop.getchannel("A").point(lambda a: 255 if a > 130 else 0).getbbox()
+            if not bbox:
+                continue
+            sole = row*h//2 + bbox[3]
+            # Restrict colour keying to the ankle and foot. Navy wool,
+            # facings and light-coloured trousers higher up stay intact.
+            for y in range(sole - 34, min((row+1)*h//2, sole+5)):
+                for x in range(left, right):
+                    red, green, blue, alpha = px[x, y]
+                    if not alpha:
+                        continue
+                    cool_floor = blue >= red + 1 and blue >= green + 1
+                    paper = min(red, green, blue) > 190 and max(red, green, blue)-min(red, green, blue) < 23
+                    sand_floor = pike and red >= 110 and 0 <= red-green <= 18 and 0 <= green-blue <= 20
+                    if cool_floor or sand_floor or paper:
+                        px[x, y] = (red, green, blue, 0)
+
+            # Some platforms include a few neutral specks between the shoes.
+            # Keep antialiasing attached to either shoe and clear isolated
+            # islands that no longer connect to any part of the soldier.
+            top = sole - 34
+            bottom = min((row+1)*h//2, sole+5)
+            region = image.crop((left, top, right, bottom)).getchannel("A")
+            connected = region.point(lambda a: 0 if a > 48 else 255)
+            for start_x in range(connected.width):
+                if connected.getpixel((start_x, 0)) == 0:
+                    ImageDraw.floodfill(connected, (start_x, 0), 128)
+            # A lifted toe may be separated from the trouser by a pixel of
+            # antialiasing. Preserve substantive isolated shapes as well.
+            for sy in range(1, connected.height):
+                for sx in range(connected.width):
+                    if connected.getpixel((sx, sy)) != 0:
+                        continue
+                    ImageDraw.floodfill(connected, (sx, sy), 64)
+                    island = connected.point(lambda value: 255 if value == 64 else 0)
+                    bounds = island.getbbox()
+                    keep_island = bounds[3]-bounds[1] >= 4 and island.histogram()[255] >= 36
+                    connected.paste(128 if keep_island else 255, (0, 0, *connected.size), island)
+            keep = connected.point(lambda value: 255 if value == 128 else 0)
+            keep = keep.filter(ImageFilter.MaxFilter(3))
+            alpha = ImageChops.darker(region, keep)
+            section = image.crop((left, top, right, bottom))
+            section.putalpha(alpha)
+            image.paste(section, (left, top))
+
+
 def write_sheet(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     image = remove_exterior_backdrop(source)
+    if destination.stem in ("musketeers", "partisans", "musketeers-walk", "partisans-walk"):
+        clean_infantry_footing(image, 6 if destination.stem.endswith("-walk") else 4,
+                               destination.stem.startswith("partisans"))
     image.save(destination, "WEBP", lossless=True, method=6, exact=True)
 
 
