@@ -1,3 +1,5 @@
+import { getProductionArt } from './art-assets.js';
+
 // The metalwork and glass are shared high-resolution stamps. Only the oil
 // flame and the light inside the front pane change with simulation time.
 const STAMP = { width: 62, height: 61, footX: 31, footY: 57, resolution: 5 };
@@ -142,16 +144,30 @@ function drawFlame(g, time, phase) {
 }
 
 export function drawSettlementLantern(g, lantern, time = 0, rotation = 0) {
-  const iron = lantern.nation === 'hogwarts';
-  const scale = lantern.height / 53;
-  const stamp = lampStamp(iron, lantern.side > 0 ? -1 : 1);
+  const height = lantern.height;
+  const direction = lantern.side > 0 ? -1 : 1;
+  const phase = lantern.flamePhase ?? 0;
   g.save();
   g.translate(lantern.x, lantern.y);
   g.rotate(-rotation);
-  g.scale(scale, scale);
-  g.drawImage(stamp.canvas, -STAMP.footX, -STAMP.footY, STAMP.width, STAMP.height);
-  g.translate(stamp.wickX, stamp.wickY);
-  drawFlame(g, time, lantern.flamePhase ?? 0);
+  g.scale(height / 53, height / 53);
+
+  const image = getProductionArt('estateLantern');
+  if (image) {
+    // Registration in the 344 × 768 master: pedestal contact and oil wick.
+    g.scale(direction, 1);
+    const pixel = 53 / 760;
+    g.drawImage(image, -100 * pixel, -758 * pixel, 344 * pixel, 768 * pixel);
+    g.translate((271 - 100) * pixel, (294 - 758) * pixel);
+    g.scale(0.46, 0.46);
+    g.globalAlpha *= 0.67 + 0.16 * Math.sin(time * 7.1 + phase);
+    drawFlame(g, time, phase);
+  } else {
+    const stamp = lampStamp(lantern.nation === 'hogwarts', direction);
+    g.drawImage(stamp.canvas, -STAMP.footX, -STAMP.footY, STAMP.width, STAMP.height);
+    g.translate(stamp.wickX, stamp.wickY);
+    drawFlame(g, time, phase);
+  }
   g.restore();
 }
 

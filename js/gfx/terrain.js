@@ -63,9 +63,19 @@ let terrainFieldW = 0, terrainFieldH = 0, terrainFieldStep = 4;
 let terrainFeatures = null;     // { road, stream, parcels, hedges, trees, ford }
 let visibleTreeIndex = null;
 let pathSceneryIndex = null;
+const clearedTrees = new Set();
+
+export function clearCastleScenery(courts) {
+  clearedTrees.clear();
+  for (const { x, y, radius } of courts) {
+    visibleTreeIndex?.({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius }, tree => {
+      if (Math.hypot(tree.x - x, tree.y - y) <= radius + tree.width * 0.5) clearedTrees.add(tree);
+    });
+  }
+}
 
 export function visitPathScenery(bounds, callback) {
-  pathSceneryIndex?.(bounds, callback);
+  pathSceneryIndex?.(bounds, prop => { if (!clearedTrees.has(prop.tree)) callback(prop); });
 }
 
 // ---------------------------------------------------------------------------
@@ -2811,7 +2821,7 @@ function createTerrainTreeIndex(trees) {
 }
 
 function visitVisibleTerrainTrees(bounds, callback) {
-  if (visibleTreeIndex) visibleTreeIndex(bounds, callback);
+  visibleTreeIndex?.(bounds, tree => { if (!clearedTrees.has(tree)) callback(tree); });
 }
 
 function drawTerrainTree(g, tree, rotation) {
@@ -3282,7 +3292,7 @@ function buildTerrain() {
   const shrubs = placeUndergrowth(g, road, stream, trees, parcels, pathObjects);
   const scenery = trees.concat(shrubs);
   visibleTreeIndex = createTerrainTreeIndex(scenery);
-  for (const prop of scenery) pathObjects.push({ x: prop.x, y: prop.y, reach: prop.r });
+  for (const prop of scenery) pathObjects.push({ x: prop.x, y: prop.y, reach: prop.r, tree: prop });
   pathSceneryIndex = createTerrainTreeIndex(pathObjects);
 
   // ---- L10 TABLE-EDGE FALLOFF ---------------------------------------------

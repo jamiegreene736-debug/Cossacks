@@ -6164,6 +6164,10 @@ const BD_NATION_PRESENTATION_SCALE = Object.freeze({
   }),
 });
 
+// Ground registration for the English fortress master. The side bastions
+// reach the canvas edges. Their contact lines span the bottom quarter.
+const ENGLISH_CASTLE_ART = Object.freeze({ width: 1327, height: 1185, baseV: 0.87 });
+
 function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null) {
   if (!def) return null;
   const profile = BD_BUILDING_PRESENTATION[type] || {
@@ -6179,10 +6183,13 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
     ?? BD_MINIMUM_HUMAN_HEIGHTS[type] ?? 0;
   const crop = nation === 'starwars' && BD_BUILDING_SOURCE_RECT_BY_NATION.starwars[type];
   const minimumDisplayHeight = minimumHumanHeights * BUILDING_HUMAN_REFERENCE_HEIGHT;
-  const scaledArtWidth = Math.max(artWidth * visualScale, crop ? minimumDisplayHeight * crop[2] / crop[3] : 0);
+  const englishCastle = nation === 'england' && type === 'castle';
+  const aspect = englishCastle ? ENGLISH_CASTLE_ART.width / ENGLISH_CASTLE_ART.height
+    : crop ? crop[2] / crop[3] : 0;
+  const scaledArtWidth = Math.max(artWidth * visualScale, minimumDisplayHeight * aspect);
   // The facade faces the camera. A round, map-fixed footprint contains its
   // masonry at every bearing without changing simulation geometry on a turn.
-  const groundRadius = crop ? scaledArtWidth * 0.5 : 0;
+  const groundRadius = crop || englishCastle ? scaledArtWidth * 0.5 : 0;
   const plazaProfile = {
     radiusW: nation === 'starwars' ? 0.585 : nation === 'hogwarts' ? 0.60 : 0.56,
     radiusH: nation === 'starwars' ? 0.36 : nation === 'hogwarts' ? 0.39 : 0.36,
@@ -6192,7 +6199,7 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   const apronRx = Math.max(
     def.w * profile.apronWidthScale,
     def.w * plazaProfile.footprintW,
-    scaledArtWidth * plazaProfile.radiusW,
+    scaledArtWidth * (englishCastle ? 0.63 : plazaProfile.radiusW),
   );
   const apronRy = Math.max(
     def.h * profile.apronDepthScale,
@@ -6215,6 +6222,13 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
     // paving to their front wall, which leaves most bricks below the building.
     pavingCenterY: groundRadius ? 0 : def.h * 0.22,
   };
+}
+
+// A billboard can present its long side in any world direction. Reserve the
+// swept courtyard radius for scenery even before its masonry is complete.
+export function englishCastleCourtRadius(building, sides) {
+  if (building.type !== 'castle' || (building.nation || sides?.[building.side]?.nation) !== 'england') return 0;
+  return getBuildingPresentation('castle', BUILDING_TYPES.castle, 'england').apronRx;
 }
 
 function bdProductionSourceRect(nation, type, naturalWidth, naturalHeight) {
@@ -6773,7 +6787,8 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const imageW = visible.unscaledWidth;
   const imageH = visible.unscaledHeight;
   const registration = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(type, artKey);
-  const baseV = registration?.baseV || (nation === 'starwars' && STARWARS_BASE_V[type]);
+  const baseV = registration?.baseV || (artKey === 'englishCastle' && ENGLISH_CASTLE_ART.baseV)
+    || (nation === 'starwars' && STARWARS_BASE_V[type]);
   const bottom = baseV ? (1 - baseV) * imageH : def.h * 0.48 + 8;
   const left = -imageW / 2;
   const top = bottom - imageH;
