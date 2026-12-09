@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createBuilding } from '../js/economy.js';
-import { getProductionBuildingVisibleSize, getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing } from '../js/gfx/buildings.js';
+import { getBuildingPresentation, getProductionBuildingVisibleSize, getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing } from '../js/gfx/buildings.js';
 import { getWorkshopYard } from '../js/gfx/hogwarts-workshops.js';
 import { STATION_STREET_ENTRANCE } from '../js/gfx/station-ground.js';
 import {
@@ -48,6 +48,31 @@ test('path endpoints overlap courtyard edges so there are no visual gaps', () =>
   assert.ok(startDistance > start.rx * 0.52, 'path does not disappear under the building center');
   assert.ok(endDistance < end.rx, 'path ends slightly inside the second brick circle edge');
   assert.ok(endDistance > end.rx * 0.52, 'path reaches the second circle perimeter');
+});
+
+test('British courtyards keep their centre, width and road joins through camera turns', () => {
+  const buildings = [
+    createBuilding(0, 'town_center', 1500, 1500, true, { nation: 'england' }),
+    createBuilding(0, 'dairy_barn', 1950, 1550, true, { nation: 'england' }),
+  ];
+  for (const angle of [Math.PI, 3 * Math.PI / 2, 0, Math.PI / 2, Math.PI]) {
+    const network = buildSettlementPathNetwork(buildings, [], angle);
+    assert.equal(network.links.length, 1);
+    const [link] = network.links;
+    for (const node of network.nodes) {
+      const building = buildings.find(b => b.id === node.id);
+      const dx = node.x - building.x, dy = node.y - building.y;
+      const cos = Math.cos(angle), sin = Math.sin(angle);
+      const presentation = getBuildingPresentation(node.type, undefined, 'england');
+      assert.ok(Math.abs(cos * dx - sin * dy) < 1e-7);
+      assert.ok(Math.abs(sin * dx + cos * dy - presentation.pavingCenterY) < 1e-7);
+      assert.ok(Math.abs(Math.cos(node.pavingAngle + angle) - 1) < 1e-7);
+      const join = link.a === node.id ? link.start : link.end;
+      const x = join.x - node.x, y = join.y - node.y;
+      const radius = Math.hypot((cos * x - sin * y) / node.rx, (sin * x + cos * y) / node.ry);
+      assert.ok(radius < 1 && radius > 0.6, 'road meets the visible rim');
+    }
+  }
 });
 
 test('path routing excludes farms, fortifications, incomplete buildings and enemy villages', () => {

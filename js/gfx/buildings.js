@@ -8723,9 +8723,14 @@ function drawBuilding(building, world, fieldMill = null) {
       ctx.stroke();
       ctx.restore();
     } else {
+      ctx.save();
+      if (building.type !== 'farm' && !BUILDING_TYPES[building.type]?.rail && !BUILDING_TYPES[building.type]?.wallAttachment) {
+        ctx.rotate(-(camera.rotation || 0));
+      }
       ctx.beginPath();
-      ctx.ellipse(0, building.h * 0.22, building.radius, building.radius * 0.48, 0, 0, BD_TAU);
+      ctx.ellipse(0, presentation?.pavingCenterY ?? building.h * 0.22, building.radius, building.radius * 0.48, 0, 0, BD_TAU);
       ctx.stroke();
+      ctx.restore();
     }
   }
 

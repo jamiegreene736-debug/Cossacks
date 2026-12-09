@@ -4,6 +4,7 @@ import { getWorkshopYard, workshopGroundLayer } from './hogwarts-workshops.js';
 import { getPathObjects } from './path-objects.js';
 import { visitPathScenery } from './terrain.js';
 import { fortificationAxis, gateGroundDrums } from '../fortifications.js';
+import { screenVectorToWorld } from '../camera.js';
 import { BUILDING_TYPES, WORLD } from '../config.js';
 import {
   drawBuildingCourtyard, getBuildingPresentation, getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing,
@@ -100,15 +101,18 @@ export function getSettlementPathNodes(buildings = [], sides = [], rotation = 0)
       });
       const site = isHogwarts ? getHogwartsPavingSite(building, profile, rotation,
         getHogwartsBuildingFacing(building.type, building.rotation, rotation)) : null;
+      // Courtyard dimensions and the foundation offset are painted in view
+      // space. Register both in world space before routing roads to the rim.
+      const offset = screenVectorToWorld({ rotation }, 0, presentation.pavingCenterY);
       return {
         site,
         id: building.id,
         type: building.type,
         nation,
         side: building.side,
-        x: site ? site.center.x : building.x,
-        y: site ? site.center.y : building.y + (presentation.pavingCenterY ?? def.h * 0.22),
-        pavingAngle: presentation.groundRadius ? -rotation : 0,
+        x: site ? site.center.x : building.x + offset.x,
+        y: site ? site.center.y : building.y + offset.y,
+        pavingAngle: site ? site.angle : -rotation,
         placementRotation: building.rotation || 0,
         obstacleX: building.x,
         obstacleY: building.y,
