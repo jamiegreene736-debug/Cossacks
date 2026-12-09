@@ -13,6 +13,7 @@ import {
 import { createWorld, getUnitRuntimeStats, reserveUnitIds } from './sim.js';
 import { PLAYER_TEAM, RIVAL_TEAM } from './teams.js';
 import { initializeWitchFlight } from './witch-flight.js';
+import { normalizeFortificationGeometry } from './fortifications.js';
 import { normalizeRailwayState } from './railways.js';
 import { normalizeRailwayAiState } from './railway-ai.js';
 
@@ -216,6 +217,7 @@ export function restoreGameSnapshot(snapshot) {
   repairEconomyLedgers(world);
   repairFieldAttachments(world);
   normalizeRailwayState(world);
+  normalizeFortificationGeometry(world);
 
   const entities = new Map();
   for (const entity of [...world.units, ...world.buildings, ...world.resources]) entities.set(entity.id, entity);

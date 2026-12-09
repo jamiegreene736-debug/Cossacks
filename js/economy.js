@@ -563,7 +563,8 @@ export function validatePlacement(world, side, type, x, y, options = {}) {
       }
       continue;
     }
-    if (structuresOverlap(candidate, b, 14)) {
+    // An attached stair needs a soldier-width approach at its foot.
+    if (structuresOverlap(candidate, b, wallAttachment ? UNIT_TYPES.musk.radius * 2 : 14)) {
       return reject('Too close to another building.');
     }
   }

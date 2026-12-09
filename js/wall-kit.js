@@ -7,9 +7,11 @@
 // owns visual continuity, piece roles and extension guidance.
 
 import { BUILDING_TYPES } from './config.js';
+import { WALL_BODY_WIDTH, WALL_WALK_HALF_WIDTH, WALL_WALK_ELEVATION, GATE_WALK_ELEVATION,
+  WALL_STAIR_GEOMETRY } from './fortification-dimensions.js';
 import {
   fortificationAxis, fortificationEndpoints, fortificationFrame,
-  isFortificationType, isWallSegmentType,
+  isFortificationType, isWallSegmentType, wallStairPoint,
 } from './fortifications.js';
 
 export { isWallSegmentType };
@@ -25,7 +27,7 @@ export const WALL_MODULE_LENGTH_4M = WALL_KIT_UNITS_PER_METRE * 4; // 88
  * Walkable thickness of the terreplein body (about 2.0 m). Matches BUILDING
  * footprint height so pathing, wall-walk slots and art stay in agreement.
  */
-export const WALL_KIT_THICKNESS = WALL_KIT_UNITS_PER_METRE * 1.0; // 22
+export const WALL_KIT_THICKNESS = WALL_BODY_WIDTH;
 
 /** Shared edge inset used when neighbouring modules overlap to hide the joint. */
 export const WALL_KIT_SEAM_OVERLAP = 7;
@@ -221,12 +223,10 @@ export function classifyWallKitTopology(building, world, { includeIncomplete = f
   const joinedEnds = neighborCounts.map(count => count > 0);
   const gateJoinedEnds = neighborsByEnd.map(list => list.some(neighbor => neighbor.type === 'gate'));
   const selfAxis = fortificationAxis(building.orientation);
-  const bendRadians = neighborsByEnd.map((list, endIndex) => {
-    if (!list.length) return 0;
-    // Use the strongest angular departure among neighbours at this socket.
-    let strongest = 0;
-    for (const neighbor of list) {
-      const endpoint = fortificationEndpoints(building)[endIndex];
+  const endpoints = fortificationEndpoints(building);
+  const turnsByEnd = neighborsByEnd.map((list, endIndex) =>
+    list.map(neighbor => {
+      const endpoint = endpoints[endIndex];
       const neighborAxis = fortificationAxis(neighbor.orientation);
       const intoNeighbor = (neighbor.x - endpoint.x) * neighborAxis.x
         + (neighbor.y - endpoint.y) * neighborAxis.y;
@@ -235,10 +235,10 @@ export function classifyWallKitTopology(building, world, { includeIncomplete = f
       const forward = endIndex === 0 ? -1 : 1;
       const sign = Math.sign(intoNeighbor) * forward;
       const angle = angleBetweenAxes(selfAxis, { x: neighborAxis.x * sign, y: neighborAxis.y * sign });
-      if (Math.abs(angle) > Math.abs(strongest)) strongest = angle;
-    }
-    return endIndex === 0 ? -strongest : strongest;
-  });
+      return endIndex === 0 ? -angle : angle;
+    }));
+  const bendRadians = turnsByEnd.map(turns => turns.reduce((strongest, angle) =>
+    Math.abs(angle) > Math.abs(strongest) ? angle : strongest, 0));
 
   const cornerOwners = neighborsByEnd.map((neighbors, i) => neighbors.length === 1
     && isWallSegmentType(neighbors[0].type) && building.id < neighbors[0].id
@@ -260,6 +260,7 @@ export function classifyWallKitTopology(building, world, { includeIncomplete = f
     pieceId,
     width: building.w ?? BUILDING_TYPES[building.type].w,
     cornerOwners,
+    turnsByEnd,
     piece: WALL_KIT_PIECES[pieceId],
     joinedEnds,
     gateJoinedEnds,
@@ -295,6 +296,12 @@ export function wallKitWorldUvOrigin(building) {
 export function wallKitSockets(building) {
   const frame = fortificationFrame(building.type, building.x, building.y, building.orientation, 0, building.w);
   if (!frame) return [];
+  if (building.type === 'wall_stairs') {
+    const top = wallStairPoint(building, null, 1);
+    const inward = building.stairSide === -1 ? 1 : -1;
+    return [{ id: 'host', index: 0, x: top.x, y: top.y, elevation: top.elevation,
+      outward: { x: frame.normal.x * inward, y: frame.normal.y * inward }, normal: frame.axis }];
+  }
   return [-1, 1].map((sign, index) => ({
     id: sign < 0 ? 'neg' : 'pos',
     index,
@@ -341,13 +348,13 @@ export function wallKitCollisionProfile(type = 'wall') {
     box: Object.freeze({
       length: def.w,
       thickness: def.h,
-      height: type === 'gate' ? 57 : 40,
+      height: type === 'gate' ? GATE_WALK_ELEVATION : WALL_WALK_ELEVATION,
     }),
     walkSurface: Object.freeze({
       // Recessed terreplein between parapets — characters walk the full length.
-      halfLength: def.w * 0.5 - 1.5,
-      halfThickness: Math.max(2.5, def.h * 0.5 - 3.4),
-      elevation: type === 'gate' ? 57 : 40,
+      halfLength: type === 'wall_stairs' ? WALL_STAIR_GEOMETRY.clearHalfWidth : def.w * 0.5,
+      halfThickness: type === 'wall_stairs' ? WALL_STAIR_GEOMETRY.run * 0.5 : WALL_WALK_HALF_WIDTH,
+      elevation: type === 'gate' ? GATE_WALK_ELEVATION : WALL_WALK_ELEVATION,
     }),
     outerParapet: Object.freeze({
       halfThickness: 2.15,

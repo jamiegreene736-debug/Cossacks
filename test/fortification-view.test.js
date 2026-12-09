@@ -10,9 +10,32 @@ import assert from 'node:assert/strict';
 import { createWorld, damage, spawnUnit } from '../js/sim.js';
 import { assignBuilders, createBuilding, stepEconomy } from '../js/economy.js';
 import { BUILDING_TYPES } from '../js/config.js';
-import { fortificationAxis, fortificationEndpoints } from '../js/fortifications.js';
+import { fortificationAxis, fortificationEndpoints, GATE_PASSABLE_PROGRESS, GATE_WALK_ELEVATION } from '../js/fortifications.js';
 import { snapWallKitPieceToSocket, wallKitSockets } from '../js/wall-kit.js';
 import { bdFortViewAngle, getBuildingPresentation, getFortificationRenderProfile, setBuildingRefs } from '../js/gfx/buildings.js';
+
+import { GATE_ARCH, gateArchLip, gateGrilleBottom } from '../js/gfx/gatehouse-geometry.js';
+import { getRegisteredCharacterPose } from '../js/gfx/character-registration.js';
+
+test('the open gate clears the real musketeer poses while supporting its stone bridge', () => {
+  const heights = [];
+  for (const [sheet, frames] of [['musketeers', 4], ['musketeersWalk', 6]]) {
+    for (let row = 0; row < 2; row++) {
+      for (let frame = 0; frame < frames; frame++) {
+        heights.push(-getRegisteredCharacterPose(sheet, row, frame, 0, 0).destY);
+      }
+    }
+  }
+  const tallest = Math.max(...heights);
+  assert.ok(gateArchLip(0) >= tallest * 1.12, 'clear height at the crown');
+  for (const x of [-12, 12]) {
+    assert.ok(gateArchLip(x) >= Math.max(42, tallest + 2), 'head clearance away from the centerline');
+  }
+  assert.ok(GATE_WALK_ELEVATION - gateArchLip(0) - GATE_ARCH.ring >= 5, 'stone above the arch ring');
+  // The visual gate is baked in tenths, while collision updates continuously.
+  const passableFrame = Math.round(GATE_PASSABLE_PROGRESS * 10) / 10;
+  assert.ok(gateGrilleBottom(passableFrame) >= tallest + 2, 'raised spikes clear an approaching hat');
+});
 
 const VIEW_ROTATIONS = [0, Math.PI / 2, Math.PI, Math.PI * 1.5];
 

@@ -124,6 +124,7 @@ export function applyMoveOrder(units, dx, dy, formation, options = {}) {
   for (let i = 0; i < sortedUnits.length; i++) {
     const u = sortedUnits[i];
     const s = sortedSlots[i];
+    if (u.wallMount || u.wallOrder || u.wallTravel) u.wallCommand = 'move';
     clearUnitPath(u);
     u.orderX = dx + rx * s.a - fx * s.b;
     u.orderY = dy + ry * s.a - fy * s.b;
@@ -227,6 +228,7 @@ export function applyAttackOrder(units, target) {
   for (let index = 0; index < orderedUnits.length; index++) {
     const u = orderedUnits[index];
     if (u.state === 'flee') continue;
+    if (u.wallMount || u.wallOrder || u.wallTravel) u.wallCommand = 'attack';
     clearUnitPath(u);
     if (ANIMATED_MILITARY_TYPES.has(u.type) && !u.moving) {
       u.animT = sharedAnimT;
@@ -242,6 +244,7 @@ export function applyAttackOrder(units, target) {
 
 export function haltOrder(units) {
   for (const u of units) {
+    if (u.wallMount || u.wallOrder || u.wallTravel) u.wallCommand = 'halt';
     clearUnitPath(u);
     u.orderX = NaN;
     u.orderTarget = null;

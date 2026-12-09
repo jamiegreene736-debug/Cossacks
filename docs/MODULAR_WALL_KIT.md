@@ -16,8 +16,7 @@ walls (Cossacks), implemented on the game's connected Canvas model.
 | Gatehouse | `gate` | 104 wu standalone, 88 wu converted | Arched passage, swinging doors and raised firing deck |
 | Ramp / stair | `wall_stairs` | — | Access to the terreplein |
 
-World units use `WALL_KIT_UNITS_PER_METRE = 22`, so thickness `h: 22` is a
-nominal 1 m wall body.
+The curtain is 48 world units thick, with 36 units of clear paved walk between the parapets. Gatehouses are 52 units thick. Longitudinal sockets remain on the 22-unit module grid.
 
 ## Zero-seam contract
 
@@ -63,10 +62,10 @@ Completed modules draw from a stamp cache keyed by camera-relative orientation, 
 
 - The wall footprint uses the oriented `fortificationFrame` box. Opening the gate clears its arch while its side piers remain solid.
 - Musketeers and pikemen follow the recessed walkway between parapets and occupy slots
-  along the full connected run (2 slots on short modules, 5 on 4 m, 4 on gates).
+  in two rows, 18 world units apart (4 slots on short modules, 10 on full modules and 8 on gates).
 - Outer parapet is visual only for blocking; units stay on the walk elevation
   (`WALL_WALK_ELEVATION` / gate elevation).
-- Stairs (`wall_stairs`) are the only legal ascent — no clipping teleports.
+- Each staircase has 12 treads along a 64-unit run. The 36-unit-wide stair seats its landing 8 units inside the curtain footprint and rises to the 40-unit firing walk.
 
 ## Materials / textures
 

@@ -20,7 +20,7 @@ import { sfx } from './audio.js';
 import { initializeEconomy, stepEconomy, onUnitKilled, onBuildingDestroyed } from './economy.js';
 import { corpseDecalTiming } from './gfx/decals.js';
 import {
-  dismountWallUnit, lineHitsFortificationMasonry, resolveUnitFortificationCollision,
+  dismountWallUnits, lineHitsFortificationMasonry, resolveUnitFortificationCollision,
   isGatePassable, updateWallAssignment,
 } from './fortifications.js';
 import {
@@ -282,7 +282,7 @@ function flash(world, x, y, big, elevation = 0, wandHeading) {
 
 function flee(world, u) {
   if (u.type === 'gun') return; // crews stand by their guns
-  dismountWallUnit(world, u);
+  dismountWallUnits(world, [u]);
   u.state = 'flee';
   u.orderX = NaN;
   u.orderTarget = null;
@@ -412,7 +412,7 @@ function kill(world, entity, attacker = null) {
 function fireBlocked(world, u, t, d) {
   for (const wall of blockingFortifications) {
     if (wall !== t && wall.id !== u.wallMount?.wallId
-      && lineHitsFortificationMasonry(wall, u.x, u.y, t.x, t.y, 1, world.time)) return true;
+      && lineHitsFortificationMasonry(wall, u.x, u.y, t.x, t.y, 1, world.time, world)) return true;
   }
   const nx = (t.x - u.x) / d, ny = (t.y - u.y) / d;
   const active = world.active;
@@ -666,6 +666,15 @@ function updateUnit(world, u, dt) {
   u.moving = false;
 
   if (u.state === 'flee') {
+    if (u.wallTravel || u.wallMount) {
+      const wallState = updateWallAssignment(world, u, dt);
+      u.state = 'flee';
+      if (wallState !== 'dismounted') {
+        advanceCharacterGait(u, Math.hypot(u.x - u.px, u.y - u.py));
+        u.animT += dt;
+        return;
+      }
+    }
     const dirX = -sideFrontDirection(world, u.side);
     const oldX = u.x, oldY = u.y;
     if (isBroomWitch(u)) {
@@ -689,8 +698,11 @@ function updateUnit(world, u, dt) {
   if (u.morale < 100) u.morale = Math.min(100, u.morale + 1.5 * dt);
 
   const wallState = updateWallAssignment(world, u, dt);
-  if (wallState === 'walking' || wallState === 'ascending') {
-    advanceCharacterGait(u, Math.hypot(u.x - u.px, u.y - u.py));
+  if (wallState === 'walking' || wallState === 'ascending' || wallState === 'dismounted') {
+    const moveX = u.x - u.px, moveY = u.y - u.py;
+    const advance = Math.hypot(moveX, moveY);
+    if (advance > 0.001) setMovementFacing(u, moveX / advance, dt);
+    advanceCharacterGait(u, advance);
     u.animT += dt;
     return;
   }
@@ -712,7 +724,8 @@ function updateUnit(world, u, dt) {
     if (u.state === 'move' && Number.isNaN(u.orderX)) u.state = 'idle';
   }
   u.acquireT -= dt;
-  if (!peaceActive && u.acquire > 0 && u.acquireT <= 0) {
+  if (wallState === 'approaching') u.target = null;
+  if (!peaceActive && wallState !== 'approaching' && u.acquire > 0 && u.acquireT <= 0) {
     u.acquireT = 0.35 + Math.random() * 0.35;
     if (u.orderTarget) {
       u.target = u.orderTarget;
@@ -1014,6 +1027,7 @@ export function step(world, dt) {
   for (const u of world.units) {
     if (u.alive) {
       u.px = u.x; u.py = u.y;
+      if (u.wallElevation !== undefined) u.pWallElevation = u.wallElevation;
       snapshotWitchFlight(u);
       active.push(u);
     }
@@ -1046,7 +1060,7 @@ export function step(world, dt) {
       updateUnit(world, u, dt);
       stepWitchFlight(u, dt);
       if (!u.wallMount && !u.wallAscent && !u.wallTravel) {
-        resolveUnitFortificationCollision(u, blockingFortifications, world.time);
+        resolveUnitFortificationCollision(u, blockingFortifications, world.time, world);
         resolveUnitStructureCollision(u, nearbyGroundBuildings(world, u));
       }
     }
@@ -1085,7 +1099,7 @@ export function step(world, dt) {
         }
       }
     });
-    resolveUnitFortificationCollision(u, blockingFortifications);
+    resolveUnitFortificationCollision(u, blockingFortifications, world.time, world);
     resolveUnitStructureCollision(u, nearbyGroundBuildings(world, u));
     clampPos(u);
   }

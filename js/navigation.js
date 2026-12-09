@@ -3,7 +3,7 @@
 // result back into natural-looking waypoints around walls and settlement props.
 
 import { WORLD } from './config.js';
-import { fortificationAxis, isGatePassable, lineHitsFortificationMasonry } from './fortifications.js';
+import { fortificationAxis, gateGroundDrums, isGatePassable, lineHitsFortificationMasonry } from './fortifications.js';
 import {
   pointInsideStructure, segmentIntersectsStructure, structureBlocksGround, structureObstacleFrame,
 } from './obstacles.js';
@@ -59,8 +59,10 @@ function localCell(world, x, y) {
     for (const b of world.buildings) {
       if (!b.alive) continue;
       const f = structureObstacleFrame(b, PADDED_CLEARANCE);
-      if (f) add(b, Math.abs(f.axis.x) * f.halfLength + Math.abs(f.normal.x) * f.halfThickness,
-        Math.abs(f.axis.y) * f.halfLength + Math.abs(f.normal.y) * f.halfThickness, 'buildings');
+      if (f) {
+        const extent = obstacleExtent(world, b, f, PADDED_CLEARANCE);
+        add(b, extent.x, extent.y, 'buildings');
+      }
     }
     for (const r of world.resources) {
       if (r.alive && r.amount > 0) add(r, r.radius + PADDED_CLEARANCE, r.radius + PADDED_CLEARANCE, 'resources');
@@ -68,6 +70,18 @@ function localCell(world, x, y) {
     localMaps.set(world, map);
   }
   return map.cells.get(Math.floor(y / LOCAL_CELL) * LOCAL_COLUMNS + Math.floor(x / LOCAL_CELL)) || EMPTY_CELL;
+}
+
+function obstacleExtent(world, building, frame, clearance) {
+  let x = Math.abs(frame.axis.x) * frame.halfLength + Math.abs(frame.normal.x) * frame.halfThickness;
+  let y = Math.abs(frame.axis.y) * frame.halfLength + Math.abs(frame.normal.y) * frame.halfThickness;
+  if (building.type === 'gate') {
+    for (const drum of gateGroundDrums(building, world)) {
+      x = Math.max(x, Math.abs(drum.x - building.x) + drum.radius + clearance);
+      y = Math.max(y, Math.abs(drum.y - building.y) + drum.radius + clearance);
+    }
+  }
+  return { x, y };
 }
 
 export function nearbyGroundBuildings(world, unit) {
@@ -80,7 +94,7 @@ export function pointBlocksGround(world, x, y, clearance = 7) {
   const candidates = clearance <= PADDED_CLEARANCE ? localCell(world, x, y) : world;
   for (const building of candidates.buildings) {
     if (building.alive && building.complete && building.type === 'gate') {
-      if (lineHitsFortificationMasonry(building, x, y, x, y, clearance, world.time)) return true;
+      if (lineHitsFortificationMasonry(building, x, y, x, y, clearance, world.time, world)) return true;
     } else if (structureBlocksGround(building, world.time)
       && pointInsideStructure(building, x, y, clearance)) return true;
   }
@@ -97,7 +111,7 @@ export function segmentBlocksGround(world, x0, y0, x1, y1, clearance = 7) {
   const candidates = clearance <= PADDED_CLEARANCE && sameCell ? localCell(world, x0, y0) : world;
   for (const building of candidates.buildings) {
     if (building.alive && building.complete && building.type === 'gate') {
-      if (lineHitsFortificationMasonry(building, x0, y0, x1, y1, clearance, world.time)) return true;
+      if (lineHitsFortificationMasonry(building, x0, y0, x1, y1, clearance, world.time, world)) return true;
     } else if (structureBlocksGround(building, world.time)
       && segmentIntersectsStructure(building, x0, y0, x1, y1, clearance)) return true;
   }
@@ -266,10 +280,9 @@ function occupancyGrid(world, clearance) {
   };
   for (const b of cache.shapes) {
     const f = structureObstacleFrame(b, clearance);
-    const rx = Math.abs(f.axis.x) * f.halfLength + Math.abs(f.normal.x) * f.halfThickness;
-    const ry = Math.abs(f.axis.y) * f.halfLength + Math.abs(f.normal.y) * f.halfThickness;
-    mark(b.x, b.y, rx, ry, (x, y) => b.type === 'gate'
-      ? lineHitsFortificationMasonry(b, x, y, x, y, clearance, world.time)
+    const extent = obstacleExtent(world, b, f, clearance);
+    mark(b.x, b.y, extent.x, extent.y, (x, y) => b.type === 'gate'
+      ? lineHitsFortificationMasonry(b, x, y, x, y, clearance, world.time, world)
       : pointInsideStructure(b, x, y, clearance));
   }
   for (const r of cache.deposits) {
@@ -296,14 +309,29 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
     const nx = -axis.y, ny = axis.x;
     const side = Math.sign((startX - gate.x) * nx + (startY - gate.y) * ny);
     if (!side || side * ((goalX - gate.x) * nx + (goalY - gate.y) * ny) >= 0) continue;
-    const offset = (gate.h / 2 + clearance + 8) * side;
-    const entry = { x: gate.x + nx * offset, y: gate.y + ny * offset };
-    const exit = { x: gate.x - nx * offset, y: gate.y - ny * offset };
-    const length = Math.hypot(startX - entry.x, startY - entry.y) + 2 * Math.abs(offset)
+    let front = gate.h / 2, back = gate.h / 2;
+    for (const drum of gateGroundDrums(gate, world)) {
+      const across = (drum.x - gate.x) * nx + (drum.y - gate.y) * ny;
+      front = Math.max(front, across + drum.radius);
+      back = Math.max(back, -across + drum.radius);
+    }
+    front += clearance + 8; back += clearance + 8;
+    const approachPoint = (point, direction) => {
+      const offset = direction > 0 ? front : back;
+      // An oblique approach may need to round the near drum before turning
+      // onto the centerline. Start close to the arch, then test wider leads.
+      for (const extra of [0, 12, 25, 42]) {
+        const reach = direction * (offset + extra);
+        const p = { x: gate.x + nx * reach, y: gate.y + ny * reach };
+        if (!segmentBlocksGround(world, point.x, point.y, p.x, p.y, clearance)) return p;
+      }
+      return null;
+    };
+    const entry = approachPoint(start, side), exit = approachPoint(goal, -side);
+    if (!entry || !exit) continue;
+    const length = Math.hypot(startX - entry.x, startY - entry.y) + Math.hypot(entry.x - exit.x, entry.y - exit.y)
       + Math.hypot(goalX - exit.x, goalY - exit.y);
-    if (length >= bestLength || segmentBlocksGround(world, startX, startY, entry.x, entry.y, clearance)
-      || segmentBlocksGround(world, entry.x, entry.y, exit.x, exit.y, clearance)
-      || segmentBlocksGround(world, exit.x, exit.y, goalX, goalY, clearance)) continue;
+    if (length >= bestLength || segmentBlocksGround(world, entry.x, entry.y, exit.x, exit.y, clearance)) continue;
     gateRoute = [entry, exit, goal];
     bestLength = length;
   }

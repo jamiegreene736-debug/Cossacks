@@ -342,7 +342,9 @@ export function getWitchFlightFrame(unit) {
 
 // An elevated object is lifted along the screen vertical in every camera view.
 export function unitElevation(unit, alpha = 1) {
-  const wall = unit.wallElevation || 0;
+  const current = unit.wallElevation || 0;
+  const before = unit.pWallElevation ?? current;
+  const wall = before + (current - before) * alpha;
   if (!isBroomWitch(unit)) return wall;
   const height = unit.flightHeight || 0;
   const previous = unit.pFlightHeight ?? height;

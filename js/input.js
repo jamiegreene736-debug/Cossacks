@@ -11,9 +11,10 @@ import {
   findResourceAt, isRepairableBuilding, setRallyPoint,
 } from './economy.js';
 import {
-  assignInfantryToWall, canOccupyWall, deckHeight, dismountWallUnits, fortificationAxis, pointInsideFortification,
+  assignInfantryToWall, canOccupyWall, dismountWallUnits, isGatePassable, pointInsideFortification,
   isFortificationType, rotateFortificationOrientation,
 } from './fortifications.js';
+import { pickRampartSurface } from './rampart-picking.js';
 import { formatPeaceTime, isPeaceTime } from './truce.js';
 import { assignUnitPath, clearUnitPath, pointBlocksGround } from './navigation.js';
 import {
@@ -297,28 +298,8 @@ export function canPlayerSelectEntity(world, entity) {
     && world.sides[entity.side]?.team === controlledTeam;
 }
 
-// Elevated sprites stay screen-upright as the board turns. Undo the same lift
-// used by the renderer before testing a firing walk or the soldier on it.
-function visibleWallAt(world, x, y, side) {
-  const sin = Math.sin(camera.rotation || 0), cos = Math.cos(camera.rotation || 0);
-  let best = null, bestDistance = Infinity;
-  for (const wall of world.buildings) {
-    if (!wall.alive || !wall.complete || !isFortificationType(wall.type)
-      || (side != null && wall.side !== side)) continue;
-    const axis = fortificationAxis(wall.orientation);
-    // Gate wings rise towards the central platform. Test each deck height
-    // against its local surface, so side views remain clickable on the slope.
-    const heights = wall.type === 'gate' ? [40, 48, 57] : [40];
-    for (const height of heights) {
-      const wx = x + sin * height, wy = y + cos * height;
-      if (!pointInsideFortification(wall, wx, wy, 5)) continue;
-      const dx = wx - wall.x, dy = wy - wall.y;
-      const along = dx * axis.x + dy * axis.y;
-      const distance = Math.abs(dx * axis.y - dy * axis.x) + Math.abs(deckHeight(wall, along) - height);
-      if (distance < bestDistance) { best = wall; bestDistance = distance; }
-    }
-  }
-  return best;
+function visibleWallAt(world, x, y, side = null) {
+  return pickRampartSurface(world, x, y, camera.rotation, side)?.building || null;
 }
 
 function elevatedUnitAt(world, x, y) {
@@ -405,15 +386,15 @@ function finishSelect(additive) {
   if (dx < 6 && dy < 6) {
     const point = screenToWorld(drag.x1, drag.y1);
     const entity = findPlayerSelectableEntityAt(world, point.x, point.y);
-    if (entity) {
-      picked = [entity];
-    } else if (!additive && issuePrimaryUnitCommand(
-      world, getSelection(), point.x, point.y, currentFormation,
-    )) {
+    // Clicking a soldier still selects them. Clicking a tread or a deck with
+    // infantry selected is a move order, just like clicking open ground.
+    if (!additive && (!entity || isFortificationType(entity.type) || entity.type === 'wall_stairs')
+        && issuePrimaryUnitCommand(world, getSelection(), point.x, point.y, currentFormation)) {
       callbacks.onSelection?.(getSelection());
       updateResourceHover(drag.x1, drag.y1);
       return;
     }
+    if (entity) picked = [entity];
   } else {
     const left = Math.min(start.x, end.x), right = Math.max(start.x, end.x);
     const top = Math.min(start.y, end.y), bottom = Math.max(start.y, end.y);
@@ -455,7 +436,8 @@ function issueOrder(screenX, screenY) {
   const enemy = visibleEntityAt(world, point.x, point.y);
   if (enemy && attackUnits(world, units, enemy)) return;
 
-  const ownEntity = visibleWallAt(world, point.x, point.y, controlledSide)
+  const surface = pickRampartSurface(world, point.x, point.y, camera.rotation, controlledSide);
+  const ownEntity = surface?.building
     || findEntityAt(world, point.x, point.y, controlledSide);
   if (assignVillagersToConstruction(world, workers, ownEntity)) {
     world.flags.push({ x: ownEntity.x, y: ownEntity.y, life: 1.2, max: 1.2 });
@@ -470,23 +452,11 @@ function issueOrder(screenX, screenY) {
     return;
   }
 
-  const infantry = units.filter(canOccupyWall);
-  if (infantry.length && ownEntity?.entityKind === 'building' && ownEntity.complete) {
-    const result = assignInfantryToWall(world, infantry, ownEntity);
-    if (result.assigned) {
-      world.flags.push({ x: ownEntity.x, y: ownEntity.y, life: 1.2, max: 1.2, rally: true });
-      callbacks.onPlayerCommand?.({ kind: 'mount-wall', side: controlledSide,
-        unitIds: infantry.map(u => u.id), targetId: ownEntity.id });
-      callbacks.onToast?.(result.message, 'good');
-      callbacks.onOrder?.('move');
-      return;
-    }
-    if (ownEntity.type === 'wall' || ownEntity.type === 'wall_short'
-      || ownEntity.type === 'gate' || ownEntity.type === 'wall_stairs') {
-      callbacks.onToast?.(result.message, 'danger');
-      return;
-    }
+  if (!surface && units.length && isOpenGateFloor(world, ownEntity, point.x, point.y)) {
+    moveUnitsTo(world, units, point.x, point.y, currentFormation);
+    return;
   }
+  if (orderRampart(world, units, ownEntity, surface)) return;
 
   const resource = findResourceAt(world, point.x, point.y);
   if (workers.length && resource && assignGatherers(world, workers, resource)) {
@@ -579,7 +549,7 @@ function announceBuildingRally(world, selectedBuildings, point, rally) {
 
 function moveUnitsTo(world, units, x, y, formation) {
   if (!units.length) return false;
-  dismountWallUnits(world, units);
+  dismountWallUnits(world, units, { x, y });
   let fromX = 0;
   let fromY = 0;
   for (const unit of units) {
@@ -652,12 +622,15 @@ function attackUnits(world, units, target) {
   return true;
 }
 
+function isOpenGateFloor(world, building, x, y) {
+  return building?.type === 'gate' && building.complete && isGatePassable(building, world.time)
+    && pointInsideFortification(building, x, y) && !pointBlocksGround(world, x, y, 7);
+}
+
 export function isOpenGroundMoveTarget(world, x, y) {
-  return Boolean(world)
-    && x >= 0 && x <= WORLD.w && y >= 0 && y <= WORLD.h
-    && !pointBlocksGround(world, x, y, 7)
-    && !findEntityAt(world, x, y)
-    && !findResourceAt(world, x, y);
+  if (!world || x < 0 || x > WORLD.w || y < 0 || y > WORLD.h || findResourceAt(world, x, y)) return false;
+  const entity = findEntityAt(world, x, y);
+  return entity ? isOpenGateFloor(world, entity, x, y) : !pointBlocksGround(world, x, y, 7);
 }
 
 export function issueVillagerGroundMove(world, selected, x, y, formation = 'line') {
@@ -668,12 +641,34 @@ export function issueVillagerGroundMove(world, selected, x, y, formation = 'line
   return moveUnitsTo(world, units, x, y, formation);
 }
 
+function orderRampart(world, units, building, point) {
+  if (!building?.complete || (!isFortificationType(building.type) && building.type !== 'wall_stairs')) return false;
+  const infantry = units.filter(unit => unit.side === building.side && canOccupyWall(unit));
+  if (!infantry.length) return false;
+  const result = assignInfantryToWall(world, infantry, building, point);
+  if (result.assigned) {
+    const mark = point || { x: building.x, y: building.y, elevation: 0 };
+    world.flags.push({ x: mark.x, y: mark.y, elevation: mark.elevation, life: 1.2, max: 1.2, rally: true });
+    callbacks.onPlayerCommand?.({ kind: 'mount-wall', side: building.side,
+      unitIds: infantry.map(unit => unit.id), targetId: building.id,
+      ...(point && { x: point.x, y: point.y }) });
+    callbacks.onOrder?.('move');
+  }
+  callbacks.onToast?.(result.message, result.assigned ? 'good' : 'danger');
+  return true;
+}
+
 export function issuePrimaryUnitCommand(world, selected, x, y, formation = 'line') {
   const side = selected.find(entity => entity?.alive && entity.entityKind !== 'building')?.side ?? controlledSide;
   const units = selected.filter(entity => entity.alive && entity.side === side
     && entity.entityKind !== 'building');
   if (!world || units.length === 0) return false;
+  const surface = pickRampartSurface(world, x, y, camera.rotation, side);
+  if (surface && !elevatedUnitAt(world, x, y) && orderRampart(world, units, surface.building, surface)) return true;
   const enemy = visibleEntityAt(world, x, y);
+  if (!surface && isOpenGateFloor(world, enemy, x, y) && !areHostileSides(world, side, enemy.side)) {
+    return moveUnitsTo(world, units, x, y, formation);
+  }
   if (enemy && !areHostileSides(world, units[0].side, enemy.side)) return false;
   if (enemy) return attackUnits(world, units, enemy);
   if (!isOpenGroundMoveTarget(world, x, y)) return false;
@@ -748,7 +743,11 @@ function updateResourceHover(screenX, screenY) {
     ? screenToWorld(screenX, screenY) : null;
   const enemy = point ? visibleEntityAt(getWorld(), point.x, point.y) : null;
   const hostileEnemy = enemy && areHostileSides(getWorld(), controlledSide, enemy.side) ? enemy : null;
-  movePreview = hostileEnemy
+  const deck = point && !hostileEnemy && selected.some(unit => unit.alive && canOccupyWall(unit))
+    && !elevatedUnitAt(getWorld(), point.x, point.y)
+    ? pickRampartSurface(getWorld(), point.x, point.y, camera.rotation, controlledSide) : null;
+  movePreview = deck ? { kind: 'rampart', x: deck.x, y: deck.y, elevation: deck.elevation }
+    : hostileEnemy
     ? { kind: 'attack', x: hostileEnemy.x, y: hostileEnemy.y, radius: hostileEnemy.radius, target: hostileEnemy }
     : point && isOpenGroundMoveTarget(getWorld(), point.x, point.y)
       ? { kind: 'move', x: point.x, y: point.y }
@@ -757,7 +756,7 @@ function updateResourceHover(screenX, screenY) {
   const buildWork = construction || repair;
   inputCanvas?.classList.toggle('cursor-gather', Boolean(target) && !attackTarget && !buildWork);
   inputCanvas?.classList.toggle('cursor-build', Boolean(buildWork) && !attackTarget);
-  inputCanvas?.classList.toggle('cursor-move', movePreview?.kind === 'move');
+  inputCanvas?.classList.toggle('cursor-move', movePreview?.kind === 'move' || movePreview?.kind === 'rampart');
   inputCanvas?.classList.toggle('cursor-attack', Boolean(attackTarget)
     || movePreview?.kind === 'attack');
   callbacks.onResourceHover?.({

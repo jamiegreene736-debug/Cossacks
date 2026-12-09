@@ -27,7 +27,7 @@ import {
   getProductionArt,
   getProductionFrameSlice,
 } from './gfx/art-assets.js';
-import { fortificationCorners, isFortificationType } from './fortifications.js';
+import { canOccupyWall, fortificationCorners, isFortificationType } from './fortifications.js';
 import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
 import { ARTILLERY_ROLL_FRAMES, getMilitaryFrame } from './military-animation.js';
 import { getCharacterMotion } from './character-animation.js';
@@ -35,6 +35,7 @@ import { drawPrintedModel } from './gfx/printed-models.js';
 import { drawFortificationGroundShadows } from './gfx/fortification-shadows.js';
 import { drawRailwayEntity } from './gfx/railways.js';
 import { drawStationGround } from './gfx/station-ground.js';
+import { drawGateThreshold } from './gfx/gatehouse-ground.js';
 import { getHogwartsPavingSite, routeHogwartsLane } from './gfx/hogwarts-paving.js';
 import { drawTrainGround, drawTrainVehicle } from './gfx/train.js';
 import {
@@ -57,7 +58,7 @@ import { playerTeam } from './teams.js';
 import { setBuildingRefs, bdResetCaches, drawResourceNode, drawFarm, drawHogwartsGroundShadows,
          getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing,
          drawFarmForeground, drawFoundation, drawCompleteBuilding, drawBuilding,
-         drawBuildingCollapse, drawRampartCover, getFortificationRenderProfile } from './gfx/buildings.js';
+         drawBuildingCollapse, drawRampartCover, drawWallStairCover, getFortificationRenderProfile } from './gfx/buildings.js';
 import { setCompositeRefs, setCompositeView, setCompositeTrampleLayer,
          buildCompositeTextures, buildMinimapBase, drawLightingPass,
          drawTowerAttackRanges, drawSelection, drawHealthBars, drawOrderFlags, drawDragRect,
@@ -950,6 +951,7 @@ function buildNationSprites(nationKey, side = 0) {
   for (const [type, def] of Object.entries(defs)) {
     const right = [], left = [];
     const bakedPoses = new Map();
+    const rampartInfantry = def.military && canOccupyWall({ type, nation: nationKey });
     for (let frameIndex = 0; frameIndex < def.frames.length; frameIndex++) {
       const [
         pose, leg, action = null, sourceFrame = frameIndex, sourceKind = 'default',
@@ -987,10 +989,12 @@ function buildNationSprites(nationKey, side = 0) {
       const box = characterBakeBox(def, poseBounds, workerTool || pose === 'flutter');
       const [c, g] = frameCanvas(box.w, box.h);
       g.translate(-box.x, -box.y);
+      let separateFooting = false;
       if (production) {
         const onGround = sourceKind !== 'witch-flight'
           || row === 2 || (row === 0 && resolvedSourceFrame === 0);
-        if (onGround) paintProductionFooting(g, def, side);
+        separateFooting = onGround && rampartInfantry && sourceKind !== 'witch-flight';
+        if (onGround && !separateFooting) paintProductionFooting(g, def, side);
         g.imageSmoothingEnabled = true;
         g.imageSmoothingQuality = 'high';
         if (poseBounds) {
@@ -1048,6 +1052,12 @@ function buildNationSprites(nationKey, side = 0) {
         c.worldLeft = box.x - def.ax;
         reflected.worldLeft = -c.worldLeft - box.w;
         c.worldTop = reflected.worldTop = box.y - def.ay;
+      }
+      if (separateFooting) {
+        const footing = { ax: def.ax - box.x, ay: def.ay - box.y, baseRadiusX: def.baseRadiusX,
+          baseRadiusY: def.baseRadiusY, military: true, side };
+        c.footing = footing;
+        reflected.footing = { ...footing, ax: box.w - footing.ax };
       }
       if (bakeKey) bakedPoses.set(bakeKey, [c, reflected]);
     }
@@ -1303,6 +1313,10 @@ function drawMovePreview(preview, zoom, time) {
   const attack = preview.kind === 'attack';
   ctx.save();
   ctx.translate(preview.x, preview.y);
+  if (preview.kind === 'rampart') {
+    ctx.rotate(-(camera.rotation || 0));
+    ctx.translate(0, -preview.elevation);
+  }
   ctx.scale(s, s);
   ctx.globalAlpha = 0.58 + pulse * 0.18;
   ctx.strokeStyle = attack ? '#ffd5c7' : '#f0e9cf';
@@ -1340,14 +1354,31 @@ function drawMovePreview(preview, zoom, time) {
 
 // Reuse entries across frames. Depth uses the screen projection of each
 // contact point, so turning the camera also turns the occlusion order.
-function queueSceneItem(kind, entity, depth, support = null) {
+function queueSceneItem(kind, entity, depth, support = null, footDepth = depth) {
   const index = sceneItems.length;
   const item = scenePool[index] || (scenePool[index] = {});
   item.kind = kind;
   item.support = support;
   item.entity = entity;
   item.depth = Math.round(depth);
+  item.footDepth = footDepth;
   sceneItems.push(item);
+}
+
+// Ground infantry keep their team marker. The same unmarked painting can
+// stand directly on a tread or flagstone. Both forms remain single blits.
+function infantryFrameOnGround(pose) {
+  if (!pose.footing) return pose;
+  if (!pose.withFooting) {
+    const w = pose.width / SCALE, h = pose.height / SCALE;
+    const [c, g] = frameCanvas(w, h);
+    paintProductionFooting(g, pose.footing, pose.footing.side);
+    g.drawImage(pose, 0, 0, w, h);
+    c.worldLeft = pose.worldLeft;
+    c.worldTop = pose.worldTop;
+    pose.withFooting = c;
+  }
+  return pose.withFooting;
 }
 
 function drawUnit(u, alpha, rotation, hoverKind) {
@@ -1374,13 +1405,22 @@ function drawUnit(u, alpha, rotation, hoverKind) {
   const rearView = viewMirrorsHorizontalFacing(rotation);
   const facingValue = u.moving && Number.isFinite(u.visualFacing) ? u.visualFacing : u.facing;
   const flightDirection = witchVisual && witchViewDirection(u, rotation);
-  const visualFacing = flightDirection?.facing ?? ((facingValue >= 0) !== rearView ? 1 : -1);
+  const motionX = u.wallAscent || u.wallTravel
+    ? Math.cos(rotation) * (u.x - u.px) - Math.sin(rotation) * (u.y - u.py) : 0;
+  const visualFacing = flightDirection?.facing ?? (Math.abs(motionX) > 0.03
+    ? Math.sign(motionX) : (facingValue >= 0) !== rearView ? 1 : -1);
   const dir = visualFacing > 0 ? 0 : 1;
   ctx.save();
   ctx.translate(ix, iy);
   ctx.rotate(-rotation);
+  if (u.wallElevation > 0 && !witchVisual) {
+    // Boot contact stays on the paving throughout the climb and over the gate.
+    ctx.fillStyle = 'rgba(36,31,25,.24)';
+    ctx.beginPath(); ctx.ellipse(0.6, 0.4, 5.3, 1.7, 0, 0, Math.PI * 2); ctx.fill();
+  }
   if (witchVisual) drawWitchFlightAtmospherics(ctx, sp, witchVisual, flightDirection, u.id);
-  drawAnimatedCharacterFrame(ctx, sp.frames[dir][frame], sp,
+  const pose = sp.frames[dir][frame];
+  drawAnimatedCharacterFrame(ctx, u.wallElevation > 0 ? pose : infantryFrameOnGround(pose), sp,
     witchVisual?.motion || getCharacterMotion(u, visualFacing));
   drawThrowingTorch(u, 0, 0, visualFacing);
   drawStarWarsEnergyBlade(u, visualFacing);
@@ -1511,6 +1551,7 @@ export function draw(
   drawSettlementPaths(ctx, world, decalView, rotation);
   for (const building of visibleBuildings) {
     if (building.type === STATION_TYPE || building.type === STATION_CONSTRUCTOR_TYPE) drawStationGround(ctx, building);
+    else if (building.type === 'gate' && building.complete) drawGateThreshold(ctx, building);
   }
 
   sceneItems.length = 0;
@@ -1594,11 +1635,11 @@ export function draw(
         depth = Math.max(depth, Math.round(depthAt(support.x, support.y) + lintel) + 1);
       }
     }
-    queueSceneItem('unit', unit, depth, support);
+    queueSceneItem('unit', unit, depth, support, depthAt(x, y));
   }
   drawSelection(ctx, groundSelection, alpha);
   sceneItems.sort((a, b) => a.depth - b.depth
-    || (a.kind === 'unit') - (b.kind === 'unit') || (a.entity.id || 0) - (b.entity.id || 0));
+    || (a.kind === 'unit') - (b.kind === 'unit') || a.footDepth - b.footDepth || (a.entity.id || 0) - (b.entity.id || 0));
   for (const { kind, entity, support } of sceneItems) {
     switch (kind) {
       case 'unit':
@@ -1607,7 +1648,8 @@ export function draw(
           drawSelection(ctx, raisedSelection, alpha);
         }
         drawUnit(entity, alpha, rotation, hoverKind);
-        if (support && isFortificationType(support.type)) drawRampartCover(entity, support, alpha);
+        if (support?.type === 'wall_stairs') drawWallStairCover(entity, support, alpha);
+        else if (support && isFortificationType(support.type)) drawRampartCover(entity, support, alpha);
         break;
       case 'building':
         if (RAILWAY_BUILDING_TYPES.has(entity.type)) drawRailwayEntity(ctx, entity, world.time, rotation, true);
