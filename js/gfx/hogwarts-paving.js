@@ -1,5 +1,6 @@
 // Camera-facing facades have a different world-space doorstep at each view.
 // The lane meets that surveyed point through a short, outward-facing landing.
+import { workshopThresholdStones } from './hogwarts-workshops.js';
 import { STATION_STREET_ENTRANCE } from './station-ground.js';
 
 const TAU = Math.PI * 2;
@@ -247,7 +248,8 @@ export function drawHogwartsForecourt(g, node, random) {
   const reach = distance(site.door, site.mouth);
   // A small area of laid brick at the gate blends into stone setts at the road.
   // Its inner edge overlaps the painted steps, with a scale set by the doorway.
-  const half = limit(site.width * 0.205, 10, 29);
+  const workStones = workshopThresholdStones(node.type);
+  const half = workStones ? limit(site.width * 0.11, 9, 17) : limit(site.width * 0.205, 10, 29);
   const extent = reach + 4;
   g.save(); g.transform(-dy, dx, dx, dy, site.door.x, site.door.y);
   g.fillStyle = 'rgba(88,77,54,.27)';
@@ -263,10 +265,21 @@ export function drawHogwartsForecourt(g, node, random) {
     let x = left, count = 0;
     while (x < right - 1.05) {
       const end = Math.min(right, x + (count === 0 && row % 2 ? 3 : random(5.6, 7.9)));
-      const palette = t < 0.65 ? BRICKS : STONES;
+      const palette = t < 0.65 ? workStones || BRICKS : STONES;
       sett(g, x + 0.18, end - 0.18, y + 0.14, Math.min(y + pitch - 0.18, extent + 0.55),
         palette[Math.floor(random(0, palette.length))], random);
       x = end; count++;
+    }
+  }
+  if (node.type === 'mine') {
+    // Short iron runners are let into the flagstones where ore tubs leave
+    // the painted loading stage. The public lane begins beyond their tips.
+    for (const across of [-4.0, 4.0]) {
+      g.fillStyle = '#514e45'; g.fillRect(across - 0.75, -3.8, 1.5, reach + 2.8);
+      g.fillStyle = '#a3a397'; g.fillRect(across - 0.43, -3.8, 0.45, reach + 2.8);
+      for (let y = 1; y < reach - 0.8; y += 7.5) {
+        g.fillStyle = '#5c574a'; g.fillRect(across - 1.32, y, 2.64, 0.63);
+      }
     }
   }
   g.restore();

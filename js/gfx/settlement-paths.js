@@ -1,4 +1,5 @@
 import { drawHogwartsLantern, drawHogwartsLanternGround } from './hogwarts-lantern.js';
+import { getWorkshopYard, workshopGroundLayer } from './hogwarts-workshops.js';
 import { fortificationAxis } from '../fortifications.js';
 import { BUILDING_TYPES, WORLD } from '../config.js';
 import {
@@ -104,6 +105,7 @@ export function getSettlementPathNodes(buildings = [], sides = [], rotation = 0)
         side: building.side,
         x: site ? site.center.x : building.x,
         y: site ? site.center.y : building.y + (presentation.pavingCenterY || def.h * 0.22),
+        placementRotation: building.rotation || 0,
         obstacleX: building.x,
         obstacleY: building.y,
         rx: site ? site.rx : rx,
@@ -623,6 +625,11 @@ function refreshNetwork(world, rotation) {
   cachedCourtyards = network.nodes.filter(node => !node.site);
   cachedLanterns = buildSettlementLanterns(network);
   groundLayers = [];
+  for (const node of network.nodes) {
+    const yard = getWorkshopYard(node);
+    if (yard) groundLayers.push(groundLayer([yard], yard.radius,
+      workshopGroundLayer(yard, seeded(hashString(node.type + node.id)))));
+  }
   for (const link of network.links) {
     const points = link.lane || [link.start, ...link.controls, link.end];
     groundLayers.push(groundLayer(points, link.width * 0.5 + 6, g => {

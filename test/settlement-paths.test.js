@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { createBuilding } from '../js/economy.js';
 import { getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing } from '../js/gfx/buildings.js';
+import { getWorkshopYard } from '../js/gfx/hogwarts-workshops.js';
 import { STATION_STREET_ENTRANCE } from '../js/gfx/station-ground.js';
 import {
   buildSettlementPathNetwork,
@@ -220,4 +221,21 @@ test('wide projected school bases leave side approaches for adjacent cottages', 
     }
   } while (reachable.size > count);
   assert.equal(reachable.size, buildings.length);
+});
+
+
+test('Hogwarts workshop yards stay on the map as doors turn toward the camera', () => {
+  for (const type of ['foundry', 'mine', 'lumber_camp', 'stable']) {
+    const building = createBuilding(0, type, 1100, 1300, true, { nation: 'hogwarts', rotation: 0.73 });
+    const [first] = getSettlementPathNodes([building], [], 0);
+    const yard = getWorkshopYard(first);
+    assert.equal(yard.angle, building.rotation);
+    for (const rotation of [Math.PI / 2, Math.PI, 3 * Math.PI / 2]) {
+      const [node] = getSettlementPathNodes([building], [], rotation);
+      assert.deepEqual(getWorkshopYard(node), yard);
+      assert.notDeepEqual(node.site.door, first.site.door);
+    }
+    const [otherNation] = getSettlementPathNodes([{ ...building, nation: 'england' }]);
+    assert.equal(getWorkshopYard(otherNation), null);
+  }
 });

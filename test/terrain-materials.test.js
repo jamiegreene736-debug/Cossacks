@@ -137,3 +137,26 @@ test('each camera direction draws one upright canopy at its trunk anchor', () =>
     assert.equal(draws, 1);
   }
 });
+
+test('off-center trunk pixels and shrub roots stay planted as scenery turns and mirrors', () => {
+  for (const [cellX, cellY] of [[268, 502], [264, 502], [256, 397]]) {
+    for (const flip of [false, true]) {
+      for (const rotation of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+        const width = 110, rootX = cellX / 512, foot = width * (1 - cellY / 512);
+        let angle = rotation, mirror = 1;
+        const ctx = {
+          save() {}, restore() {}, translate() {},
+          rotate(a) { angle += a; }, scale(k) { mirror = k; },
+          drawImage(image, sx, sy, sw, sh, left, top, w, h) {
+            const rootOffset = mirror * (left + cellX * w / sw);
+            assert.ok(Math.abs(rootOffset) < 1e-9);
+            assert.ok(Math.abs(top + cellY * h / sh) < 1e-9);
+            assert.equal(angle, 0);
+            assert.equal(mirror, flip ? -1 : 1);
+          },
+        };
+        drawTerrainTree(ctx, { x: 82, y: 67, rootX, foot, flip, width, sourceSize: 512, sourceX: 0 }, rotation);
+      }
+    }
+  }
+});

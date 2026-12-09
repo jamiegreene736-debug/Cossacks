@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 import { applyAttackOrder } from '../js/formations.js';
+import { assignGatherers, createBuilding, getMillFieldSlots } from '../js/economy.js';
 import { OPENING_PEACE_SECONDS } from '../js/truce.js';
 import { Commander } from '../js/ai.js';
 import { WITCH_BROOM_ART_SPEC } from '../js/gfx/art-assets.js';
@@ -125,6 +126,43 @@ test('broom steering anticipates nearby village obstacles before collision resol
 
   assert.ok(witch.flightAvoidance > 0.15);
   assert.notEqual(Math.sign(witch.flightVy), 0, 'avoidance introduces a vertical dodge instead of piercing the building');
+});
+
+test('a witch farmer reaches her crop row and repeatedly delivers food to its mill', () => {
+  const world = factionWorld();
+  world.units = [];
+  world.resources = [];
+  world.buildings = world.buildings.filter(building => building.type === 'town_center');
+  const mill = createBuilding(2, 'mill', 1730, 964, true, { nation: 'hogwarts' });
+  const slot = getMillFieldSlots(mill)[0];
+  const field = createBuilding(2, 'farm', slot.x, slot.y, true, slot);
+  world.buildings.push(mill, field);
+  const worker = spawnUnit(world, 2, 'witch_worker', slot.x - 40, slot.y - 62);
+  worker.id = 13; // The assigned row is deterministic by worker ID.
+  const startingFood = world.sides[2].resources.food;
+  assert.ok(assignGatherers(world, [worker], field));
+  for (let tick = 0; tick < 900; tick++) step(world, 1 / 30);
+  assert.ok(world.sides[2].resources.food >= startingFood + 20,
+    'the worker can land, harvest, deliver and return for another load');
+});
+
+test('a witch builder stays on a planned approach beside neighboring masonry', () => {
+  const waypoint = { x: 230, y: 100 };
+  const witch = {
+    id: 12, unitType: 'witch_worker', type: 'villager', radius: 5,
+    x: 100, y: 100, speed: 54, facing: 1, state: 'move',
+    navigationPath: [waypoint], job: { kind: 'build', targetId: 40 },
+  };
+  const world = { buildings: [{ id: 41, alive: true, x: 175, y: 139, radius: 25 }] };
+  for (let tick = 0; tick < 150; tick++) {
+    const dx = waypoint.x - witch.x, dy = waypoint.y - witch.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 4) break;
+    moveBroomWitch(witch, dx / distance, dy / distance, witch.speed, distance, 3.5, 1 / 30, { world });
+    stepWitchFlight(witch, 1 / 30);
+    assert.ok(Math.abs(witch.y - waypoint.y) < witch.radius);
+  }
+  assert.ok(Math.hypot(witch.x - waypoint.x, witch.y - waypoint.y) < 4);
 });
 
 test('airborne witches expose a readable wake, hover, and scale visual contract', () => {
