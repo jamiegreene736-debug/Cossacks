@@ -125,8 +125,8 @@ const MILITARY_ART_SPECS = Object.freeze({
     walk: WALK_ART_SPECS.cav,
   }),
   gun: Object.freeze({
-    key: 'artillery', file: 'artillery.webp', columns: 2, rows: 2,
-    sourceW: 768, sourceH: 512, w: 84, h: 56, ax: 42, ay: 49,
+    key: 'artillery', file: 'field-artillery.webp', columns: 21, rows: 2,
+    sourceW: 336, sourceH: 224, w: 84, h: 56, ax: 42, ay: 49,
     baseRadiusX: 34, baseRadiusY: 4.2,
   }),
 });
@@ -270,7 +270,7 @@ const ART_URLS = Object.freeze({
   partisansWalk: new URL('../../assets/units/partisans-walk.webp', import.meta.url).href,
   cavalry: new URL('../../assets/units/cavalry.webp', import.meta.url).href,
   cavalryWalk: new URL('../../assets/units/cavalry-walk.webp', import.meta.url).href,
-  artillery: new URL('../../assets/units/artillery.webp', import.meta.url).href,
+  artillery: new URL('../../assets/units/field-artillery.webp', import.meta.url).href,
 });
 
 const artImages = new Map();

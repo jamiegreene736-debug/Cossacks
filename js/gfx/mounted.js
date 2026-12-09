@@ -1982,7 +1982,7 @@ function mPaintCarriage(g, M, side) {
  * basecoat, shade wash, drybrush, single-sided edge light) but posed working
  * the piece. `role` selects the pose.
  */
-function mCrewman(g, M, x, role, flip, dim) {
+function mCrewman(g, M, x, role, flip, dim, phase, marching) {
   const k = dim === undefined ? 0 : dim;
   const coat = k > 0 ? mFar(M.coat, k) : M.coat;
   const trim = k > 0 ? mFar(M.trim, k) : M.trim;
@@ -2007,6 +2007,16 @@ function mCrewman(g, M, x, role, flip, dim) {
   if (role === 'handspike') { legA = [[-0.2, 15.6], [0.9, 19.4], [1.5, 22.9]]; legB = [[-0.8, 15.6], [-1.8, 19.2], [-2.6, 22.9]]; }
   else if (role === 'brace') { legA = [[-0.1, 15.6], [1.3, 19.2], [2.2, 22.9]]; legB = [[-0.9, 15.6], [-2.0, 19.3], [-2.8, 22.9]]; }
   else { legA = [[0.1, 15.6], [0.6, 19.4], [0.9, 22.9]]; legB = [[-0.9, 15.6], [-1.3, 19.3], [-1.6, 22.9]]; }
+
+  if (marching) {
+    for (const [i, leg] of [legA, legB].entries()) {
+      const wave = Math.sin(phase * MOUNT_TAU + i * Math.PI);
+      const lift = Math.max(0, Math.cos(phase * MOUNT_TAU + i * Math.PI));
+      leg[1][0] += 1.8 * wave + lift;
+      leg[1][1] -= lift;
+      leg[2] = [leg[0][0] + 3.4 * wave, 22.9 - 2.2 * lift];
+    }
+  }
 
   mLimb(g, legB, [1.05, 0.82, 0.72], mFar(leather, 0.25).shade);
   mLimb(g, legA, [1.1, 0.86, 0.74], leather.base);
@@ -2033,6 +2043,7 @@ function mCrewman(g, M, x, role, flip, dim) {
   }
 
   // ---- Coat --------------------------------------------------------------
+  g.translate(0, Math.sin(phase * MOUNT_TAU) * (marching ? 0.30 : 0.16));
   const body = [[1.85, 8.4], [2.1, 12.6], [2.5, 15.9], [-2.5, 15.9], [-2.1, 12.6], [-1.85, 8.4], [-0.9, 7.5], [0.9, 7.5]];
   mPoly(g, body);
   g.fillStyle = coat.base; g.fill();
@@ -2220,7 +2231,7 @@ function mGunClutter(g, M) {
  *   pose — 'idle' | 'fire'
  *   side — OPTIONAL 0/1. Enables baked faction colour. Safe to omit.
  */
-function drawCannon(g, nat, pose, side) {
+function drawCannon(g, nat, pose, side, phase = 0) {
   // Centre the authored geometry in the widened box (see MOUNT_GUN_OX).
   g.translate(MOUNT_GUN_OX, 0);
 
@@ -2234,10 +2245,11 @@ function drawCannon(g, nat, pose, side) {
   const rx = firing ? -2.5 : 0;
   const ry = firing ? -0.35 : 0;
   const elev = firing ? -0.055 : 0;
-  const wheelRot = firing ? 0.30 : 0.0;
+  const marching = pose === 'roll';
+  const wheelRot = firing ? 0.30 : marching ? phase * MOUNT_TAU * 4 / 14 : 0;
 
   // ---- Far-side crewman, behind everything -------------------------------
-  mCrewman(g, M, 27.6, firing ? 'brace' : 'rammer', false, 0.34);
+  mCrewman(g, M, 27.6, firing ? 'brace' : 'rammer', false, 0.34, phase + 0.35, marching);
 
   // ---- Ground clutter -----------------------------------------------------
   mGunClutter(g, M);
@@ -2292,7 +2304,7 @@ function drawCannon(g, nat, pose, side) {
   g.restore();
 
   // ---- Near crewman at the trail -----------------------------------------
-  mCrewman(g, M, 7.3, firing ? 'brace' : 'handspike', true, 0);
+  mCrewman(g, M, 7.3, firing ? 'brace' : 'handspike', true, 0, phase, marching);
 
   // ---- Whole-figure passes + lining --------------------------------------
   // Tinted from the carriage rather than the coat: a gun is mostly painted
@@ -2427,31 +2439,3 @@ function mMuzzleBlast(g, x, y, dx, dy) {
   g.restore();
 }
 export { drawCavalry, drawCannon };
-
-// The front wheel is visible end-to-end in both historical gun paintings.
-// Reproject its spoke field as an ellipse, leaving the iron tyre, carriage,
-// brass barrel and crew fixed to the original authored lighting. Atlas only.
-export function paintArtilleryWheelPhase(g, image, row, pose, phase, count) {
-  if (!phase) return;
-  const [hubX, hubY, rx, ry, tilt] = row === 1
-    ? [496, 823, 58, 82, -0.1]
-    : [484, 358, 62, 80, -0.15];
-  // Adjacent spokes are almost identical. Advancing one spoke pitch per cycle
-  // avoids flipping authored highlights around the wheel on every revolution.
-  const angle = (phase / count) * (Math.PI * 2 / 12);
-  g.save();
-  g.translate(pose.destX - pose.sourceX * pose.scale, pose.destY - pose.sourceY * pose.scale);
-  g.scale(pose.scale, pose.scale);
-  g.translate(hubX, hubY);
-  g.rotate(tilt);
-  g.scale(rx, ry);
-  g.beginPath();
-  g.arc(0, 0, 1, 0, Math.PI * 2);
-  g.clip();
-  g.rotate(angle);
-  g.scale(1 / rx, 1 / ry);
-  g.rotate(-tilt);
-  g.globalCompositeOperation = 'copy';
-  g.drawImage(image, hubX - 110, hubY - 110, 220, 220, -110, -110, 220, 220);
-  g.restore();
-}

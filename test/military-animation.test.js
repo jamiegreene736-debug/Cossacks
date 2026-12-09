@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  getMilitaryFrame, getMilitaryVerticalOffset, MILITARY_FRAME, MILITARY_WALK_FRAME_COUNT,
+  artilleryPoseFrames, ARTILLERY_STRIDE, getMilitaryFrame, getMilitaryVerticalOffset, MILITARY_FRAME, MILITARY_WALK_FRAME_COUNT,
 } from '../js/military-animation.js';
 
 test('moving troops advance through all six secured-weapon walk poses by distance', () => {
@@ -47,19 +47,24 @@ test('a stationed musketeer levels his piece before the volley only for a target
   assert.equal(getMilitaryFrame(unit), MILITARY_FRAME.READY);
 });
 
-test('field guns rotate their cached spokes by ground covered and keep their fire pose', () => {
-  const unit = { type: 'gun', moving: true, fireT: 0, gaitDistance: 0 };
-  const steps = [];
-  for (let i = 0; i <= 4; i++) {
-    unit.gaitDistance = (i + 0.1) * Math.PI * 20 / 48;
-    steps.push(getMilitaryFrame(unit));
+test('field gun crews stride by distance, shift at rest on simulation time, and keep the firing pose', () => {
+  const unit = { id: 3, type: 'gun', moving: true, fireT: 0, gaitDistance: 0 };
+  const poses = artilleryPoseFrames();
+  for (let index = 0; index < 12; index++) {
+    unit.gaitDistance = (index + 0.1) * ARTILLERY_STRIDE / 12;
+    assert.equal(getMilitaryFrame(unit, 6), 2 + index);
+    assert.equal(poses[getMilitaryFrame(unit, 90)][0], 'roll');
   }
-  assert.deepEqual(steps, [2, 3, 4, 5, 2]);
-  unit.fireT = 0.1;
-  assert.equal(getMilitaryFrame(unit), 1);
+  unit.gaitDistance += ARTILLERY_STRIDE / 12;
+  assert.equal(getMilitaryFrame(unit), 2);
   unit.moving = false;
-  unit.fireT = 0;
-  assert.equal(getMilitaryFrame(unit), 0);
+  const idle = Array.from({ length: 8 }, (_, i) => getMilitaryFrame(unit, i / 2.5));
+  assert.equal(new Set(idle).size, 8);
+  assert.ok(idle.every(frame => poses[frame][0] === 'idle'));
+  assert.notEqual(getMilitaryFrame({ ...unit, id: 5 }, 0), idle[0]);
+  unit.fireT = 0.1;
+  assert.equal(getMilitaryFrame(unit, 25), 1);
+  assert.equal(getMilitaryFrame({ ...unit, unitType: 'starwars_pulse_cannon', fireT: 0 }, 25), 0);
 });
 
 test('walk bob is continuous between grounded contact poses', () => {

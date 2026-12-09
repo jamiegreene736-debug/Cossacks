@@ -16,7 +16,7 @@ import { setEffectsCamera, setEffectsView, buildParticleTextures,
 import { getTerrainCanvas } from './gfx/terrain.js';
 import { rebuildDecalLayer, drawDecalLayer, stampDecalLayer } from './gfx/decal-layer.js';
 import { getTrampleCanvas } from './gfx/decals.js';
-import { drawCavalry, drawCannon, paintArtilleryWheelPhase } from './gfx/mounted.js';
+import { drawCavalry, drawCannon } from './gfx/mounted.js';
 import { drawWorker, VL_W, VL_H, VL_AX, VL_AY } from './gfx/villager.js';
 import {
   MILITARY_ART_ROWS,
@@ -32,7 +32,7 @@ import {
 } from './gfx/art-assets.js';
 import { canOccupyWall, fortificationCorners, isFortificationType } from './fortifications.js';
 import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
-import { ARTILLERY_ROLL_FRAMES, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
+import { artilleryPoseFrames, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
 import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
 import { drawRegimentShadow } from './gfx/regiment-shadows.js';
@@ -925,17 +925,8 @@ function buildNationSprites(nationKey, side = 0) {
     // x=30.19 and x=39.54, so the old 23/27-wide boxes clipped the horse's
     // head and the gun's far crewman outright. Anchor is exactly w/2 so the
     // mirrored facing lines up.
-    cav: { w: 33, h: 29, ax: 16.5, ay: 23.4, frames: [
-      ['idle', 0],
-      ['idle', 0, null, 0, 'walk'], ['idle', 1, null, 1, 'walk'],
-      ['idle', 2, null, 2, 'walk'], ['idle', 0, null, 3, 'walk'],
-      ['idle', 1, null, 4, 'walk'], ['idle', 2, null, 5, 'walk'],
-      ['attack', 0, null, 3],
-    ], painter: (g, pose, leg) => drawCavalry(g, nat, pose, leg, side) },
-    gun: { w: 41, h: 29, ax: 20.5, ay: 23.4, frames: [
-      ['idle', 0], ['fire', 0],
-      ...Array.from({ length: ARTILLERY_ROLL_FRAMES }, (_, phase) => ['roll', phase, null, 0]),
-    ], painter: (g, pose) => drawCannon(g, nat, pose, side) },
+    cav: { w: 33, h: 29, ax: 16.5, ay: 23.4, frames: artilleryPoseFrames(),
+      painter: (g, pose, phase) => drawCannon(g, nat, pose, side, phase) },
   };
   const defs = {
     ...proceduralDefs,
@@ -947,6 +938,12 @@ function buildNationSprites(nationKey, side = 0) {
   };
 
   for (const [type, def] of Object.entries(defs)) {
+    // The gun atlas already contains finished, ground-registered frames.
+    // Every battery shares this image, including the mirrored facing.
+    if (type === 'gun' && def.production) {
+      out[type] = { w: def.w, h: def.h, ax: def.ax, ay: def.ay, fieldGunSheet: def.production };
+      continue;
+    }
     const frames = [[], []];
     const bakedPoses = new Map();
     const rampartInfantry = def.military && canOccupyWall({ type, nation: nationKey });
@@ -1011,9 +1008,6 @@ function buildNationSprites(nationKey, side = 0) {
               p.destX, p.destY, p.destW, p.destH);
           }
           paintInfantryWeapon(g, kit, production.image, p);
-          if (type === 'gun' && pose === 'roll') {
-            paintArtilleryWheelPhase(g, production.image, row, p, leg, ARTILLERY_ROLL_FRAMES);
-          }
           if (workerTool) {
             // Tool sockets were authored in the old cell coordinate system.
             // Carry them through the same source-to-world transform as the hand.
@@ -1391,7 +1385,7 @@ function infantryFrameOnGround(pose) {
   return pose.withFooting;
 }
 
-function drawUnit(u, alpha, rotation, hoverKind) {
+function drawUnit(u, alpha, rotation, hoverKind, worldTime) {
   const unitType = u.unitType || u.type;
   const sp = sprites[u.side][unitType];
   const elevation = unitElevation(u, alpha);
@@ -1410,7 +1404,7 @@ function drawUnit(u, alpha, rotation, hoverKind) {
   } else if (u.type === 'villager') {
     frame = getWorkerFrame(u, hoverKind === 'attack' && u.selected);
   } else {
-    frame = getMilitaryFrame(u);
+    frame = getMilitaryFrame(u, worldTime);
   }
   const rearView = viewMirrorsHorizontalFacing(rotation);
   const facingValue = u.moving && Number.isFinite(u.visualFacing) ? u.visualFacing : u.facing;
@@ -1432,6 +1426,14 @@ function drawUnit(u, alpha, rotation, hoverKind) {
     ctx.beginPath(); ctx.ellipse(0.6, 0.4, 5.3, 1.7, 0, 0, Math.PI * 2); ctx.fill();
   }
   if (witchVisual) drawWitchFlightAtmospherics(ctx, sp, witchVisual, flightDirection, u.id);
+  if (sp.fieldGunSheet) {
+    const { image, sourceW, sourceH, sourceRow } = sp.fieldGunSheet;
+    ctx.scale(visualFacing > 0 ? 1 : -1, 1);
+    ctx.drawImage(image, frame * sourceW, sourceRow * sourceH, sourceW, sourceH,
+      -sp.ax, -sp.ay, sp.w, sp.h);
+    ctx.restore();
+    return;
+  }
   const pose = sp.getPose(dir, frame);
   drawAnimatedCharacterFrame(ctx, u.wallElevation > 0 ? pose : infantryFrameOnGround(pose), sp,
     witchVisual?.motion || getCharacterMotion(u, visualFacing));
@@ -1644,7 +1646,7 @@ export function draw(
           raisedSelection[0] = entity;
           drawSelection(ctx, raisedSelection, alpha);
         }
-        drawUnit(entity, alpha, rotation, hoverKind);
+        drawUnit(entity, alpha, rotation, hoverKind, world.time);
         if (support?.type === 'wall_stairs') drawWallStairCover(entity, support, alpha);
         else if (support && isFortificationType(support.type)) drawRampartCover(entity, support, alpha);
         break;
