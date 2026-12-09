@@ -316,3 +316,25 @@ test('loading a campaign resumes the current cheese batch exactly once', () => {
   stepEconomy(restored, 1);
   assert.equal(restored.sides[0].resources.food, food + CHEESE_BATCH.food);
 });
+
+test('loading an old English castle moves only conflicting deposits and preserves harvest jobs', () => {
+  const world = createWorld({ playerNation: 'england', enemyNation: 'ottoman' });
+  const castle = createBuilding(0, 'castle', 1600, 1600, true);
+  const grove = world.resources.find(node => node.visualVariant === 'birch_grove');
+  const ore = world.resources.find(node => node.resourceType === 'gold');
+  Object.assign(grove, { x: 1430, y: 1610, amount: 1234 });
+  Object.assign(ore, { x: 2400, y: 1600 });
+  world.buildings.push(castle);
+  world.resources = [grove, ore];
+  const worker = spawnUnit(world, 0, 'villager', 1370, 1610);
+  worker.job = { kind: 'gather', targetId: grove.id };
+  const roundTrip = w => restoreGameSnapshot(createGameSnapshot(w, new Commander(w, 1))).world;
+  const restored = roundTrip(world);
+  const [moved, untouched] = restored.resources;
+  assert.ok(Math.hypot(moved.x - castle.x, moved.y - castle.y) > 300);
+  assert.equal(moved.id, grove.id);
+  assert.equal(moved.amount, grove.amount);
+  assert.equal(restored.units.find(u => u.id === worker.id).job.targetId, moved.id);
+  assert.deepEqual(untouched, ore);
+  assert.deepEqual(roundTrip(restored).resources, restored.resources);
+});

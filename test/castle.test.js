@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 
 import { BUILDING_TYPES } from '../js/config.js';
-import { createBuilding, queueUnit } from '../js/economy.js';
+import { createBuilding, queueUnit, validatePlacement } from '../js/economy.js';
 import {
   getBuildingPresentation,
   getProductionBuildingVisibleSize,
   getBuildingProductionArtSpec,
 } from '../js/gfx/buildings.js';
+import { getSettlementPathNodes } from '../js/gfx/settlement-paths.js';
 import { createWorld, spawnUnit, step } from '../js/sim.js';
 import { OPENING_PEACE_SECONDS } from '../js/truce.js';
 
@@ -106,4 +107,28 @@ test('castle cannon volleys reach beyond watch towers and deal damage on impact'
   for (let tick = 0; tick < 75; tick++) step(world, 1 / 30);
   assert.ok(target.hp < startingHp, 'at least one round should damage the target after impact');
   assert.ok(world.pendingDecals.some(decal => decal.kind === 'crater'));
+});
+
+test('English castle paving contains both outer bastions at every camera bearing', () => {
+  const castle = createBuilding(0, 'castle', 1200, 1400, true, { nation: 'england' });
+  const art = getProductionBuildingVisibleSize('castle', 'england', 1327, 1185);
+  for (const angle of [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2]) {
+    const [court] = getSettlementPathNodes([castle], [], angle);
+    assert.equal(court.x, castle.x);
+    assert.equal(court.y, castle.y);
+    assert.ok(Math.abs(court.pavingAngle + angle) < 1e-8);
+    // At the most distant front corner even the inside brick course is visible.
+    assert.ok(Math.hypot(art.width * 0.5 / court.rx, art.height * 0.13 / court.ry) < 0.91);
+  }
+});
+
+test('castle placement leaves room for the outer trees of a gatherable grove', () => {
+  const world = makeWorld();
+  world.buildings = [createBuilding(0, 'town_center', 1000, 1400, true, { nation: 'england' })];
+  const tree = world.resources.find(node => node.visualVariant === 'birch_grove');
+  world.resources = [tree];
+  Object.assign(tree, { x: 2000, y: 1400, radius: 80 });
+  assert.equal(validatePlacement(world, 0, 'castle', 1650, 1400).ok, false);
+  tree.x += 200;
+  assert.equal(validatePlacement(world, 0, 'castle', 1650, 1400).ok, true);
 });
