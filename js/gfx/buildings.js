@@ -4,6 +4,7 @@
 // blitted, so the runtime cost is one drawImage per building. Foundations
 // stay immediate-mode because construction progress is continuous and
 // baking would quantise the one value the art exists to show.
+import { drawHogwartsShadow, registerHogwartsShadow, resetHogwartsShadows } from './hogwarts-shadows.js';
 import { gatehouseDrums } from './gatehouse-geometry.js';
 import { BUILDING_TYPES, NATIONS } from '../config.js';
 import {
@@ -6126,6 +6127,7 @@ const bdFortFoundationCache = new Map();
 /** Called from startBattle(). Frees every baked surface between battles. */
 function bdResetCaches() {
   bdBuildingCache.clear();
+  resetHogwartsShadows();
   bdCourtyardCache.clear();
   bdFarmCache.clear();
   bdFarmForegroundCache.clear();
@@ -6215,6 +6217,8 @@ const BD_STARWARS_BUILDING_ART = Object.freeze({
 
 const BD_BUILDING_SOURCE_RECT_BY_NATION = Object.freeze({
   hogwarts: Object.freeze({
+    tower: [5, 8, 265, 450],
+    mill: [9, 13, 368, 429],
     // The castle source is intentionally high-detail but carries a large empty
     // transparent sky above the masonry. Trim only transparent canvas so the
     // renderer scales and anchors the actual building instead of pushing it
@@ -6261,6 +6265,7 @@ const BD_BUILDING_ART_BY_NATION = Object.freeze({
 });
 
 const BD_HOUSE_ART = {
+  hogwarts: [BD_HOGWARTS_BUILDING_ART.house, { key: 'hogwartsGabledApothecary' }, { key: 'hogwartsTurretHouse' }],
   england: [BD_ENGLISH_BUILDING_ART.house, { key: 'englishGabledHouse' }, { key: 'englishAshlarHouse' }],
   ottoman: [BD_OTTOMAN_BUILDING_ART.house, { key: 'ottomanOrielHouse' }, { key: 'ottomanMerchantHouse' }],
 };
@@ -6485,6 +6490,13 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
 }
 
 function bdProductionSourceRect(nation, type, naturalWidth, naturalHeight) {
+  // The restored observatory uses the same registration canvas at double
+  // resolution. Keep its crop in design pixels for either source density.
+  if (nation === 'hogwarts' && type === 'tower') {
+    const [x, y, w, h] = BD_BUILDING_SOURCE_RECT_BY_NATION.hogwarts.tower;
+    return { x: x * naturalWidth / 378, y: y * naturalHeight / 465,
+      width: w * naturalWidth / 378, height: h * naturalHeight / 465 };
+  }
   const requested = BD_BUILDING_SOURCE_RECT_BY_NATION[nation]?.[type]
     || [0, 0, naturalWidth, naturalHeight];
   const x = bdClamp(requested[0], 0, naturalWidth);
@@ -6519,6 +6531,96 @@ function getProductionBuildingVisibleSize(type, nation, naturalWidth, naturalHei
     humanHeightRatio: displayWidth * aspect / BUILDING_HUMAN_REFERENCE_HEIGHT,
     sourceRect: source,
   };
+}
+
+// The base of a painted building occupies only part of its image. The first
+// pair records the authored canvas size. The next three values describe the
+// back, front and width of the masonry at ground level, in the cropped image.
+// The final pair marks the road end at the outer sill, gate, or dock.
+const BD_HOGWARTS_GROUND = Object.freeze({
+  town_center: [899, 970, 0.820, 0.984, 0.98, 0.429, 0.984],
+  house:       [335, 424, 0.670, 0.966, 0.91, 0.545, 0.933],
+  hogwartsGabledApothecary: [670, 848, 0.835, 0.958, 0.79, 0.775, 0.919],
+  hogwartsTurretHouse:      [670, 848, 0.845, 0.958, 0.85, 0.620, 0.913],
+  mill:        [383, 492, 0.665, 0.975, 0.94, 0.266, 0.867],
+  lumber_camp: [383, 439, 0.660, 0.964, 0.88, 0.448, 0.941],
+  mine:        [379, 487, 0.620, 0.988, 0.97, 0.514, 0.977],
+  barracks:    [378, 424, 0.650, 0.913, 0.92, 0.667, 0.804],
+  stable:      [380, 451, 0.690, 0.966, 0.92, 0.328, 0.905],
+  foundry:     [384, 428, 0.704, 0.965, 0.86, 0.732, 0.859],
+  tower:       [756, 930, 0.912, 0.984, 0.54, 0.473, 0.968],
+  castle:     [768, 1024, 0.640, 0.992, 0.99, 0.297, 0.934],
+  school:     [1152, 635, 0.660, 0.989, 0.98, 0.130, 0.965],
+  pool:        [365, 430, 0.680, 0.967, 0.89, 0.743, 0.899],
+  beach:       [403, 371, 0.620, 0.958, 0.86, 0.343, 0.766],
+  park:        [507, 475, 0.468, 0.967, 0.94, 0.327, 0.937],
+  parkEastAsian: [499, 468, 0.466, 0.966, 0.93, 0.413, 0.951],
+  parkTropical:  [507, 454, 0.449, 0.963, 0.93, 0.497, 0.959],
+  parkOasis:     [507, 444, 0.446, 0.966, 0.94, 0.660, 0.938],
+  parkAlpine:    [512, 461, 0.432, 0.965, 0.88, 0.710, 0.903],
+  playground:  [1136, 968, 0.489, 0.941, 0.90, 0.682, 0.874],
+  printer_shop:[1200, 800, 0.647, 0.907, 0.74, 0.684, 0.865],
+});
+
+const bdHogwartsGroundProfiles = new Map();
+export function getHogwartsBuildingGroundProfile(buildingOrType, artKey) {
+  const building = typeof buildingOrType === 'object' ? buildingOrType : null;
+  const type = building ? building.type : buildingOrType;
+  if (building && (type === 'house' || type === 'park')) {
+    artKey = getBuildingProductionArtSpec('hogwarts', type, bdVisualVariant(building, 'hogwarts'))?.key;
+  }
+  const key = BD_HOGWARTS_GROUND[artKey] ? artKey : type;
+  if (bdHogwartsGroundProfiles.has(key)) return bdHogwartsGroundProfiles.get(key);
+  const registration = BD_HOGWARTS_GROUND[key];
+  if (!registration) return null;
+  const [canvasW, canvasH, back, front, baseWidth, doorU, doorV] = registration;
+  const visible = getProductionBuildingVisibleSize(type, 'hogwarts', canvasW, canvasH);
+  const baseV = (back + front) * 0.5;
+  const profile = Object.freeze({
+    centerX: 0, centerY: 0,
+    width: visible.width * baseWidth, depth: visible.height * (front - back),
+    doorX: visible.width * (doorU - 0.5), doorY: visible.height * (doorV - baseV),
+    top: -visible.height * baseV, baseV,
+  });
+  bdHogwartsGroundProfiles.set(key, profile);
+  return profile;
+}
+
+export function getHogwartsBuildingFacing(type, placementRotation = 0, cameraRotation = 0) {
+  if (!BD_HOGWARTS_GROUND[type]) return 1;
+  // A single painted three-quarter elevation has two usable facings. Change
+  // its handedness as the camera crosses the diagonal, keeping its roof upright.
+  const angle = (placementRotation || 0) + (cameraRotation || 0);
+  return Math.cos(angle) - Math.sin(angle) < 0 ? -1 : 1;
+}
+
+// Reuse the alpha columns already sampled for the masonry shadow. The fire
+// painter can place a flame between the local roof and floor even on irregular
+// buildings with a steep gable or a single narrow turret.
+export function getHogwartsFireColumns(building) {
+  if (!BD_HOGWARTS_GROUND[building.type]) return null;
+  const variant = bdVisualVariant(building, 'hogwarts');
+  const hp = building.hp / Math.max(1, building.maxHp);
+  const sprite = bdBuildingSprite(building.type, BUILDING_TYPES[building.type], building.side,
+    'hogwarts', NATIONS.hogwarts.roof, variant, hp < 0.30 ? 2 : hp < 0.66 ? 1 : 0, 0);
+  return sprite?.groundShadow?.columns;
+}
+
+function bdApplyBuildingArtTransform(g, building, nation, presentation, cameraRotation) {
+  const scale = presentation?.visualScale || 1;
+  if (nation === 'hogwarts' && BD_HOGWARTS_GROUND[building.type]) {
+    g.scale(getHogwartsBuildingFacing(building.type, building.rotation, cameraRotation) * scale, scale);
+    return;
+  }
+  if (!isFortificationType(building.type) && building.type !== 'wall_stairs' && building.rotation) {
+    g.rotate(building.rotation);
+  }
+  if (scale !== 1) {
+    const ground = bdVisualGroundY(building);
+    g.translate(0, ground);
+    g.scale(scale, scale);
+    g.translate(0, -ground);
+  }
 }
 
 function getBuildingConstructionArtWidth(type, nation, naturalWidth, naturalHeight) {
@@ -6603,10 +6705,13 @@ function bdTargetConstructionArtWidth(building, nation) {
   );
 }
 
-function bdDrawConstructionSheet(g, image, building, nation, alpha) {
+function bdConstructionSheetLayout(building, nation) {
   const artWidth = bdTargetConstructionArtWidth(building, nation);
-  const ground = building.h * 0.46 + 15;
-  const top = ground - artWidth * 0.89;
+  return { artWidth, top: bdConstructionSheetTop(building, nation, artWidth) };
+}
+
+function bdDrawConstructionSheet(g, image, building, nation, alpha) {
+  const { artWidth, top } = bdConstructionSheetLayout(building, nation);
   const frame = bdConstructionArtFrame(building.progress);
   const opacity = alpha == null ? 1 : alpha;
   bdDrawArchitectureCell(g, image, frame.from, -artWidth / 2, top,
@@ -6615,6 +6720,14 @@ function bdDrawConstructionSheet(g, image, building, nation, alpha) {
     bdDrawArchitectureCell(g, image, frame.to, -artWidth / 2, top,
       artWidth, artWidth, frame.mix * opacity, false);
   }
+}
+
+function bdConstructionSheetTop(building, nation, artWidth) {
+  const profile = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(building);
+  const ground = profile
+    ? profile.depth * 0.5 / getBuildingPresentation(building.type, undefined, nation).visualScale
+    : building.h * 0.46 + 15;
+  return ground - artWidth * 0.89;
 }
 
 export function usesFixedFortificationFrameArt(building) {
@@ -6912,13 +7025,17 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const source = visible.sourceRect;
   const imageW = visible.unscaledWidth;
   const imageH = visible.unscaledHeight;
-  const bottom = def.h * 0.48 + 8;
+  const registration = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(type, artKey);
+  const bottom = registration ? (1 - registration.baseV) * imageH : def.h * 0.48 + 8;
   const left = -imageW / 2;
   const top = bottom - imageH;
   const boxLeft = left - 18;
   const boxRight = imageW * 0.5 + imageH * 0.38 + 10;
   const boxBottom = bottom + Math.max(24, imageH * 0.17);
-  const box = [boxLeft, top - 18, boxRight - boxLeft, boxBottom - (top - 18)];
+  // Hogwarts casts are separate terrain stamps. The facade atlas only needs
+  // its antialiased fringe, even when a narrow tower casts a long shadow.
+  const box = nation === 'hogwarts' ? [left - 2, top - 2, imageW + 4, imageH + 4]
+    : [boxLeft, top - 18, boxRight - boxLeft, boxBottom - (top - 18)];
 
   const sprite = bdBake(box, BD_SCALE, function (g) {
     g.drawImage(
@@ -6932,16 +7049,20 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
     // replacing it with the procedural renderer's broad damage marks.
     bdPaintProductionDamage(g, left, top, imageW, imageH, damageStage, seed);
 
-    // A soft, cool ambient bed ties the isolated sprite to the terrain. It is
-    // destination-over so no shadow pigment can muddy the stone stair or base.
-    g.save();
-    g.globalCompositeOperation = 'destination-over';
-    bdContactShadow(g, 0, bottom - 8, def.w * 0.58, def.h * 0.54, 0.74);
-    bdProductionShadow(g, image, source, imageW, imageH, bottom);
-    g.restore();
+    if (nation !== 'hogwarts') {
+      g.save();
+      g.globalCompositeOperation = 'destination-over';
+      bdContactShadow(g, 0, bottom - 8, def.w * 0.58, def.h * 0.54, 0.74);
+      bdProductionShadow(g, image, source, imageW, imageH, bottom);
+      g.restore();
+    }
 
     bdProductionYard(g, type, nation, imageW, bottom, seed);
   });
+  if (nation === 'hogwarts') {
+    sprite.groundShadow = registerHogwartsShadow(image, source, left, top, imageW, imageH, type);
+    if (type === 'playground') sprite.childrenOffsetY = bottom - (def.h * 0.48 + 8);
+  }
   if (artKey === 'englishTownCenter') {
     // Foot of the mast sits on the masonry of the right-hand roof parapet.
     // Keep its socket in sprite coordinates for every scale and view transform.
@@ -7087,6 +7208,47 @@ function bdWizardChildShadow(g, child) {
   g.beginPath();
   g.ellipse(child.x + 1.0, child.y + 2.4, 4.9 * child.scale, 1.8 * child.scale, 0, 0, BD_TAU);
   g.fill();
+}
+
+// Ground shadows are drawn after paving, before scenery, so they cannot
+// darken a neighbour's walls or pass across a soldier standing on the road.
+export function drawHogwartsGroundShadows(g, buildings, world, cameraRotation) {
+  for (const building of buildings) {
+    const type = building.type;
+    const nation = world.sides[building.side]?.nation;
+    if (nation !== 'hogwarts' || !building.alive || isFortificationType(type) || type === 'wall_stairs' || type === 'farm') continue;
+    const def = BUILDING_TYPES[type];
+    if (!def) continue;
+    const hp = building.hp / Math.max(1, building.maxHp);
+    const variant = bdVisualVariant(building, nation);
+    const sprite = bdBuildingSprite(type, def, building.side, nation, NATIONS[nation].roof, variant,
+      building.complete ? hp < 0.30 ? 2 : hp < 0.66 ? 1 : 0 : 0, 0);
+    if (!sprite?.groundShadow) continue;
+    const presentation = getBuildingPresentation(type, def, nation);
+    const registered = getHogwartsBuildingGroundProfile(building);
+    const facing = getHogwartsBuildingFacing(type, building.rotation, cameraRotation);
+    const lightRotation = registered ? cameraRotation : cameraRotation - (building.rotation || 0);
+    g.save();
+    g.translate(building.x, building.y);
+    g.rotate(-cameraRotation);
+    bdApplyBuildingArtTransform(g, building, nation, presentation, cameraRotation);
+    const site = !building.complete && getProductionArt(getArchitectureProductionArtSpec(nation)?.construction);
+    let profile = sprite.groundShadow;
+    if (site && building.progress < 0.92) {
+      // Use the dominant physical silhouette throughout each construction
+      // handoff. Stacking two translucent casts creates an extra roof shadow.
+      const { artWidth, top } = bdConstructionSheetLayout(building, nation);
+      const frames = bdConstructionArtFrame(building.progress);
+      const index = frames.mix < 0.5 ? frames.from : frames.to;
+      const { sx, sy, sw, sh } = bdArchitectureSheetCell(site, index);
+      profile = registerHogwartsShadow(site, { x: sx, y: sy, width: sw, height: sh },
+        -artWidth / 2, top, artWidth, artWidth, type);
+    } else if (!site && !building.complete) {
+      g.globalAlpha *= bdClamp((building.progress - 0.15) / 0.85, 0, 1);
+    }
+    drawHogwartsShadow(g, profile, lightRotation, facing);
+    g.restore();
+  }
 }
 
 function bdWizardSpark(g, child, worldTime) {
@@ -7274,10 +7436,11 @@ function bdDrawWizardChild(g, child, side, worldTime) {
   bdWizardSpark(g, child, worldTime || 0);
 }
 
-function bdDrawWizardPlaygroundChildren(g, building, worldTime) {
+function bdDrawWizardPlaygroundChildren(g, building, worldTime, offsetY = 0) {
   if (building.type !== 'playground' || !building.complete) return;
   const children = getWizardPlaygroundChildLayout(worldTime, building.id);
   g.save();
+  g.translate(0, offsetY);
   g.globalAlpha = 0.98;
   for (const child of children) bdDrawWizardChild(g, child, building.side, worldTime);
   g.restore();
@@ -7326,12 +7489,17 @@ function bdBuildingSprite(type, def, side, nation, natRoof, variant, damageStage
     bdPassLining(g, scale, bdRamp(BMAT.TIMBER).line);
     // the hard, shaped cast shadow — destination-over so the lining pass has
     // already finished and will not outline the shadow itself
-    g.save();
-    g.globalCompositeOperation = 'destination-over';
-    bdCastShadow(g, bdShellSilhouette(G), G.height);
-    g.restore();
-
+    if (nation !== 'hogwarts') {
+      g.save();
+      g.globalCompositeOperation = 'destination-over';
+      bdCastShadow(g, bdShellSilhouette(G), G.height);
+      g.restore();
+    }
   });
+  if (nation === 'hogwarts') {
+    s.groundShadow = registerHogwartsShadow(s.c, { x: 0, y: 0, width: s.c.width, height: s.c.height },
+      s.x, s.y, s.w, s.h, type);
+  }
   bdBuildingCache.set(key, s);
   return s;
 }
@@ -8081,12 +8249,12 @@ function bdDrawConstructionScaffold(g, building, structureTop, structureBottom, 
   g.restore();
 }
 
-function bdDrawRepairOverlay(building, worldTime) {
+function bdDrawRepairOverlay(building, worldTime, ground, visualScale) {
   if (!building.repairing || building.repairProgress >= 1) return;
   const p = bdClamp(building.repairProgress || 0, 0, 1);
-  const structureBottom = building.h * 0.40 + 3;
-  const structureTop = -(building.h * 0.5
-    + (BD_TOP_EXTRA[building.type] || building.h * 0.75)) + 18;
+  const structureBottom = ground ? ground.depth * 0.5 / visualScale : building.h * 0.40 + 3;
+  const structureTop = ground ? ground.top * 0.82 / visualScale
+    : -(building.h * 0.5 + (BD_TOP_EXTRA[building.type] || building.h * 0.75)) + 18;
   const height = Math.max(24, structureBottom - structureTop);
   const workingY = structureBottom - height * (0.14 + p * 0.80);
   const masonry = building.type === 'tower' || building.type === 'castle' || building.type === 'mine'
@@ -8307,15 +8475,37 @@ function drawFoundation(building, nation, worldTime, world) {
   const constructionArt = artSpec ? getProductionArt(artSpec.construction) : null;
   if (constructionArt) {
     const finish = sprite && p > 0.84 ? bdClamp((p - 0.84) / 0.16, 0, 1) : 0;
-    bdDrawConstructionSheet(g, constructionArt, building, nation, 1 - finish);
-    if (sprite && finish > 0) {
+    const { artWidth, top } = bdConstructionSheetLayout(building, nation);
+    const registered = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(building);
+    if (finish > 0 && registered) {
+      // Replace timber with opaque masonry from the footings upward. Blending
+      // the entire sheet with the finished cutout makes overlapping roofs and
+      // a transparent facade at the point the building is almost ready.
+      const upper = Math.min(top, sprite.y);
+      const lower = Math.max(top + artWidth, sprite.y + sprite.h);
+      const seam = lower + (upper - lower) * finish;
       g.save();
-      g.globalAlpha = finish;
+      g.beginPath();
+      g.rect(-artWidth / 2, top, artWidth, Math.max(0, seam - top));
+      g.clip();
+      bdDrawConstructionSheet(g, constructionArt, building, nation, 1);
+      g.restore();
+      g.save();
+      g.beginPath();
+      g.rect(sprite.x, seam, sprite.w, lower - seam);
+      g.clip();
       g.drawImage(sprite.c, sprite.x, sprite.y, sprite.w, sprite.h);
       g.restore();
+    } else {
+      bdDrawConstructionSheet(g, constructionArt, building, nation, 1 - finish);
+      if (finish > 0) {
+        g.save();
+        g.globalAlpha *= finish;
+        g.drawImage(sprite.c, sprite.x, sprite.y, sprite.w, sprite.h);
+        g.restore();
+      }
     }
-    const artWidth = bdTargetConstructionArtWidth(building, nation);
-    const bannerTop = building.h * 0.46 + 15 - artWidth * 0.82;
+    const bannerTop = top + artWidth * 0.07;
     bdBanner(g, -artWidth * 0.39, bannerTop, Math.max(16, building.h * 0.18), building.side,
       { w: 11, h: 8, dir: building.side === 0 ? -1 : 1 });
     return;
@@ -8614,7 +8804,7 @@ function drawCompleteBuilding(building, nation, worldTime, world = null) {
     bdDrawHearthSmoke(ctx, s.flue, worldTime || 0, building.id);
   }
 
-  bdDrawWizardPlaygroundChildren(ctx, building, worldTime || 0);
+  bdDrawWizardPlaygroundChildren(ctx, building, worldTime || 0, s?.childrenOffsetY);
 
   if (s?.flag) bdDrawWavingBritishFlag(ctx, worldTime || 0, s.flag);
 
@@ -8758,7 +8948,8 @@ function bdBarColour(table, frac) {
 function drawBuilding(building, world) {
   ctx.save();
   ctx.translate(building.x, building.y);
-  const nation = world.sides[building.side].nation;
+  const nation = building.nation || world.sides[building.side].nation;
+  const ground = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(building);
 
   if (building.selected) {
     ctx.strokeStyle = '#E8DCA8';
@@ -8775,6 +8966,13 @@ function drawBuilding(building, world) {
       ctx.beginPath(); ctx.moveTo(corners[0].x, corners[0].y);
       for (let index = 1; index < corners.length; index++) ctx.lineTo(corners[index].x, corners[index].y);
       ctx.closePath(); ctx.stroke();
+    } else if (ground) {
+      ctx.save();
+      ctx.rotate(-(camera.rotation || 0));
+      ctx.beginPath();
+      ctx.ellipse(ground.centerX, ground.centerY, ground.width * 0.53, ground.depth * 0.54, 0, 0, BD_TAU);
+      ctx.stroke();
+      ctx.restore();
     } else {
       ctx.beginPath();
       ctx.ellipse(0, building.h * 0.22, building.radius, building.radius * 0.48, 0, 0, BD_TAU);
@@ -8784,8 +8982,6 @@ function drawBuilding(building, world) {
 
   const baseRotation = building.type !== 'farm' ? -(camera.rotation || 0) : 0;
   if (baseRotation) ctx.rotate(baseRotation);
-  const buildingRotation = isFortificationType(building.type) || building.type === 'wall_stairs'
-    ? 0 : Number.isFinite(building.rotation) ? building.rotation : 0;
 
   // Gameplay footprints stay compact enough for mass-army pathfinding, while
   // the painted architecture is enlarged around its contact line. Scaling
@@ -8796,15 +8992,10 @@ function drawBuilding(building, world) {
   const visualScale = presentation?.visualScale || 1;
   const visualGroundY = bdVisualGroundY(building);
   ctx.save();
-  if (buildingRotation) ctx.rotate(buildingRotation);
-  if (visualScale !== 1) {
-    ctx.translate(0, visualGroundY);
-    ctx.scale(visualScale, visualScale);
-    ctx.translate(0, -visualGroundY);
-  }
+  bdApplyBuildingArtTransform(ctx, building, nation, presentation, camera.rotation);
   if (building.complete) drawCompleteBuilding(building, nation, world.time, world);
   else drawFoundation(building, nation, world.time, world);
-  if (building.complete) bdDrawRepairOverlay(building, world.time);
+  if (building.complete) bdDrawRepairOverlay(building, world.time, ground, visualScale);
   ctx.restore();
 
   if (building.selected || building.hp < building.maxHp || !building.complete) {
@@ -8813,7 +9004,10 @@ function drawBuilding(building, world) {
       ? (building.type === 'gate' ? -76 : -57)
       : building.type === 'wall_stairs' ? -68
       : -building.h * 0.82 - 10;
-    const y = visualGroundY + (unscaledY - visualGroundY) * visualScale;
+    const y = ground
+      ? (building.complete ? ground.top : bdConstructionSheetTop(building, nation,
+        bdTargetConstructionArtWidth(building, nation)) * visualScale) - 7
+      : visualGroundY + (unscaledY - visualGroundY) * visualScale;
     const fraction = building.complete ? building.hp / building.maxHp : building.progress;
     ctx.fillStyle = 'rgba(26,23,15,0.72)';
     ctx.fillRect(-width / 2, y, width, 5);
@@ -8844,17 +9038,13 @@ function drawBuildingCollapse(destruction, worldTime) {
     destruction.nation,
   );
   const visualScale = presentation?.visualScale || 1;
-  const visualGroundY = bdVisualGroundY(destruction);
-  ctx.translate(destruction.x + shake,
-    destruction.y + fall * destruction.h * 0.12 * visualScale);
+  ctx.translate(destruction.x, destruction.y);
+  if (destruction.type !== 'farm') ctx.rotate(-(camera.rotation || 0));
+  ctx.translate(shake, fall * destruction.h * 0.12 * visualScale);
   ctx.globalAlpha = Math.max(0, fade);
   ctx.transform(1 + fall * 0.05, 0, -fall * 0.08, squash, 0,
     destruction.h * fall * 0.2 * visualScale);
-  if (visualScale !== 1) {
-    ctx.translate(0, visualGroundY);
-    ctx.scale(visualScale, visualScale);
-    ctx.translate(0, -visualGroundY);
-  }
+  bdApplyBuildingArtTransform(ctx, destruction, destruction.nation, presentation, camera.rotation);
   drawCompleteBuilding(destruction, destruction.nation, worldTime);
   ctx.restore();
 }

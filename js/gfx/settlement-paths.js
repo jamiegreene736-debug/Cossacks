@@ -1,5 +1,12 @@
+import { drawHogwartsLantern, drawHogwartsLanternGround } from './hogwarts-lantern.js';
+import { fortificationAxis } from '../fortifications.js';
 import { BUILDING_TYPES, WORLD } from '../config.js';
-import { drawBuildingCourtyard, getBuildingPresentation } from './buildings.js';
+import {
+  drawBuildingCourtyard, getBuildingPresentation, getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing,
+} from './buildings.js';
+import {
+  getHogwartsPavingSite, fitHogwartsLanding, routeHogwartsLane, prepareLane, pointOnLane, drawHogwartsLane, drawHogwartsForecourt,
+} from './hogwarts-paving.js';
 
 const PATHABLE_TYPES = new Set(Object.keys(BUILDING_TYPES).filter(type => (
   type !== 'farm'
@@ -10,6 +17,7 @@ const PATHABLE_TYPES = new Set(Object.keys(BUILDING_TYPES).filter(type => (
   && !BUILDING_TYPES[type].rail
   && !type.startsWith('hogwarts_station')
 )));
+PATHABLE_TYPES.add('hogwarts_station');
 const MIN_PATH_RADIUS = 42;
 const BASE_PATH_WIDTH = 34;
 const MAX_LINK_DISTANCE = 760;
@@ -17,8 +25,10 @@ const MAX_NEIGHBORS = 3;
 const LANTERN_INTERVAL = 178;
 const LANTERN_EDGE_OFFSET = 42;
 
-let pathCanvas = null;
-let pathCtx = null;
+const TILE_SIZE = 512;
+const MAX_TILES = 72;
+const tiles = new Map();
+let groundLayers = [];
 let cachedSignature = '';
 let cachedLanterns = [];
 let cachedCourtyards = [];
@@ -64,7 +74,7 @@ function rgba(hex, alpha) {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
-export function getSettlementPathNodes(buildings = [], sides = []) {
+export function getSettlementPathNodes(buildings = [], sides = [], rotation = 0) {
   return buildings
     .filter(building => (
       building?.alive
@@ -78,17 +88,26 @@ export function getSettlementPathNodes(buildings = [], sides = []) {
       const presentation = getBuildingPresentation(building.type, def, nation);
       const rx = Math.max(MIN_PATH_RADIUS, presentation.apronRx || def.w * 0.9);
       const ry = Math.max(MIN_PATH_RADIUS * 0.55, presentation.apronRy || def.h * 0.58);
+      const station = building.type === 'hogwarts_station';
+      const isHogwarts = nation === 'hogwarts' || station;
+      const profile = isHogwarts && (getHogwartsBuildingGroundProfile(building) || {
+        width: presentation.displayArtWidth * 0.85, depth: def.h * 0.7, centerX: 0, centerY: def.h * 0.12,
+        doorX: 0, doorY: def.h * 0.44,
+      });
+      const site = isHogwarts ? getHogwartsPavingSite(building, profile, rotation,
+        getHogwartsBuildingFacing(building.type, building.rotation, rotation)) : null;
       return {
+        site,
         id: building.id,
         type: building.type,
         nation,
         side: building.side,
-        x: building.x,
-        y: building.y + (presentation.pavingCenterY || def.h * 0.22),
+        x: site ? site.center.x : building.x,
+        y: site ? site.center.y : building.y + (presentation.pavingCenterY || def.h * 0.22),
         obstacleX: building.x,
         obstacleY: building.y,
-        rx,
-        ry,
+        rx: site ? site.rx : rx,
+        ry: site ? site.ry : ry,
         obstacleRadius: Math.max(def.w, def.h, rx) * 0.72 + BASE_PATH_WIDTH,
       };
     })
@@ -154,8 +173,26 @@ function routeControlPoints(a, b, nodes) {
   ];
 }
 
-export function buildSettlementPathNetwork(buildings = [], sides = []) {
-  const nodes = getSettlementPathNodes(buildings, sides);
+export function buildSettlementPathNetwork(buildings = [], sides = [], rotation = 0) {
+  const nodes = getSettlementPathNodes(buildings, sides, rotation);
+  const sites = nodes.flatMap(node => node.site ? [node.site] : [{
+    center: { x: node.obstacleX, y: node.obstacleY }, cos: 1, sin: 0,
+    rx: node.rx * 0.68, ry: node.ry * 0.68,
+  }]);
+  if (nodes.some(node => node.site)) {
+    // A farm or a curtain is an obstruction even though it has no street door.
+    // Leave gate openings and level rail crossings available to pedestrians.
+    for (const b of buildings) {
+      const def = BUILDING_TYPES[b?.type];
+      if (!b?.alive || !def || b.type === 'gate' || def.rail) continue;
+      if (b.complete && PATHABLE_TYPES.has(b.type)) continue;
+      const axis = def.fortification || def.wallAttachment
+        ? fortificationAxis(b.orientation) : { x: Math.cos(b.rotation || 0), y: Math.sin(b.rotation || 0) };
+      sites.push({ center: { x: b.x, y: b.y }, cos: axis.x, sin: axis.y,
+        rx: (b.w || def.w) * 0.60 + 7, ry: (b.h || def.h) * 0.60 + 7 });
+    }
+  }
+  for (const node of nodes) if (node.site) fitHogwartsLanding(node.site, sites);
   if (nodes.length < 2) return { nodes, links: [] };
   const candidates = [];
   for (let left = 0; left < nodes.length; left++) {
@@ -166,7 +203,7 @@ export function buildSettlementPathNetwork(buildings = [], sides = []) {
       if (d <= MAX_LINK_DISTANCE) ranked.push({ node: nodes[right], distance: d });
     }
     ranked.sort((a, b) => a.distance - b.distance);
-    for (const entry of ranked.slice(0, MAX_NEIGHBORS)) {
+    for (const entry of (nodes[left].site ? ranked : ranked.slice(0, MAX_NEIGHBORS))) {
       candidates.push({ a: nodes[left], b: entry.node, distance: entry.distance });
     }
   }
@@ -189,6 +226,18 @@ export function buildSettlementPathNetwork(buildings = [], sides = []) {
   const addLink = candidate => {
     const key = edgeKey(candidate.a, candidate.b);
     if (used.has(key)) return false;
+    if (candidate.a.site || candidate.b.site) {
+      const start = candidate.a.site?.mouth || endpointOnPaving(candidate.a, candidate.b);
+      const end = candidate.b.site?.mouth || endpointOnPaving(candidate.b, candidate.a);
+      const routed = routeHogwartsLane(start, end, sites);
+      if (!routed) return false;
+      const width = ['town_center', 'castle', 'school', 'hogwarts_station'].includes(candidate.a.type)
+        || ['town_center', 'castle', 'school', 'hogwarts_station'].includes(candidate.b.type) ? 17 : 14;
+      links.push({ key, a: candidate.a.id, b: candidate.b.id, start, end, width,
+        lane: prepareLane(routed), nation: 'hogwarts' });
+      used.add(key);
+      return true;
+    }
     const start = endpointOnPaving(candidate.a, candidate.b);
     const end = endpointOnPaving(candidate.b, candidate.a);
     const controls = routeControlPoints({ ...start, id: candidate.a.id },
@@ -200,10 +249,11 @@ export function buildSettlementPathNetwork(buildings = [], sides = []) {
 
   for (const candidate of candidates) {
     if (find(candidate.a.id) === find(candidate.b.id)) continue;
-    parent.set(find(candidate.a.id), find(candidate.b.id));
-    addLink(candidate);
+    if (addLink(candidate)) parent.set(find(candidate.a.id), find(candidate.b.id));
   }
   for (const node of nodes) {
+    // A garden gate needs a single walk. Public plazas can complete a circuit.
+    if (node.site && !['town_center', 'marketplace', 'school', 'castle'].includes(node.type)) continue;
     const current = links.filter(link => link.a === node.id || link.b === node.id).length;
     if (current >= 2) continue;
     const candidate = candidates.find(entry => (
@@ -217,20 +267,11 @@ export function buildSettlementPathNetwork(buildings = [], sides = []) {
 function networkSignature(world) {
   let key = '';
   for (const b of world?.buildings || []) {
-    if (b.alive && b.complete && PATHABLE_TYPES.has(b.type)) {
-      key += `|${b.id}:${b.type}:${b.side}:${b.nation || world.sides?.[b.side]?.nation || ''}:${b.x}:${b.y}`;
+    if (b.alive && !BUILDING_TYPES[b.type]?.rail) {
+      key += `|${b.id}:${b.type}:${b.side}:${b.nation || world.sides?.[b.side]?.nation || ''}:${b.x}:${b.y}:${b.rotation || 0}:${b.visualVariant ?? b.id}:${b.complete ? 1 : 0}:${b.orientation || 0}`;
     }
   }
   return key;
-}
-
-function ensureCanvas() {
-  if (!pathCanvas) {
-    pathCanvas = document.createElement('canvas');
-    pathCanvas.width = WORLD.w;
-    pathCanvas.height = WORLD.h;
-    pathCtx = pathCanvas.getContext('2d');
-  }
 }
 
 function sampleCubic(start, c1, c2, end, t) {
@@ -295,15 +336,19 @@ function isTooCloseToStructure(x, y, node, margin = 22) {
 }
 
 function lanternCandidate(link, nodes, t, side, index) {
-  const [c1, c2] = link.controls;
-  const point = sampleCubic(link.start, c1, c2, link.end, t);
-  const tangent = cubicTangent(link.start, c1, c2, link.end, t);
+  const [c1, c2] = link.controls || [];
+  const point = link.lane ? pointOnLane(link.lane, t * link.lane[link.lane.length - 1].length)
+    : sampleCubic(link.start, c1, c2, link.end, t);
+  const tangent = link.lane ? { x: point.dx, y: point.dy } : cubicTangent(link.start, c1, c2, link.end, t);
   const normal = { x: -tangent.y, y: tangent.x };
-  const offset = (link.width * 0.5 + LANTERN_EDGE_OFFSET) * side;
+  const offset = (link.width * 0.5 + (link.lane ? 7 : LANTERN_EDGE_OFFSET)) * side;
   const x = point.x + normal.x * offset;
   const y = point.y + normal.y * offset;
-  const tooClose = nodes.some(node => isInsideNodeApron(x, y, node, 20)
-    || isTooCloseToStructure(x, y, node, 8));
+  const tooClose = nodes.some(node => {
+    if (!node.site) return isInsideNodeApron(x, y, node, 20) || isTooCloseToStructure(x, y, node, 8);
+    const dx = x - node.x, dy = y - node.y, s = node.site;
+    return ((dx * s.cos + dy * s.sin) / (s.rx + 3)) ** 2 + ((-dx * s.sin + dy * s.cos) / (s.ry + 3)) ** 2 <= 1;
+  });
   return {
     key: `${link.key}:lantern:${index}`,
     linkKey: link.key,
@@ -322,12 +367,13 @@ export function buildSettlementLanterns(network) {
   const nodes = network?.nodes || [];
   const lanterns = [];
   for (const link of network?.links || []) {
-    const polyline = linkPolyline(link);
+    const polyline = link.lane ? { length: link.lane[link.lane.length - 1].length } : linkPolyline(link);
+    if (link.lane && polyline.length < 60) continue;
     const count = Math.max(1, Math.floor((polyline.length - 72) / LANTERN_INTERVAL));
     const spacing = polyline.length / (count + 1);
     const startSide = hashString(link.key) % 2 === 0 ? 1 : -1;
     for (let index = 0; index < count; index++) {
-      const t = clamp(tAtDistance(polyline, spacing * (index + 1)), 0.14, 0.86);
+      const t = clamp(link.lane ? (index + 1) / (count + 1) : tAtDistance(polyline, spacing * (index + 1)), 0.14, 0.86);
       const primarySide = startSide * (index % 2 === 0 ? 1 : -1);
       let candidate = lanternCandidate(link, nodes, t, primarySide, index);
       if (candidate.tooClose) {
@@ -338,8 +384,9 @@ export function buildSettlementLanterns(network) {
       lanterns.push({
         ...candidate,
         tooClose: undefined,
-        height: 49 + (hashString(`${candidate.key}:height`) % 7),
-        glowRadius: 74 + (hashString(`${candidate.key}:glow`) % 19),
+        nation: link.nation,
+        height: (link.lane ? 31 : 49) + (hashString(`${candidate.key}:height`) % 7),
+        glowRadius: (link.lane ? 35 : 74) + (hashString(`${candidate.key}:glow`) % 19),
       });
     }
   }
@@ -358,6 +405,7 @@ function drawPathStroke(g, link, width) {
 }
 
 function drawLanternLightPool(g, lantern) {
+  if (lantern.nation === 'hogwarts') return drawHogwartsLanternGround(g, lantern);
   g.save();
   g.globalCompositeOperation = 'screen';
   const glow = g.createRadialGradient(lantern.baseX, lantern.baseY, 1, lantern.baseX, lantern.baseY,
@@ -440,6 +488,7 @@ function drawCobblestonePath(g, link) {
 }
 
 export function drawSettlementLantern(g, lantern, time = 0, rotation = 0) {
+  if (lantern.nation === 'hogwarts') return drawHogwartsLantern(g, lantern, rotation);
   g.save();
   g.translate(lantern.x, lantern.y);
   g.rotate(-rotation);
@@ -548,38 +597,99 @@ export function drawSettlementLantern(g, lantern, time = 0, rotation = 0) {
   g.restore();
 }
 
-function redrawPathCanvas(world) {
-  ensureCanvas();
-  pathCtx.clearRect(0, 0, WORLD.w, WORLD.h);
-  const network = buildSettlementPathNetwork(world?.buildings || [], world?.sides || []);
-  cachedCourtyards = network.nodes;
+function groundLayer(points, margin, draw) {
+  return {
+    left: Math.min(...points.map(p => p.x)) - margin,
+    right: Math.max(...points.map(p => p.x)) + margin,
+    top: Math.min(...points.map(p => p.y)) - margin,
+    bottom: Math.max(...points.map(p => p.y)) + margin,
+    draw,
+  };
+}
+
+function clearTiles() {
+  for (const tile of tiles.values()) {
+    if (tile) tile.width = tile.height = 1;
+  }
+  tiles.clear();
+}
+
+function refreshNetwork(world, rotation) {
+  const signature = networkSignature(world) + '|' + rotation;
+  if (signature === cachedSignature) return;
+  cachedSignature = signature;
+  clearTiles();
+  const network = buildSettlementPathNetwork(world.buildings, world.sides, rotation);
+  cachedCourtyards = network.nodes.filter(node => !node.site);
   cachedLanterns = buildSettlementLanterns(network);
-  for (const link of network.links) drawCobblestonePath(pathCtx, link);
-  for (const lantern of cachedLanterns) drawLanternLightPool(pathCtx, lantern);
+  groundLayers = [];
+  for (const link of network.links) {
+    const points = link.lane || [link.start, ...link.controls, link.end];
+    groundLayers.push(groundLayer(points, link.width * 0.5 + 6, g => {
+      if (link.lane) drawHogwartsLane(g, link, seeded(hashString(link.key)));
+      else drawCobblestonePath(g, link);
+    }));
+  }
+  for (const node of network.nodes) {
+    if (!node.site || node.site.station) continue;
+    groundLayers.push(groundLayer([node.site.door, node.site.mouth], 34,
+      g => drawHogwartsForecourt(g, node, seeded(hashString(node.type + node.id)))));
+  }
+  for (const light of cachedLanterns) {
+    groundLayers.push(groundLayer([light, { x: light.baseX, y: light.baseY }], light.glowRadius + 4,
+      g => drawLanternLightPool(g, light)));
+  }
+}
+
+function groundTile(x, y) {
+  const key = x + ',' + y;
+  if (tiles.has(key)) {
+    const tile = tiles.get(key);
+    tiles.delete(key); tiles.set(key, tile);
+    return tile;
+  }
+  const left = x * TILE_SIZE, top = y * TILE_SIZE;
+  const layers = groundLayers.filter(layer => layer.left <= left + TILE_SIZE + 1 && layer.right >= left - 1
+    && layer.top <= top + TILE_SIZE + 1 && layer.bottom >= top - 1);
+  let tile = null;
+  if (layers.length) {
+    tile = document.createElement('canvas');
+    tile.width = tile.height = TILE_SIZE + 2;
+    const g = tile.getContext('2d');
+    g.translate(1 - left, 1 - top);
+    for (const layer of layers) layer.draw(g);
+  }
+  tiles.set(key, tile);
+  if (tiles.size > MAX_TILES) {
+    const oldest = tiles.keys().next().value;
+    const old = tiles.get(oldest);
+    if (old) old.width = old.height = 1;
+    tiles.delete(oldest);
+  }
+  return tile;
 }
 
 export function resetSettlementPathCache() {
+  clearTiles();
   cachedSignature = '';
   cachedLanterns = [];
   cachedCourtyards = [];
-  if (pathCtx) pathCtx.clearRect(0, 0, WORLD.w, WORLD.h);
+  groundLayers = [];
 }
 
-export function drawSettlementPaths(ctx, world, visibleWorld) {
+export function drawSettlementPaths(ctx, world, visibleWorld, rotation = 0) {
   if (!ctx || !world) return;
-  ensureCanvas();
-  const signature = networkSignature(world);
-  if (signature !== cachedSignature) {
-    cachedSignature = signature;
-    redrawPathCanvas(world);
-  }
+  refreshNetwork(world, rotation);
   const left = Math.max(0, Math.floor(visibleWorld?.left ?? 0));
   const top = Math.max(0, Math.floor(visibleWorld?.top ?? 0));
   const right = Math.min(WORLD.w, Math.ceil(visibleWorld?.right ?? WORLD.w));
   const bottom = Math.min(WORLD.h, Math.ceil(visibleWorld?.bottom ?? WORLD.h));
-  const width = Math.max(1, right - left);
-  const height = Math.max(1, bottom - top);
-  ctx.drawImage(pathCanvas, left, top, width, height, left, top, width, height);
+  for (let y = Math.floor(top / TILE_SIZE); y < Math.ceil(bottom / TILE_SIZE); y++) {
+    for (let x = Math.floor(left / TILE_SIZE); x < Math.ceil(right / TILE_SIZE); x++) {
+      const tile = groundTile(x, y);
+      if (tile) ctx.drawImage(tile, 1, 1, TILE_SIZE, TILE_SIZE, x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+    }
+  }
   for (const node of cachedCourtyards) {
     if (node.x + node.rx * 1.3 >= left && node.x - node.rx * 1.3 <= right
       && node.y + node.ry * 1.3 >= top && node.y - node.ry * 1.3 <= bottom) {
@@ -588,14 +698,9 @@ export function drawSettlementPaths(ctx, world, visibleWorld) {
   }
 }
 
-export function getVisibleSettlementLanterns(world, visibleWorld) {
+export function getVisibleSettlementLanterns(world, visibleWorld, rotation = 0) {
   if (!world) return [];
-  ensureCanvas();
-  const signature = networkSignature(world);
-  if (signature !== cachedSignature) {
-    cachedSignature = signature;
-    redrawPathCanvas(world);
-  }
+  refreshNetwork(world, rotation);
   const left = visibleWorld?.left ?? 0;
   const right = visibleWorld?.right ?? WORLD.w;
   const top = visibleWorld?.top ?? 0;

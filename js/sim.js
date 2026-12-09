@@ -364,7 +364,8 @@ function kill(world, entity, attacker = null) {
     world.destructions.push({
       id: entity.id, type: entity.type, side: entity.side,
       x: entity.x, y: entity.y, w: entity.w, h: entity.h, radius: entity.radius,
-      nation: world.sides[entity.side].nation,
+      nation: entity.nation || world.sides[entity.side].nation, rotation: entity.rotation,
+      orientation: entity.orientation, visualVariant: entity.visualVariant,
       hp: 1, maxHp: entity.maxHp, complete: true, queue: [],
       fireSeed: entity.fireSeed || ((entity.id * 2654435761) >>> 0),
       age: 0, duration: 1.45,

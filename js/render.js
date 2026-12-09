@@ -34,6 +34,8 @@ import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
 import { drawFortificationGroundShadows } from './gfx/fortification-shadows.js';
 import { drawRailwayEntity } from './gfx/railways.js';
+import { drawStationGround } from './gfx/station-ground.js';
+import { getHogwartsPavingSite, routeHogwartsLane } from './gfx/hogwarts-paving.js';
 import { drawTrainGround, drawTrainVehicle } from './gfx/train.js';
 import {
   getVisibleSettlementLanterns, drawSettlementLantern, drawSettlementPaths, resetSettlementPathCache,
@@ -52,7 +54,8 @@ import {
   viewMirrorsHorizontalFacing,
 } from './camera.js';
 import { playerTeam } from './teams.js';
-import { setBuildingRefs, bdResetCaches, drawResourceNode, drawFarm,
+import { setBuildingRefs, bdResetCaches, drawResourceNode, drawFarm, drawHogwartsGroundShadows,
+         getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing,
          drawFarmForeground, drawFoundation, drawCompleteBuilding, drawBuilding,
          drawBuildingCollapse, drawRampartCover, getFortificationRenderProfile } from './gfx/buildings.js';
 import { setCompositeRefs, setCompositeView, setCompositeTrampleLayer,
@@ -1384,6 +1387,69 @@ function drawUnit(u, alpha, rotation, hoverKind) {
   ctx.restore();
 }
 
+const millFieldRoutes = new WeakMap();
+
+function getMillAccess(mill, field, nation, rotation) {
+  // Placement and camera bearings seldom change. In particular the visibility
+  // routing around a glasshouse should run once, not on every simulation frame.
+  const cached = millFieldRoutes.get(field);
+  if (cached?.mill === mill && cached.rotation === rotation && cached.nation === nation
+      && cached.fieldAngle === field.rotation && cached.millAngle === mill.rotation
+      && cached.millX === mill.x && cached.millY === mill.y
+      && cached.fieldX === field.x && cached.fieldY === field.y) return cached.points;
+  const dx = field.x - mill.x, dy = field.y - mill.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance < 1) return [];
+  const ux = dx / distance, uy = dy / distance;
+  const angle = field.rotation || 0, cos = Math.cos(angle), sin = Math.sin(angle);
+  const reach = Math.min(distance * 0.45, 1 / Math.hypot(
+    (ux * cos + uy * sin) / (BUILDING_TYPES.farm.w * 0.42),
+    (-ux * sin + uy * cos) / (BUILDING_TYPES.farm.h * 0.39),
+  ));
+  const end = { x: field.x - ux * reach, y: field.y - uy * reach };
+  let points;
+  if (nation === 'hogwarts') {
+    const profile = getHogwartsBuildingGroundProfile(mill);
+    const facing = getHogwartsBuildingFacing(mill.type, mill.rotation, rotation);
+    const site = getHogwartsPavingSite(mill, profile, rotation, facing);
+    const approach = routeHogwartsLane(site.mouth, end, [site]);
+    points = approach ? [site.door, ...approach] : [site.door, site.mouth, end];
+  } else {
+    const bend = ((field.fieldSlot || 0) % 2 ? -1 : 1) * Math.min(6, distance * 0.045);
+    points = [mill, { x: (mill.x + end.x) / 2 - uy * bend, y: (mill.y + end.y) / 2 + ux * bend }, end];
+  }
+  const geometry = points.map((point, i) => {
+    const previous = points[Math.max(0, i - 1)], next = points[Math.min(i + 1, points.length - 1)];
+    const vx = next.x - previous.x, vy = next.y - previous.y, length = Math.hypot(vx, vy) || 1;
+    return { x: point.x, y: point.y, nx: -vy / length, ny: vx / length };
+  });
+  millFieldRoutes.set(field, { mill, rotation, nation, fieldAngle: field.rotation, millAngle: mill.rotation,
+    millX: mill.x, millY: mill.y, fieldX: field.x, fieldY: field.y, points: geometry });
+  return geometry;
+}
+
+function drawMillAccess(g, mill, field, nation, rotation) {
+  const route = getMillAccess(mill, field, nation, rotation);
+  if (!route.length) return;
+  g.save();
+  g.lineCap = g.lineJoin = 'round';
+  for (const [offset, width, tint] of [
+    [0, 12, 'rgba(94,75,49,.13)'], [0, 8.5, 'rgba(157,132,89,.46)'],
+    [-2.4, 1.25, 'rgba(83,63,43,.43)'], [2.4, 1.3, 'rgba(83,63,43,.38)'],
+  ]) {
+    g.strokeStyle = tint;
+    g.lineWidth = width;
+    g.beginPath();
+    g.moveTo(route[0].x + route[0].nx * offset, route[0].y + route[0].ny * offset);
+    for (let i = 1; i < route.length; i++) {
+      const p = route[i];
+      g.lineTo(p.x + p.nx * offset, p.y + p.ny * offset);
+    }
+    g.stroke();
+  }
+  g.restore();
+}
+
 export function draw(
   world, alpha, dragRect, placementPreview = null, resourceHover = null, movePreview = null,
   hoverKind = null,
@@ -1429,7 +1495,6 @@ export function draw(
   const decalW = Math.max(1, Math.ceil(decalView.right) - decalX);
   const decalH = Math.max(1, Math.ceil(decalView.bottom) - decalY);
   ctx.drawImage(decalCanvas, decalX, decalY, decalW, decalH, decalX, decalY, decalW, decalH);
-  drawSettlementPaths(ctx, world, decalView);
 
   visibleBuildings.length = 0;
   for (const building of world.buildings) {
@@ -1438,16 +1503,15 @@ export function draw(
     }
   }
 
-  drawFortificationGroundShadows(ctx, visibleBuildings, world.time,
-    gate => getFortificationRenderProfile(gate, world).interiorSide);
-
-  // Ground-hugging powder bank, blood and debris litter, and projectile ground
-  // shadows. These lie flat on the board, so they are drawn before anything
-  // that stands on it and can therefore be occluded by it. Also runs the
-  // effect-field decay and drift for the frame; cost is independent of unit
-  // count.
-  drawSmokeUnder(ctx, world, alpha);
-  drawTowerAttackRanges(ctx, world.buildings, world.time);
+  for (const field of visibleBuildings) {
+    if (field.type !== 'farm' || !Number.isFinite(field.millId)) continue;
+    const mill = world.buildings.find(b => b.id === field.millId && b.alive && b.type === 'mill');
+    if (mill) drawMillAccess(ctx, mill, field, mill.nation || world.sides[mill.side]?.nation, rotation);
+  }
+  drawSettlementPaths(ctx, world, decalView, rotation);
+  for (const building of visibleBuildings) {
+    if (building.type === STATION_TYPE || building.type === STATION_CONSTRUCTOR_TYPE) drawStationGround(ctx, building);
+  }
 
   sceneItems.length = 0;
   visibleSupports.clear();
@@ -1458,33 +1522,6 @@ export function draw(
       queueSceneItem('resource', resource, depthAt(resource.x, resource.y));
     }
   }
-  // Fields are parts of a mill complex, not unrelated map cards. Restrained
-  // wheel ruts link every parcel to its parent mill beneath actors/structures.
-  for (const field of visibleBuildings) {
-    if (!field.alive || field.type !== 'farm' || !Number.isFinite(field.millId)) continue;
-    const mill = world.buildings.find(building => building.id === field.millId
-      && building.alive && building.type === 'mill');
-    if (!mill) continue;
-    const dx = field.x - mill.x, dy = field.y - mill.y;
-    const distance = Math.hypot(dx, dy) || 1;
-    const reach = Math.min(mill.radius * 0.62, distance * 0.35);
-    const startX = mill.x + dx / distance * reach;
-    const startY = mill.y + dy / distance * reach;
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(67,49,31,.38)';
-    ctx.lineWidth = 10;
-    ctx.beginPath(); ctx.moveTo(startX, startY); ctx.lineTo(field.x, field.y); ctx.stroke();
-    ctx.strokeStyle = 'rgba(174,143,87,.22)';
-    ctx.lineWidth = 1.5;
-    for (const offset of [-2.2, 2.2]) {
-      const nx = -dy / distance * offset, ny = dx / distance * offset;
-      ctx.beginPath(); ctx.moveTo(startX + nx, startY + ny);
-      ctx.lineTo(field.x + nx, field.y + ny); ctx.stroke();
-    }
-    ctx.restore();
-  }
-
   for (const building of visibleBuildings) {
     let depth = depthAt(building.x, building.y);
     if (building.type === TRACK_TYPE) {
@@ -1502,6 +1539,20 @@ export function draw(
       queueSceneItem('building', building, depth);
     }
   }
+  // All receiving surfaces, including the station platform, tracks and farm
+  // soil, are in place before casting shadows. Vertical scenery is still queued.
+  drawHogwartsGroundShadows(ctx, visibleBuildings, world, rotation);
+  drawFortificationGroundShadows(ctx, visibleBuildings, world.time,
+    gate => getFortificationRenderProfile(gate, world).interiorSide);
+
+  // Ground-hugging powder bank, blood and debris litter, and projectile ground
+  // shadows. These lie flat on the board, so they are drawn before anything
+  // that stands on it and can therefore be occluded by it. Also runs the
+  // effect-field decay and drift for the frame; cost is independent of unit
+  // count.
+  drawSmokeUnder(ctx, world, alpha);
+  drawTowerAttackRanges(ctx, world.buildings, world.time);
+
   for (const train of world.trains || []) {
     if (!circleIntersectsBounds(train, visibleWorld, 255)) continue;
     const poses = getTrainCarriagePoses(world, train);
@@ -1520,7 +1571,7 @@ export function draw(
       queueSceneItem('collapse', destruction, depthAt(destruction.x, destruction.y));
     }
   }
-  const lanterns = getVisibleSettlementLanterns(world, visibleWorld);
+  const lanterns = getVisibleSettlementLanterns(world, visibleWorld, rotation);
   for (const lantern of lanterns) queueSceneItem('lantern', lantern, depthAt(lantern.x, lantern.y));
 
   sortBuf.length = 0;
@@ -1559,7 +1610,7 @@ export function draw(
         if (support && isFortificationType(support.type)) drawRampartCover(entity, support, alpha);
         break;
       case 'building':
-        if (RAILWAY_BUILDING_TYPES.has(entity.type)) drawRailwayEntity(ctx, entity, world.time, rotation);
+        if (RAILWAY_BUILDING_TYPES.has(entity.type)) drawRailwayEntity(ctx, entity, world.time, rotation, true);
         else drawBuilding(entity, world);
         break;
       case 'resource': drawResourceNode(entity); break;

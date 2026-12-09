@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createBuilding } from '../js/economy.js';
+import { getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing } from '../js/gfx/buildings.js';
+import { STATION_STREET_ENTRANCE } from '../js/gfx/station-ground.js';
 import {
   buildSettlementPathNetwork,
   buildSettlementLanterns,
@@ -149,4 +151,73 @@ test('courtyards of legacy buildings inherit their faction from the side', () =>
   const house = createBuilding(1, 'house', 500, 500, true);
   const [node] = getSettlementPathNodes([house], [{ nation: 'england' }, { nation: 'starwars' }]);
   assert.equal(node.nation, 'starwars');
+});
+
+test('each Hogwarts house variant meets its painted threshold at every camera bearing', () => {
+  const house = createBuilding(0, 'house', 310, 270, true, { nation: 'hogwarts' });
+  house.rotation = Math.PI / 2;
+  for (const visualVariant of [0, 1, 2]) {
+    house.visualVariant = visualVariant;
+    const profile = getHogwartsBuildingGroundProfile(house);
+    for (const rotation of [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2]) {
+      const [node] = getSettlementPathNodes([house], [], rotation);
+      const dx = node.site.door.x - house.x, dy = node.site.door.y - house.y;
+      const facing = getHogwartsBuildingFacing(house.type, house.rotation, rotation);
+      assert.ok(Math.abs(dx * Math.cos(rotation) - dy * Math.sin(rotation) - facing * profile.doorX) < 1e-6);
+      assert.ok(Math.abs(dx * Math.sin(rotation) + dy * Math.cos(rotation) - profile.doorY) < 1e-6);
+    }
+  }
+});
+
+test('streets curve around a field while staying connected to both registered entrances', () => {
+  const cottage = createBuilding(0, 'house', 400, 500, true, { nation: 'hogwarts' });
+  const tower = createBuilding(0, 'tower', 750, 500, true, { nation: 'hogwarts' });
+  const farm = createBuilding(0, 'farm', 565, 520, true, { nation: 'hogwarts' });
+  const network = buildSettlementPathNetwork([cottage, farm, tower]);
+  assert.equal(network.links.length, 1);
+  const [path] = network.links;
+  assert.equal(path.nation, 'hogwarts');
+  const [a, b] = [path.a, path.b].map(id => network.nodes.find(node => node.id === id).site);
+  assert.deepEqual(path.start, a.mouth);
+  assert.deepEqual(path.end, b.mouth);
+  for (let i = 1; i < path.lane.length; i++) {
+    const p = path.lane[i - 1], q = path.lane[i];
+    for (let j = 0; j <= 10; j++) {
+      const x = p.x + (q.x - p.x) * j / 10, y = p.y + (q.y - p.y) * j / 10;
+      assert.ok(((x - farm.x) / (farm.w * 0.5)) ** 2 + ((y - farm.y) / (farm.h * 0.5)) ** 2 > 1);
+    }
+  }
+});
+
+test('station streets meet the rotated landside forecourt independently of the camera', () => {
+  const station = createBuilding(0, 'hogwarts_station', 920, 850, true, { nation: 'hogwarts', rotation: Math.PI / 2 });
+  const house = createBuilding(0, 'house', 1300, 805, true, { nation: 'hogwarts' });
+  const worksite = createBuilding(0, 'hogwarts_station_constructor', 820, 680, false, { nation: 'hogwarts' });
+  const track = createBuilding(0, 'hogwarts_track', 880, 850, true, { nation: 'hogwarts' });
+  for (const camera of [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2]) {
+    const graph = buildSettlementPathNetwork([station, house, worksite, track], [], camera);
+    assert.equal(graph.nodes.length, 2);
+    assert.equal(graph.links.length, 1);
+    const site = graph.nodes.find(node => node.type === station.type).site;
+    assert.equal(site.door.x, station.x - STATION_STREET_ENTRANCE.y);
+    assert.equal(site.door.y, station.y + STATION_STREET_ENTRANCE.x);
+    assert.ok(site.mouth.x > site.door.x);
+  }
+});
+
+test('wide projected school bases leave side approaches for adjacent cottages', () => {
+  const buildings = Array.from({ length: 60 }, (_, i) => ({
+    ...createBuilding(0, i % 8 ? 'house' : 'school', 200 + i % 15 * 170,
+      300 + Math.floor(i / 15) * 130, true, { nation: 'hogwarts' }), id: i + 1,
+  }));
+  const graph = buildSettlementPathNetwork(buildings, [], Math.PI / 2);
+  const reachable = new Set([buildings[0].id]);
+  let count;
+  do {
+    count = reachable.size;
+    for (const { a, b } of graph.links) {
+      if (reachable.has(a) || reachable.has(b)) { reachable.add(a); reachable.add(b); }
+    }
+  } while (reachable.size > count);
+  assert.equal(reachable.size, buildings.length);
 });

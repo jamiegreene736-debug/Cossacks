@@ -94,6 +94,8 @@ does not alter unit combat stats or give the CPU free resources.
 
 [Watch the Hogwarts Express and a witch taking flight](docs/images/hogwarts-express-and-witches.webp) · [Compare the artwork at gameplay zoom](docs/images/train-and-witch-comparison.jpg)
 
+[Compare the Hogwarts village and its doorsteps in four camera views](docs/images/hogwarts-village-comparison.jpg) · [Inspect the 24 village building types](docs/images/hogwarts-building-inventory.jpg)
+
 ## Controls
 
 - **Left-click / drag** — select a building, villager, or regiment
