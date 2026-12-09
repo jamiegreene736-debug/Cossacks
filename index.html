@@ -239,6 +239,16 @@
     </div>
   </div>
 
+  <!-- The original barn included painted cows. Refresh the renderer and its
+       shared art registry together for browsers returning to an older campaign. -->
+  <script type="importmap">
+    {
+      "imports": {
+        "./js/gfx/buildings.js": "./js/gfx/buildings.js?herd=2",
+        "./js/gfx/art-assets.js": "./js/gfx/art-assets.js?herd=2"
+      }
+    }
+  </script>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

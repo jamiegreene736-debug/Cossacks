@@ -170,7 +170,7 @@ const ART_URLS = Object.freeze({
   englishLumberCamp: new URL('../../assets/buildings/english-lumber-camp.webp', import.meta.url).href,
   englishMine: new URL('../../assets/buildings/english-mine.webp', import.meta.url).href,
   dairyCattle: new URL('../../assets/units/dairy-cattle.webp', import.meta.url).href,
-  englishDairyBarn: new URL('../../assets/buildings/english-dairy-barn.webp', import.meta.url).href,
+  englishDairyBarn: new URL('../../assets/buildings/english-dairy-yard.webp', import.meta.url).href,
   englishMarketplace: new URL('../../assets/buildings/english-marketplace.webp', import.meta.url).href,
   englishBarracks: new URL('../../assets/buildings/english-barracks.webp', import.meta.url).href,
   englishStable: new URL('../../assets/buildings/english-stable.webp', import.meta.url).href,
