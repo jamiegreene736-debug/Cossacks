@@ -9,7 +9,7 @@ import {
 import { countryParkVariant } from './countries.js';
 import { applyMoveOrder } from './formations.js';
 import {
-  fortificationAxis, fortificationFrame,
+  dismountWallUnits, fortificationAxis, fortificationFrame,
   fortificationsOverlap, fortificationsShareEndpoint,
   isFortificationType, normalizeFortificationOrientation,
   nearestFriendlyFortificationEndpoint,
@@ -1567,6 +1567,12 @@ function updateWorkers(world, dt) {
   for (const worker of world.units) {
     if (!worker.alive || worker.type !== 'villager' || !worker.job) continue;
     const jobTarget = findTarget(world, worker.job.targetId);
+    // Work orders can arrive during the approach, climb, or walk. Keep the
+    // job pending until the worker reaches the ground by the staircase.
+    if ((worker.wallOrder || worker.wallMount) && worker.wallExitVersion == null) {
+      dismountWallUnits(world, [worker], jobTarget);
+    }
+    if (worker.wallTravel || worker.wallOrder || worker.wallMount) continue;
     let target = jobTarget;
     if (worker.job.kind === 'gather' && worker.job.phase === 'deliver') {
       if (carriedAmount(worker) <= 0) {

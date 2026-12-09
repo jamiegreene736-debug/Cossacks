@@ -682,7 +682,7 @@ test('deck and tread picking recover the same standing point through four camera
   }
 });
 
-test('primary click sends selected infantry to the pointed rampart lane and keeps the regiment selected', () => {
+test('rampart clicks keep infantry and villagers selected and take priority over background resources', () => {
   const previousWindow = globalThis.window, previousDocument = globalThis.document;
   const oldCamera = { ...camera };
   globalThis.window = new FakeElement('WINDOW');
@@ -712,6 +712,23 @@ test('primary click sends selected infantry to the pointed rampart lane and keep
     assert.equal(wallSlot(wall, guard.wallOrder.slotIndex).across, 9);
     assert.equal(commands.at(-1)?.kind, 'mount-wall');
     assert.equal(commands.at(-1)?.y, wall.y + 9);
+
+    // A resource behind the raised paving shares the click's ground coordinates.
+    const worker = spawnUnit(world, 0, 'villager', foot.x + 10, foot.y);
+    const resource = { entityKind: 'resource', id: 17, resourceType: 'stone', alive: true,
+      amount: 50, radius: 4, x: at.x, y: at.y };
+    world.resources.push(resource);
+    selectEntitiesById(world, [worker.id]);
+    for (const button of [0, 2]) {
+      const before = commands.length;
+      canvas.dispatchEvent(mouseEvent('mousedown', button, mouse));
+      window.dispatchEvent(mouseEvent('mouseup', button, mouse));
+      assert.equal(commands.length, before + 1);
+      assert.equal(commands.at(-1).kind, 'mount-wall');
+      assert.equal(worker.wallOrder?.stairId, stair.id);
+      assert.equal(worker.job, null);
+      assert.deepEqual(getSelection(), [worker]);
+    }
   } finally {
     setControlledSide(0);
     Object.assign(camera, oldCamera);
