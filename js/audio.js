@@ -13,6 +13,12 @@ const DEFAULT_AUDIO = Object.freeze({
 const VALID_PAUSE_MUSIC = new Set(['duck', 'mute']);
 const NOTE = 2 ** (1 / 12);
 const SIEGE_DAMAGE_MEMORY = 7;
+const FIRE_HEARING_RADIUS = 720;
+
+export function siegeSoundLevel(x, y, listenerX, listenerY) {
+  const t = Math.min(1, Math.hypot(x - listenerX, y - listenerY) / FIRE_HEARING_RADIUS);
+  return (1 - t) ** 2 * (1 + 2 * t);
+}
 
 const TRACKS = Object.freeze({
   greenwich: {
@@ -142,7 +148,7 @@ export function findNearestAudibleEntity(entities, listenerX, predicate) {
   return findNearestAudibleMatch(entities, listenerX, predicate).entity;
 }
 
-export function findNearestBuildingSiege(world, listenerX, damageMemory = SIEGE_DAMAGE_MEMORY) {
+export function findNearestBuildingSiege(world, listenerX, damageMemory = SIEGE_DAMAGE_MEMORY, listenerY = 0) {
   const time = Number(world?.time) || 0;
   const sieges = new Map();
   for (const unit of world?.units || []) {
@@ -168,9 +174,9 @@ export function findNearestBuildingSiege(world, listenerX, damageMemory = SIEGE_
   }
 
   let nearest = null;
-  let nearestDistance = Infinity;
+  let nearestDistance = FIRE_HEARING_RADIUS;
   for (const siege of sieges.values()) {
-    const distance = Math.abs(siege.building.x - listenerX);
+    const distance = Math.hypot(siege.building.x - listenerX, siege.building.y - listenerY);
     if (distance < nearestDistance) {
       nearest = siege;
       nearestDistance = distance;
@@ -205,6 +211,8 @@ export class Soundscape {
     this.muted = this.settings.muted;
     this.paused = false;
     this.listenerX = 0;
+    this.listenerY = 0;
+    this.siegeEmitters = new Map();
     this.noise = null;
     this.fieldAmbienceSource = null;
     this.activeMusicNodes = new Set();
@@ -400,6 +408,7 @@ export class Soundscape {
 
   setPaused(paused) {
     this.paused = Boolean(paused);
+    if (this.paused) this.clearSiegeEmitters();
     this.syncGains();
   }
 
@@ -423,6 +432,7 @@ export class Soundscape {
   }
 
   stopBattle() {
+    this.clearSiegeEmitters();
     this.stopScheduledMusic();
     this.currentTrack = null;
     this.pendingTrack = null;
@@ -766,36 +776,84 @@ export class Soundscape {
     }
   }
 
-  buildingFire(x, severity, attackers) {
-    if (!this.ctx || this.muted) return;
+  clearSiegeEmitters() {
+    for (const { bus } of this.siegeEmitters.values()) bus.disconnect();
+    this.siegeEmitters.clear();
+  }
+
+  // Scheduled crackles and tumbling stones share the gain at their map position.
+  // Moving the camera therefore changes even sounds that are already playing.
+  siegeBus(x, y, duration) {
+    const level = siegeSoundLevel(x, y, this.listenerX, this.listenerY);
+    if (!level || !this.ctx || this.muted || this.paused) return null;
+    const key = x + ',' + y;
+    let emitter = this.siegeEmitters.get(key);
+    if (!emitter) {
+      const bus = this.ctx.createGain();
+      bus.gain.value = level;
+      bus.connect(this.effects);
+      emitter = { bus, x, y, until: 0 };
+      this.siegeEmitters.set(key, emitter);
+    }
+    emitter.until = Math.max(emitter.until, this.ctx.currentTime + duration);
+    return emitter.bus;
+  }
+
+  updateSiegeEmitters() {
+    for (const [key, emitter] of this.siegeEmitters) {
+      if (emitter.until <= this.ctx.currentTime) {
+        emitter.bus.disconnect();
+        this.siegeEmitters.delete(key);
+      } else {
+        emitter.bus.gain.value = siegeSoundLevel(emitter.x, emitter.y, this.listenerX, this.listenerY);
+      }
+    }
+  }
+
+  wallImpact(x, y) {
+    const bus = this.siegeBus(x, y, 0.5);
+    if (!bus) return;
+    const now = this.ctx.currentTime;
+    const pan = this.spatialPan(x);
+    this.noiseBurst(now, 0.13, { bus, pan, filter: 1050, q: 0.65, volume: 0.13 });
+    this.tone(124, now, 0.14, { bus, pan, type: 'triangle', endFrequency: 53, volume: 0.08 });
+    for (let i = 0; i < 3; i++) {
+      this.noiseBurst(now + 0.15 + i * 0.082, 0.055, {
+        bus, pan, filter: 1550 + Math.random() * 1300, q: 1.1, volume: 0.06 / (1 + i),
+      });
+    }
+  }
+
+  buildingFire(x, severity, attackers, y) {
+    const bus = this.siegeBus(x, y, 1.3);
+    if (!bus) return;
     const time = this.ctx.currentTime;
     const pan = this.spatialPan(x);
-    const force = Math.min(1.35, 0.72 + Math.max(0.2, severity) * 0.62
+    const level = Math.min(1.35, 0.72 + Math.max(0.2, severity) * 0.62
       + Math.log2(Math.max(1, attackers)) * 0.08);
-    const level = this.spatialLevel(x) * force;
     const duration = 0.72 + Math.random() * 0.42;
 
     // Two overlapping noise bands form a continuous flame bed: low turbulent
     // air below, dry timber hiss above. Short randomized pops keep it alive.
     this.noiseBurst(time, duration, {
       filterType: 'lowpass', filter: 460 + Math.random() * 180, q: 0.28,
-      volume: 0.052 * level, pan, reverb: 0.16,
+      volume: 0.052 * level, pan, bus,
     });
     this.noiseBurst(time + 0.025, duration * 0.78, {
       filter: 1250 + Math.random() * 650, q: 0.52,
-      volume: 0.034 * level, pan, reverb: 0.12,
+      volume: 0.034 * level, pan, bus,
     });
     const crackles = 2 + Math.min(3, Math.floor(severity * 5));
     for (let index = 0; index < crackles; index++) {
       const delay = 0.06 + Math.random() * duration * 0.72;
       this.noiseBurst(time + delay, 0.025 + Math.random() * 0.04, {
         filter: 2650 + Math.random() * 2100, q: 1.7,
-        volume: (0.042 + Math.random() * 0.035) * level, pan, reverb: 0.11,
+        volume: (0.042 + Math.random() * 0.035) * level, pan, bus,
       });
     }
     if (Math.random() < 0.42) {
       this.tone(68 + Math.random() * 22, time, 0.42, {
-        type: 'triangle', endFrequency: 34, volume: 0.027 * level, pan, reverb: 0.2,
+        type: 'triangle', endFrequency: 34, volume: 0.027 * level, pan, bus,
       });
     }
   }
@@ -859,18 +917,21 @@ export class Soundscape {
     }
   }
 
-  buildingDestroyed(_type, x) {
+  buildingDestroyed(_type, x, wallY) {
     if (!this.ctx || this.muted || this.collapseCooldown > 0) return;
+    const local = Number.isFinite(wallY);
+    const bus = local ? this.siegeBus(x, wallY, 1) : this.effects;
+    if (local && !bus) return;
     this.collapseCooldown = 0.16;
     const time = this.ctx.currentTime;
     const pan = this.spatialPan(x);
-    const level = this.spatialLevel(x);
-    this.tone(62, time, 0.85, { endFrequency: 24, volume: 0.42 * level, pan, reverb: 0.34 });
-    this.noiseBurst(time, 0.72, { filterType: 'lowpass', filter: 920, volume: 0.38 * level, pan, reverb: 0.28 });
+    const level = local ? 1 : this.spatialLevel(x);
+    this.tone(62, time, 0.85, { endFrequency: 24, volume: 0.42 * level, pan, bus, reverb: local ? 0 : 0.34 });
+    this.noiseBurst(time, 0.72, { filterType: 'lowpass', filter: 920, volume: 0.38 * level, pan, bus, reverb: local ? 0 : 0.28 });
     for (let index = 0; index < 6; index++) {
       const delay = 0.08 + index * 0.075 + Math.random() * 0.05;
-      this.noiseBurst(time + delay, 0.07, { filter: 520 + Math.random() * 1700, q: 0.8, volume: 0.075 * level, pan, reverb: 0.2 });
-      this.tone(95 + Math.random() * 90, time + delay, 0.12, { type: 'triangle', endFrequency: 58, volume: 0.04 * level, pan, reverb: 0.12 });
+      this.noiseBurst(time + delay, 0.07, { filter: 520 + Math.random() * 1700, q: 0.8, volume: 0.075 * level, pan, bus, reverb: local ? 0 : 0.2 });
+      this.tone(95 + Math.random() * 90, time + delay, 0.12, { type: 'triangle', endFrequency: 58, volume: 0.04 * level, pan, bus, reverb: local ? 0 : 0.12 });
     }
   }
 
@@ -991,19 +1052,19 @@ export class Soundscape {
 
     if (this.siegeScanCooldown <= 0) {
       const previousId = this.activeSiege?.building.id;
-      this.activeSiege = findNearestBuildingSiege(world, this.listenerX);
-      if (!this.activeSiege) {
-        const burning = findNearestAudibleMatch(world.buildings, this.listenerX,
-          building => building.alive && building.complete && building.ignited);
-        if (burning.entity) {
-          this.activeSiege = {
-            building: burning.entity,
-            attackers: Math.max(1, burning.count),
-            severity: Math.max(0.3,
-              1 - burning.entity.hp / Math.max(1, burning.entity.maxHp)),
-            ambientOnly: true,
-          };
-        }
+      this.activeSiege = findNearestBuildingSiege(world, this.listenerX, SIEGE_DAMAGE_MEMORY, this.listenerY);
+      const active = this.activeSiege?.building;
+      let nearestDistance = active
+        ? Math.hypot(active.x - this.listenerX, active.y - this.listenerY) : FIRE_HEARING_RADIUS;
+      for (const building of world.buildings || []) {
+        if (!building.alive || !building.complete || !building.ignited) continue;
+        const distance = Math.hypot(building.x - this.listenerX, building.y - this.listenerY);
+        if (distance >= nearestDistance) continue;
+        nearestDistance = distance;
+        this.activeSiege = {
+          building, attackers: 1, severity: Math.max(0.3, 1 - building.hp / building.maxHp),
+          ambientOnly: true,
+        };
       }
       this.siegeScanCooldown = 0.18;
       if (this.activeSiege && this.activeSiege.building.id !== previousId) {
@@ -1013,9 +1074,10 @@ export class Soundscape {
     }
 
     const siege = this.activeSiege;
-    if (!siege?.building.alive) return;
+    if (!siege?.building.alive || (siege.ambientOnly && !siege.building.ignited)
+      || !siegeSoundLevel(siege.building.x, siege.building.y, this.listenerX, this.listenerY)) return;
     if (this.siegeFireCooldown <= 0) {
-      this.buildingFire(siege.building.x, siege.severity, siege.attackers);
+      this.buildingFire(siege.building.x, siege.severity, siege.attackers, siege.building.y);
       this.siegeFireCooldown = 0.56 + Math.random() * 0.34;
     }
     if (!siege.ambientOnly && this.siegeShoutCooldown <= 0) {
@@ -1122,9 +1184,11 @@ export class Soundscape {
     this.scheduledTrack.bar++;
   }
 
-  update(dt, world, listenerX = this.listenerX) {
+  update(dt, world, listenerX = this.listenerX, listenerY = this.listenerY) {
     if (!this.ctx || !this.pageActive || this.ctx.state !== 'running') return;
     this.listenerX = Number.isFinite(listenerX) ? listenerX : this.listenerX;
+    this.listenerY = Number.isFinite(listenerY) ? listenerY : this.listenerY;
+    this.updateSiegeEmitters();
     if (this.pendingTrack && this.ctx.currentTime >= this.pendingTrack.startTime) {
       this.currentTrack = this.pendingTrack.id;
       this.pendingTrack = null;

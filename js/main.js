@@ -1958,7 +1958,7 @@ function frame(now) {
     mark = next;
   }
 
-  sfx.update(dt, world, camera.x);
+  sfx.update(dt, world, camera.x, camera.y);
   ui.setMusicStatus(sfx.getNowPlaying(), world.state === 'paused');
   if (shouldSample) {
     const next = performance.now();
