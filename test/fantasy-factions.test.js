@@ -482,24 +482,38 @@ test('fantasy architecture is backed by substantial high-detail production asset
   }
 });
 
-test('the Great Hall keeps its opacity-corrected production artwork', async () => {
+test('the Great Hall keeps its complete roof and solid rose-window facade', async () => {
   const assetUrl = new URL('../assets/buildings/hogwarts-great-hall.webp', import.meta.url);
   const digest = createHash('sha256').update(await readFile(assetUrl)).digest('hex');
   assert.equal(
     digest,
-    '6bfd78d85ca5b43e0da834c534123a15cb164ef888d98b626c3a5afac810d97c',
+    '572e3f344de6135207dee5b9bfaa7e9f9e8e5dc24cd0631c057873f8051273b3',
     'the alpha-corrected masonry must not regress to the translucent source sprite',
   );
 });
 
-test('the Hogwarts Town Center keeps its solid masonry opacity', async () => {
+test('the Hogwarts Town Center keeps its clock tower, stairs and solid masonry', async () => {
   const assetUrl = new URL('../assets/buildings/hogwarts-town-center.webp', import.meta.url);
   const digest = createHash('sha256').update(await readFile(assetUrl)).digest('hex');
   assert.equal(
     digest,
-    '0a645bb73fdaedd3b06af0fb0b9d65f3263cf0f6d065c74548653a4e4c68b9ab',
+    'f6af8f27dbcf8341b12bd634c1388379bd8125d5a1f603b6e51b5ebf9c027a9f',
     'the Town Center must not regress to the translucent source sprite',
   );
+});
+
+test('Hogsmeade house variants use distinct, registered high-resolution facades', async () => {
+  const facades = [
+    ['hogwartsGabledApothecary', 'hogwarts-gabled-apothecary.webp'],
+    ['hogwartsTurretHouse', 'hogwarts-turret-house.webp'],
+  ];
+  for (const [index, [key, filename]] of facades.entries()) {
+    assert.equal(getBuildingProductionArtSpec('hogwarts', 'house', index + 1).key, key);
+    const image = await readFile(new URL('../assets/buildings/' + filename, import.meta.url));
+    assert.deepEqual(webpDimensions(image), { width: 670, height: 848 });
+    assert.equal(webpHasAlpha(image), true);
+  }
+  assert.equal(getBuildingProductionArtSpec('hogwarts', 'house', 3).key, 'hogwartsHouse');
 });
 
 test('the Hogwarts tower stays a complete standalone structure', async () => {
@@ -507,8 +521,8 @@ test('the Hogwarts tower stays a complete standalone structure', async () => {
   const digest = createHash('sha256').update(await readFile(assetUrl)).digest('hex');
   assert.equal(
     digest,
-    '6a9ebb19f5a8e8290a83dd3bf7cace6bcce296a08382bbeb0ee3a0da4bb8c6cd',
-    'the tower must not regain the cut-off neighboring building fragment',
+    '3cb35ea3f7687959948b7024b1ea8af2d684cfe7af73d36ebdb2fd3e5b9db49a',
+    'the observatory must retain its complete armillary crown and isolated base',
   );
 });
 

@@ -187,6 +187,8 @@ const ART_URLS = Object.freeze({
   ottomanCastle: new URL('../../assets/buildings/ottoman-grand-artillery-castle.webp', import.meta.url).href,
   hogwartsTownCenter: new URL('../../assets/buildings/hogwarts-town-center.webp', import.meta.url).href,
   hogwartsHouse: new URL('../../assets/buildings/hogwarts-house.webp', import.meta.url).href,
+  hogwartsGabledApothecary: new URL('../../assets/buildings/hogwarts-gabled-apothecary.webp', import.meta.url).href,
+  hogwartsTurretHouse: new URL('../../assets/buildings/hogwarts-turret-house.webp', import.meta.url).href,
   hogwartsMill: new URL('../../assets/buildings/hogwarts-mill.webp', import.meta.url).href,
   hogwartsLumberCamp: new URL('../../assets/buildings/hogwarts-lumber-camp.webp', import.meta.url).href,
   hogwartsMine: new URL('../../assets/buildings/hogwarts-mine.webp', import.meta.url).href,

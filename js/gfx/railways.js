@@ -1,3 +1,4 @@
+import { drawStationGround } from './station-ground.js';
 import { drawRailSegment } from './rail-track.js';
 export { drawRailSegment };
 export { drawHogwartsTrain } from './train.js';
@@ -211,37 +212,6 @@ function archedWindow(ctx, x, y, w, h) {
 
 
 
-function drawPlatformTiles(ctx, x, y, w, h) {
-  const stone = ctx.createLinearGradient(x, y, x, y + h);
-  stone.addColorStop(0, '#c5b99c');
-  stone.addColorStop(1, '#786b55');
-  ctx.fillStyle = stone;
-  ctx.fillRect(x, y, w, h);
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
-  ctx.clip();
-  ctx.beginPath();
-  for (let row = 0; row * 9 < h; row++) {
-    const yy = y + row * 9;
-    for (let col = -1; col * 18 < w; col++) {
-      const xx = x + col * 18 + (row % 2) * 9;
-      const shade = hashUnit(row * 47 + col * 113);
-      ctx.fillStyle = shade > 0.5 ? 'rgba(255,242,210,.065)' : 'rgba(69,57,43,.065)';
-      ctx.fillRect(xx + 0.6, yy + 0.6, 17.2, 8.2);
-      ctx.moveTo(xx, yy);
-      ctx.lineTo(xx, yy + 9);
-    }
-    ctx.moveTo(x, yy);
-    ctx.lineTo(x + w, yy);
-  }
-  ctx.strokeStyle = 'rgba(73,64,49,.34)';
-  ctx.lineWidth = 0.65;
-  ctx.stroke();
-  ctx.restore();
-  line(ctx, x, y, x + w, y, 'rgba(255,240,190,.44)', 1.1);
-}
-
 function drawLamp(ctx, x, y, worldTime) {
   line(ctx, x, y, x, y - 64, '#1d2224', 2.1);
   line(ctx, x - 8, y - 43, x + 8, y - 43, '#1d2224', 1.1);
@@ -263,8 +233,9 @@ function drawLuggage(ctx, x, y) {
 
 // Project the station footprint with the rails, while heights stay vertical
 // on screen. A rotated flat elevation puts the sign and lamps upside down.
-export function drawHogwartsStation(ctx, station, worldTime = 0, cameraRotation = 0) {
+export function drawHogwartsStation(ctx, station, worldTime = 0, cameraRotation = 0, groundPainted = false) {
   if (!station?.alive) return;
+  if (!groundPainted) drawStationGround(ctx, station);
   const angle = cameraRotation + (station.rotation || 0);
   const cos = Math.cos(angle), sin = Math.sin(angle);
   const project = (x, y, z = 0) => [x * cos - y * sin, x * sin + y * cos - z];
@@ -287,10 +258,6 @@ export function drawHogwartsStation(ctx, station, worldTime = 0, cameraRotation 
   ctx.rotate(-cameraRotation);
   ctx.save();
   ctx.rotate(angle);
-  ellipse(ctx, 6, -4, 178, 46, 'rgba(28,25,23,.25)');
-  // The outside rail sits at y=37. Keep the platform and coping clear.
-  drawPlatformTiles(ctx, -170, -55, 354, 81);
-  line(ctx, -170, 25, 184, 25, '#dccea9', 3);
   drawGroundFog(ctx, (station.id || 0) * 21, worldTime, -175, 8, 356, 31, 0.4);
   drawVolumetricFogVolume(ctx, {
     x: 5, y: 20, w: 325, h: 35, density: 0.6, seed: station.id || 0,
@@ -407,24 +374,35 @@ export function drawHogwartsStation(ctx, station, worldTime = 0, cameraRotation 
   ctx.restore();
 }
 
-export function drawStationConstructor(ctx, building, worldTime = 0) {
+export function drawStationConstructor(ctx, building, worldTime = 0, cameraRotation = 0, groundPainted = false) {
+  if (!groundPainted) drawStationGround(ctx, building);
+  const angle = (building.rotation || 0) + cameraRotation;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const project = (x, y, z = 0) => [x * cos - y * sin, x * sin + y * cos - z];
+  const peg = (x, y, height, width, tint) => line(ctx, ...project(x, y), ...project(x, y, height), tint, width);
   ctx.save();
   ctx.translate(building.x, building.y);
-  ctx.rotate(building.rotation || 0);
-  const pulse = 0.5 + Math.sin(worldTime * 5) * 0.5;
-  ellipse(ctx, 0, 10, 34, 14, 'rgba(35,25,18,.24)');
-  roundedRect(ctx, -21, -22, 42, 31, 3, '#253a57', '#d7b64b', 2);
-  roundedRect(ctx, -14, -15, 28, 19, 1.5, '#eadca9', '#6b4d2c', 0.9);
-  line(ctx, -10, -9, 10, -9, '#33547e', 0.8);
-  line(ctx, -10, -4, 10, -4, '#33547e', 0.8);
-  line(ctx, -6, -14, -6, 4, '#b44735', 0.8);
-  ctx.globalCompositeOperation = 'screen';
-  ellipse(ctx, 0, -8, 26 + pulse * 8, 18 + pulse * 4, `rgba(107,158,255,${0.18 + pulse * 0.14})`);
+  ctx.rotate(-cameraRotation);
+  for (const [x,y] of [[-24,-14],[24,-14],[-24,14],[24,14]]) {
+    peg(x,y,3.2,1.5,'#69523e');
+    ellipse(ctx,...project(x,y,3.3),.95,.58,'#d9c7a6');
+  }
+  // A real pegged survey plot with a trestle table and a rolled drawing.
+  for (const x of [-11,11]) for (const y of [-5,6]) peg(x,y,8,1.8,'#584637');
+  ctx.save();
+  ctx.translate(0,-8);
+  ctx.rotate(angle);
+  roundedRect(ctx,-16,-10,32,20,1.3,'#826448','#504233',.8);
+  roundedRect(ctx,-12,-7,24,14,0.8,'#d5c9a8','#806c51',.5);
+  ctx.strokeStyle='#697d80';ctx.lineWidth=.7;
+  ctx.strokeRect(-8,-4,16,8);line(ctx,-3,-4,-3,4,'#697d80',.6);
+  roundedRect(ctx,-13,-8,2.8,16,1.4,'#ede0c0','#8e7e61',.5);
+  ctx.restore();
   ctx.restore();
 }
 
-export function drawRailwayEntity(ctx, entity, worldTime = 0, cameraRotation = 0) {
+export function drawRailwayEntity(ctx, entity, worldTime = 0, cameraRotation = 0, groundPainted = false) {
   if (entity.type === TRACK_TYPE) drawRailSegment(ctx, entity, worldTime);
-  else if (entity.type === STATION_TYPE) drawHogwartsStation(ctx, entity, worldTime, cameraRotation);
-  else if (entity.type === STATION_CONSTRUCTOR_TYPE) drawStationConstructor(ctx, entity, worldTime);
+  else if (entity.type === STATION_TYPE) drawHogwartsStation(ctx, entity, worldTime, cameraRotation, groundPainted);
+  else if (entity.type === STATION_CONSTRUCTOR_TYPE) drawStationConstructor(ctx, entity, worldTime, cameraRotation, groundPainted);
 }

@@ -8,12 +8,41 @@ import {
   getBuildingConstructionArtWidth, getBuildingPresentation, getFortificationConstructionStage,
   getFortificationMasonryDetailProfile, getFortificationRenderProfile,
   getProductionBuildingVisibleSize, getFortificationStampLayerProfile,
+  getHogwartsBuildingFacing, getHogwartsBuildingGroundProfile,
   quantizeFortificationVisualOrientation,
   usesFixedFortificationFrameArt,
 } from '../js/gfx/buildings.js';
 import { MILITARY_ART_SPECS } from '../js/gfx/art-assets.js';
 
 const BUILT_STRUCTURE_TYPES = Object.keys(BUILDING_TYPES).filter(type => type !== 'farm');
+
+test('Hogwarts entrance registration follows the saved facade through camera turns', () => {
+  const variants = [0, 1, 2].map(visualVariant => ({ type: 'house', id: 9, visualVariant }));
+  const profiles = variants.map(building => getHogwartsBuildingGroundProfile(building));
+  assert.equal(new Set(profiles.map(profile => profile.doorX)).size, 3);
+  // Legacy buildings selected their facade from the id.
+  assert.equal(getHogwartsBuildingGroundProfile({ type: 'house', id: 5 }), profiles[2]);
+  for (const profile of profiles) {
+    assert.ok(Math.abs(profile.doorX) <= profile.width / 2);
+    assert.ok(Math.abs(profile.doorY) <= profile.depth / 2);
+    assert.ok(profile.top < -profile.depth);
+  }
+  const turn = Math.PI / 2;
+  for (let n = 0; n < 4; n++) {
+    assert.equal(getHogwartsBuildingFacing('house', turn, n * turn),
+      getHogwartsBuildingFacing('house', 0, (n + 1) * turn));
+  }
+  assert.equal(getHogwartsBuildingFacing('house', 0, 2 * turn), -1);
+  assert.equal(getHogwartsBuildingGroundProfile('wall'), null);
+});
+
+test('high-resolution observatory keeps its local crop and displayed size', () => {
+  const original = getProductionBuildingVisibleSize('tower', 'hogwarts', 378, 465);
+  const restored = getProductionBuildingVisibleSize('tower', 'hogwarts', 756, 930);
+  assert.deepEqual(restored.sourceRect, { x: 10, y: 16, width: 530, height: 900 });
+  assert.equal(restored.height, original.height);
+  assert.equal(restored.width, original.width);
+});
 
 test('every completed structure has footprint-derived art and paving metrics', () => {
   for (const type of BUILT_STRUCTURE_TYPES) {
