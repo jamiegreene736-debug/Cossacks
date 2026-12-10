@@ -4,7 +4,8 @@ import { WALL_STAIR_GEOMETRY, WALL_WALK_ELEVATION } from '../fortification-dimen
 import { getProductionArt } from './art-assets.js';
 
 const clamp = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
-const TAU = Math.PI * 2;
+// Height of the hewn top rail above its tread, shared with the climber cover.
+export const STAIR_RAIL_HEIGHT = 13;
 
 function polygon(g, points, fill) {
   g.beginPath();
@@ -70,7 +71,7 @@ export function wallStairCoverBounds(axis, normal, layer, landingInset = WALL_ST
   const ds = layer === 'head' ? [-run / 2, -run / 2 + landingInset] : [-run / 2, run / 2];
   const points = xs.flatMap((x) =>
     ds.flatMap((d) =>
-      [0, WALL_WALK_ELEVATION + 10].map((z) => [x * axis.x + d * normal.x, x * axis.y + d * normal.y - z]),
+      [0, WALL_WALK_ELEVATION + STAIR_RAIL_HEIGHT + 1].map((z) => [x * axis.x + d * normal.x, x * axis.y + d * normal.y - z]),
     ),
   );
   const left = Math.floor(Math.min(...points.map((p) => p[0]))) - 2;
@@ -281,45 +282,51 @@ export function drawWallStairMasonry(g, axis, normal, nation, built, layer = nul
     }
   }
 
-  function newel(side, d, z, large) {
+  function oakRailing(side) {
     const x = side * (clearHalfWidth + 1.85);
-    // The capital is wider than the shaft; all its corners stay out of the
-    // clear troop lane. Grounded blocks support both ends of the iron rail.
-    function block(halfX, halfD, base, height, fixedShade) {
-      const sx = axis.y >= 0 ? 1 : -1,
-        sd = normal.y >= 0 ? 1 : -1;
-      const a = pt(x - halfX, d - halfD, height),
-        b = pt(x + halfX, d - halfD, height);
-      const c = pt(x + halfX, d + halfD, height),
-        e = pt(x - halfX, d + halfD, height);
-      const xA = pt(x + sx * halfX, d - halfD, height),
-        xB = pt(x + sx * halfX, d + halfD, height);
-      const dA = pt(x - halfX, d + sd * halfD, height),
-        dB = pt(x + halfX, d + sd * halfD, height);
-      textured(
-        g,
-        [xA, xB, pt(x + sx * halfX, d + halfD, base), pt(x + sx * halfX, d - halfD, base)],
-        fixedShade ? '#777667' : '#888573',
-        masonry,
-        [0.42, 0.41, 0.038, 0.065],
-        0.36,
-      );
-      textured(
-        g,
-        [dA, dB, pt(x + halfX, d + sd * halfD, base), pt(x - halfX, d + sd * halfD, base)],
-        fixedShade ? '#9e9680' : '#aaa18b',
-        masonry,
-        [0.56, 0.39, 0.045, 0.09],
-        0.34,
-      );
-      textured(g, [a, b, c, e], fixedShade ? '#bbb49d' : '#b8af97', paving, [0.57, 0.34, 0.065, 0.06], 0.48);
-      stroke(g, a, b, 'rgba(242,232,199,.65)', 0.33);
+    const bottom = foot - 2.1, top = head + 1.65;
+    const face = Math.sign(axis.y) || 1;
+    const posts = [bottom, bottom + (top - bottom) / 3, bottom + (top - bottom) * 2 / 3, top];
+    // Cut the uprights, braces and sloping cap from rectangular stock.
+    // All joinery stays on the stone kerb, leaving the landing open.
+    function timber(a, b, za, zb, h, radius, upright) {
+      const viewX = x + face * radius;
+      const A = pt(viewX, a, za), B = pt(viewX, b, zb);
+      const C = pt(viewX, b, zb + h), D = pt(viewX, a, za + h);
+      const nearA = a * normal.y >= b * normal.y;
+      const end = nearA ? a : b, z = nearA ? za : zb;
+      polygon(g, [A, B, C, D], upright ? '#72543b' : '#805e40');
+      polygon(g, [pt(x - radius, end, z), pt(x + radius, end, z),
+        pt(x + radius, end, z + h), pt(x - radius, end, z + h)], '#62482f');
+      polygon(g, [D, C, pt(x - face * radius, b, zb + h), pt(x - face * radius, a, za + h)],
+        upright ? '#a68a66' : '#ae916c');
+      stroke(g, D, C, 'rgba(222, 190, 144, .72)', .38);
+      if (upright) {
+        stroke(g, pt(viewX, a + (b - a) * .32, za + .6), pt(viewX, a + (b - a) * .39, za + h - .75),
+          'rgba(57, 40, 28, .53)', .42);
+      } else {
+        stroke(g, pt(viewX, a + (b - a) * .12, za + (zb - za) * .12 + h * .37),
+          pt(viewX, a + (b - a) * .79, za + (zb - za) * .79 + h * .46), '#6e523b', .35);
+      }
     }
-    const h = large ? 7.5 : 6.5;
-    block(1.95, 2.0, z, z + 1.45, false);
-    block(1.51, 1.55, z + 1.4, z + h - 0.95, false);
-    block(1.92, 1.9, z + h - 1.25, z + h - 0.62, true);
-    block(2.03, 2.02, z + h - 0.65, z + h, true);
+    // One knee brace per bay meets the underside of the cap at the post.
+    const ordered = nearFoot ? [...posts].reverse() : posts;
+    for (let i = 1; i < posts.length; i++) {
+      const a = posts[i - 1], b = posts[i];
+      const knee = a + (b - a) * .56;
+      timber(knee, b, level(knee) + 6, level(b) + STAIR_RAIL_HEIGHT - 3, 1.75, .9, false);
+    }
+    for (const d of ordered) {
+      const z = level(d), endPost = d === bottom || d === top;
+      const r = endPost ? 1.62 : 1.27;
+      timber(d - r, d + r, z + .65, z + .65, STAIR_RAIL_HEIGHT - 1.45, r, true);
+      const peg = pt(x + face * r, d, z + STAIR_RAIL_HEIGHT - 3.6);
+      g.fillStyle = '#473727';
+      g.beginPath(); g.arc(peg.x, peg.y, .54, 0, 2 * Math.PI); g.fill();
+    }
+    const a = bottom + .95, b = top - .95;
+    timber(a, b, level(a) + STAIR_RAIL_HEIGHT - 2.3, level(b) + STAIR_RAIL_HEIGHT - 2.3,
+      2.3, 1.62, false);
   }
 
   function edging(side) {
@@ -349,35 +356,7 @@ export function drawWallStairMasonry(g, axis, normal, nation, built, layer = nul
       stroke(g, top[0], top[1], 'rgba(246,230,195,.55)', 0.39);
       stroke(g, top[0], top[3], 'rgba(69,71,63,.57)', 0.48);
     }
-    if (built < 0.99) return;
-    const railX = side * (clearHalfWidth + 1.85);
-    const lowerD = foot - 2.1,
-      upperD = head + 1.65;
-    const iron = '#454b48';
-    const light = '#93958a';
-    const ends = [pt(railX, lowerD, level(lowerD) + 7.6), pt(railX, upperD, level(upperD) + 7.6)];
-    for (const fraction of [0.25, 0.5, 0.75]) {
-      const d = lowerD + (upperD - lowerD) * fraction,
-        z = level(d);
-      const base = pt(railX, d, z + 1.7),
-        cap = pt(railX, d, z + 7.55);
-      stroke(g, base, cap, iron, 0.9);
-      stroke(g, { x: base.x - 0.17, y: base.y }, { x: cap.x - 0.17, y: cap.y }, light, 0.23);
-      const collar = pt(railX, d, z + 2.4);
-      g.fillStyle = '#535950';
-      g.beginPath();
-      g.ellipse(collar.x, collar.y, 0.79, 0.42, 0, 0, TAU);
-      g.fill();
-    }
-    stroke(g, ends[0], ends[1], iron, 1.13);
-    stroke(
-      g,
-      { x: ends[0].x - 0.08, y: ends[0].y - 0.27 },
-      { x: ends[1].x - 0.08, y: ends[1].y - 0.27 },
-      light,
-      0.35,
-    );
-    for (const d of nearFoot ? [upperD, lowerD] : [lowerD, upperD]) newel(side, d, level(d), d === upperD);
+    if (built >= .99) oakRailing(side);
   }
 
   if (layer === 'head') {
