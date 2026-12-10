@@ -7,6 +7,7 @@ import {
   defaultStartPositionForSide,
 } from './config.js';
 import { castleCourtRadius } from './gfx/buildings.js';
+import { clearWallFoundations } from './wall-clearing.js';
 import { getResourceVisualProfile } from './resource-visuals.js';
 import { countryParkVariant } from './countries.js';
 import { productionFront, rallyRecruit } from './production-rally.js';
@@ -610,6 +611,7 @@ export function validatePlacement(world, side, type, x, y, options = {}, fittedW
   const court = { x: candidate.x, y: candidate.y, radius: courtRadius };
   for (const r of world.resources) {
     if (!r.alive || r.amount <= 0) continue;
+    if (isWallSegmentType(type) && getResourceVisualProfile(r)?.treeCount) continue;
     if (distanceToPlacement(candidate, r.x, r.y) < r.radius + 10
       || (courtRadius && !clearsCastleCourt(court, r.x, r.y, r))) {
       return reject('Resource deposits must remain accessible.');
@@ -929,6 +931,7 @@ export function placeWallRun(
     },
   ));
   world.buildings.push(...buildings);
+  clearWallFoundations(world, buildings);
   world.navigationVersion = (world.navigationVersion || 0) + 1;
   assignBuilders(world, validBuilders, buildings[0], buildings.slice(1).map(segment => segment.id));
   return {
@@ -978,6 +981,7 @@ export function placeBuilding(world, sideIndex, type, x, y, builders, options = 
     ? Object.assign(hostWall, foundation, { id: hostWall.id, w: placement.w })
     : foundation;
   if (!hostWall) world.buildings.push(building);
+  if (isWallSegmentType(type)) clearWallFoundations(world, [building]);
   world.navigationVersion = (world.navigationVersion || 0) + 1;
   assignBuilders(world, validBuilders, building);
   const message = type === 'farm'

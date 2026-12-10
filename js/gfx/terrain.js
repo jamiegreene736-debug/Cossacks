@@ -2,6 +2,8 @@
 // road and stream baked into tiles, with depth-sorted woodland canopies.
 import { TEAM_START_SLOTS, WORLD } from '../config.js';
 import { getProductionArt, COUNTRY_TREE_ROOT_X, COUNTRY_TREE_ROOT_Y } from './art-assets.js';
+import { wallClearingFootprint } from '../wall-clearing.js';
+import { redTreeArt } from './tree-preview.js';
 let terrainCanvas = null;
 // ===========================================================================
 //  TERRAIN SUBSYSTEM — "Kriegsspiel Table": a modelled 1:72 diorama board
@@ -65,6 +67,34 @@ let visibleTreeIndex = null;
 let pathSceneryIndex = null;
 const clearedTrees = new Set();
 
+const wallClearedTrees = new Set();
+let processedClearings = null;
+let processedCount = 0;
+
+export function visitWallTrees(footprint, callback) {
+  visitVisibleTerrainTrees(footprint, tree => {
+    if (footprint.contains(tree.x, tree.y)) callback(tree);
+  });
+}
+
+export function syncWallClearings(world) {
+  const before = wallClearedTrees.size;
+  const records = world.wallClearings;
+  const reset = records !== processedClearings || (records?.length || 0) < processedCount;
+  if (reset) {
+    wallClearedTrees.clear();
+    processedClearings = records;
+    processedCount = 0;
+  }
+  while (processedCount < (records?.length || 0)) {
+    const footprint = wallClearingFootprint(records[processedCount++]);
+    visibleTreeIndex?.(footprint, tree => {
+      if (footprint.contains(tree.x, tree.y)) wallClearedTrees.add(tree);
+    });
+  }
+  return wallClearedTrees.size !== before || (reset && before > 0);
+}
+
 export function clearCastleScenery(courts) {
   clearedTrees.clear();
   for (const { x, y, radius } of courts) {
@@ -75,7 +105,7 @@ export function clearCastleScenery(courts) {
 }
 
 export function visitPathScenery(bounds, callback) {
-  pathSceneryIndex?.(bounds, prop => { if (!clearedTrees.has(prop.tree)) callback(prop); });
+  pathSceneryIndex?.(bounds, prop => { if (!clearedTrees.has(prop.tree) && !wallClearedTrees.has(prop.tree)) callback(prop); });
 }
 
 // ---------------------------------------------------------------------------
@@ -2400,7 +2430,7 @@ function treeShadowMask(tree) {
   return mask;
 }
 
-function drawTreeShadow(g, tree) {
+export function drawTreeShadow(g, tree) {
   const { x, y, width, foot } = tree;
   const cast = SUN.lenMul;
   const spread = tree.understory ? 0.85 : 0.78;
@@ -2821,15 +2851,15 @@ function createTerrainTreeIndex(trees) {
 }
 
 function visitVisibleTerrainTrees(bounds, callback) {
-  visibleTreeIndex?.(bounds, tree => { if (!clearedTrees.has(tree)) callback(tree); });
+  visibleTreeIndex?.(bounds, tree => { if (!clearedTrees.has(tree) && !wallClearedTrees.has(tree)) callback(tree); });
 }
 
-function drawTerrainTree(g, tree, rotation) {
+function drawTerrainTree(g, tree, rotation, marked = false) {
   g.save();
   g.translate(tree.x, tree.y);
   if (rotation) g.rotate(-rotation);
   if (tree.flip) g.scale(-1, 1);
-  g.drawImage(tree.image, tree.sourceX, 0, tree.sourceSize, tree.sourceSize,
+  g.drawImage(marked ? redTreeArt(tree.image) : tree.image, tree.sourceX, 0, tree.sourceSize, tree.sourceSize,
     -tree.width * (tree.rootX ?? 0.5), tree.foot - tree.width, tree.width, tree.width);
   g.restore();
 }
@@ -2953,7 +2983,6 @@ function placeWoods(g, road, stream, parcels) {
     const variant = Math.floor(ihash(tree.x, tree.y, 24) * floor.length);
     g.drawImage(floor[variant], tree.x - size * 0.5, tree.y - size * 0.38, size, size * 0.76);
   }
-  for (const tree of trees) drawTreeShadow(g, tree);
   return trees;
 }
 
@@ -3035,7 +3064,6 @@ function placeUndergrowth(g, road, stream, trees, parcels, pathObjects) {
       };
       if (it.r >= (bush ? 12 : 15)) {
         shrub.reach = sceneryReach(shrub);
-        drawTreeShadow(g, shrub);
         shrubs.push(shrub);
       } else {
         // Prostrate scrub follows the ground even as the view turns.
@@ -3291,6 +3319,8 @@ function buildTerrain() {
   const pathObjects = [];
   const shrubs = placeUndergrowth(g, road, stream, trees, parcels, pathObjects);
   const scenery = trees.concat(shrubs);
+  wallClearedTrees.clear();
+  processedCount = 0;
   visibleTreeIndex = createTerrainTreeIndex(scenery);
   for (const prop of scenery) pathObjects.push({ x: prop.x, y: prop.y, reach: prop.r, tree: prop });
   pathSceneryIndex = createTerrainTreeIndex(pathObjects);
@@ -3328,14 +3358,6 @@ function buildTerrain() {
   }
   tg.drawImage(src, 0, 0, terrainCanvas.width, terrainCanvas.height);
   if (src !== big) { src.width = 1; src.height = 1; }
-
-  // The minimap is a fixed north-up view. Its photographic base keeps the
-  // tree silhouettes even though the high-resolution ground tiles omit them.
-  tg.save();
-  tg.scale(terrainCanvas.width / WORLD.w, terrainCanvas.height / WORLD.h);
-  scenery.sort((a, b) => a.y - b.y);
-  for (const tree of scenery) drawTerrainTree(tg, tree, 0);
-  tg.restore();
 
   // ---- slice into frustum-cullable tiles ----------------------------------
   sliceTerrain(big, bigW, bigH, S);
@@ -3497,4 +3519,16 @@ function buildMinimapTerrain(w, h) {
   return c;
 }
 export { buildTerrain, drawTerrain, drawTree, buildMinimapTerrain, buildStream, buildRoadPath, findFord, createTerrainTreeIndex, visitVisibleTerrainTrees, drawTerrainTree };
-export function getTerrainCanvas() { return terrainCanvas; }
+export function minimapBoard(width, height) {
+  const board = document.createElement('canvas');
+  board.width = width;
+  board.height = height;
+  const g = board.getContext('2d');
+  g.drawImage(terrainCanvas, 0, 0, width, height);
+  g.scale(width / WORLD.w, height / WORLD.h);
+  const scenery = [];
+  visitVisibleTerrainTrees({ left: 0, right: WORLD.w, top: 0, bottom: WORLD.h }, tree => scenery.push(tree));
+  scenery.sort((a, b) => a.y - b.y);
+  for (const tree of scenery) drawTerrainTree(g, tree, 0);
+  return board;
+}

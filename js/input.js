@@ -154,7 +154,8 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
     mouseY = event.clientY;
     if (drag) { drag.x1 = event.clientX; drag.y1 = event.clientY; }
     if (placement) {
-      if (wallDrag) updateWallDrag(event.clientX, event.clientY);
+      if (wallDrag && event.buttons === 0) cancelPlacement();
+      else if (wallDrag) updateWallDrag(event.clientX, event.clientY);
       else updatePlacement(event.clientX, event.clientY);
     }
     else updateResourceHover(event.clientX, event.clientY);
@@ -171,11 +172,19 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
   });
 
   window.addEventListener('mouseup', event => {
-    if (event.button === 0 && wallDrag) finishWallDrag(event.clientX, event.clientY);
+    if (event.button === 0 && wallDrag) {
+      const target = document.elementFromPoint?.(event.clientX, event.clientY) ?? event.target;
+      if (target === canvas || target === window) finishWallDrag(event.clientX, event.clientY);
+      else cancelPlacement();
+    }
     if (event.button === 0 && drag) { finishSelect(event.shiftKey); drag = null; }
     if (panDrag && (event.button === 0 || event.button === 1)) panDrag = null;
     if (event.button === 0) mmDown = false;
   });
+
+  const cancelInterruptedDrag = () => { if (wallDrag) cancelPlacement(); };
+  window.addEventListener('blur', cancelInterruptedDrag);
+  window.addEventListener('pointercancel', cancelInterruptedDrag);
 
   document.addEventListener('mouseleave', () => { mouseIn = false; clearResourceHover(); });
   document.addEventListener('mouseenter', () => { mouseIn = true; });
@@ -223,13 +232,17 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
   });
 
   window.addEventListener('keydown', event => {
+    if (placement && event.key === 'Escape') {
+      event.preventDefault();
+      cancelPlacement();
+      return;
+    }
     if (event.target.tagName === 'SELECT' || event.target.tagName === 'INPUT') return;
     keys.add(event.key.toLowerCase());
     if (event.key === ' ') event.preventDefault();
     if (!getWorld()) return;
     const key = event.key.toLowerCase();
-    if (key === 'escape') cancelPlacement();
-    else if (placement && (key === 'q' || key === 'e') && placementSupportsFreeRotation()) {
+    if (placement && (key === 'q' || key === 'e') && placementSupportsFreeRotation()) {
       event.preventDefault();
       const direction = key === 'q' ? -1 : 1;
       applyPlacementRotation(placement.rotation + direction
@@ -902,6 +915,7 @@ export function beginPlacement(type) {
 
 export function cancelPlacement() {
   if (!placement) return;
+  if (isWallSegmentType(placement.type)) selectAfterBuild = true;
   wallDrag = null;
   placement = null;
   callbacks.onPlacement?.(null);
@@ -967,6 +981,26 @@ function updateWallDrag(screenX, screenY) {
   const point = wallPlacementPoint(screenToWorld(screenX, screenY));
   wallDrag.endX = point.x;
   wallDrag.endY = point.y;
+  const distance = Math.hypot(point.x - wallDrag.startX, point.y - wallDrag.startY) * camera.zoom;
+  if (distance > 18) wallDrag.extended = true;
+  // Preserve closed curtain walls. A retraced stroke encloses almost no area.
+  placement.cancelOnRelease = false;
+  if (wallDrag.extended && distance < 9) {
+    let doubleArea = 0, length = 0;
+    let previous = wallDrag.points[0];
+    for (const next of [...wallDrag.points.slice(1), point]) {
+      doubleArea += (previous.x - wallDrag.startX) * (next.y - wallDrag.startY)
+        - (next.x - wallDrag.startX) * (previous.y - wallDrag.startY);
+      length += Math.hypot(next.x - previous.x, next.y - previous.y);
+      previous = next;
+    }
+    placement.cancelOnRelease = Math.abs(doubleArea) * camera.zoom <= length * 8;
+  }
+  if (placement.cancelOnRelease) {
+    placement.valid = false;
+    placement.segments = [];
+    return;
+  }
   const lastPoint = wallDrag.points.at(-1);
   if (Math.hypot(point.x - lastPoint.x, point.y - lastPoint.y) >= 12) {
     wallDrag.points.push({ x: point.x, y: point.y });
@@ -995,8 +1029,10 @@ function finishWallDrag(screenX, screenY) {
   updateWallDrag(screenX, screenY);
   const dragState = wallDrag;
   wallDrag = null;
+  if (placement.cancelOnRelease) return cancelPlacement();
   if (!placement.valid) {
     callbacks.onToast?.(placement.message || 'Cannot build that wall run.', 'danger');
+    cancelPlacement();
     return;
   }
   const workers = getSelection().filter(entity => entity.type === 'villager');
@@ -1006,6 +1042,7 @@ function finishWallDrag(screenX, screenY) {
   );
   if (!result?.ok) {
     callbacks.onToast?.(result?.message || 'Wall construction failed.', 'danger');
+    cancelPlacement();
     return;
   }
   callbacks.onToast?.(result.message, 'good');

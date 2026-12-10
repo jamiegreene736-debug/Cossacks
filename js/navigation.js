@@ -2,6 +2,7 @@
 // deterministic and bounded, while exact line-of-sight checks smooth the grid
 // result back into natural-looking waypoints around walls and settlement props.
 
+import { resourceObstacleDiscs } from './resource-visuals.js';
 import { WORLD } from './config.js';
 import { fortificationAxis, gateGroundDrums, isGatePassable, lineHitsFortificationMasonry } from './fortifications.js';
 import {
@@ -66,7 +67,10 @@ function localCell(world, x, y) {
       }
     }
     for (const r of world.resources) {
-      if (r.alive && r.amount > 0) add(r, r.radius + PADDED_CLEARANCE, r.radius + PADDED_CLEARANCE, 'resources');
+      if (!r.alive || r.amount <= 0) continue;
+      for (const disc of resourceObstacleDiscs(r)) {
+        add(disc, disc.radius + PADDED_CLEARANCE, disc.radius + PADDED_CLEARANCE, 'resources');
+      }
     }
     localMaps.set(world, map);
   }
@@ -257,7 +261,7 @@ function occupancyGrid(world, clearance) {
     || cache.buildingCount !== world.buildings.length || cache.resourceCount !== world.resources.length) {
     const shapes = world.buildings.filter(b => b.alive && (structureBlocksGround(b, world.time)
       || (b.type === 'gate' && b.complete)));
-    const deposits = world.resources.filter(r => r.alive && r.amount > 0);
+    const deposits = world.resources.filter(r => r.alive && r.amount > 0).flatMap(resourceObstacleDiscs);
     const signature = shapes.map(b => [b.id, b.type, b.nation, b.x, b.y, b.rotation,
       b.orientation, b.w, b.type === 'gate' && isGatePassable(b, world.time)].join(','))
       .concat(deposits.map(r => [r.id, r.x, r.y, r.radius].join(','))).join('|');
