@@ -3888,15 +3888,15 @@ function bdFortStoneFace(g, axis, normal, along, across, halfLength,
   const faceWidth = Math.max(1, right - left);
   const lite = Boolean(o.lite);
   const ottoman = bdFortificationMaterialKey === 'ottomanFortificationMasonry';
-  const mortarFill = bdRgba(ottoman ? '#9B9587' : '#585750', ottoman ? 0.66 : 0.62);
-  const darkMortar = bdRgba(ottoman ? '#29271F' : '#2B2A25', 0.78);
-  const limeMortar = bdRgba(ottoman ? '#D3CAB5' : '#B5AFA0', 0.34);
+  const mortarFill = bdRgba(ottoman ? '#9B9587' : '#96816a', ottoman ? 0.66 : 0.62);
+  const darkMortar = bdRgba(ottoman ? '#29271F' : '#534635', 0.78);
+  const limeMortar = bdRgba(ottoman ? '#D3CAB5' : '#d3bd98', 0.34);
   const dampJoint = bdRgba(ottoman ? '#373B2C' : '#33352C', 0.36);
   // English curtain stone stays in the warm grey-buff limestone family of the
   // regenerated masonry sheet — variety by value, never by hue swings.
   const stones = (ottoman
     ? ['#847E70', '#6A655A', '#988F7D', '#5A574D', '#776F61', '#625D52', '#514F47', '#8C836F', '#A39B8A']
-    : ['#6E6C61', '#5E5D53', '#7B7869', '#504F47', '#68665C', '#747165', '#484740', '#84806F', '#8F8B7B'])
+    : ['#b79d79', '#ad9272', '#c6ab85', '#a28b6e', '#b8a080', '#b69b77', '#998269', '#c2a781', '#ceb592'])
     .map(colour => bdRamp(colour));
 
   // Recessed lime bed — visible thick mortar between every irregular stone.
@@ -4122,10 +4122,7 @@ function bdFortTexturedStoneFace(
   // Continuous world-space UVs: adjacent modules sample a strip that abuts
   // exactly, so rubble cells never jump or repeat at the snap socket.
   const texelsPerWorld = imgW / BD_CURTAIN_STONE_TILE;
-  const sourceHeight = Math.min(
-    imgH,
-    Math.max(2, height * texelsPerWorld),
-  );
+  const sourceHeight = height * texelsPerWorld;
   const worldOrigin = Number.isFinite(worldUvAlong)
     ? worldUvAlong + fullHalfLength + along - halfLength
     : (Math.abs(seed | 0) % 997);
@@ -4133,11 +4130,13 @@ function bdFortTexturedStoneFace(
   sourceX = ((sourceX % imgW) + imgW) % imgW;
   // Keep the source rect fully inside the bitmap — out-of-bounds source
   // rectangles throw in Safari and abort the fortification bake.
-  const sourceY = Math.max(0, imgH - sourceHeight - Math.min(baseElevation * texelsPerWorld, imgH - sourceHeight));
+  // Register beds to ground elevation across plinths, gate piers and steps.
+  const topY = -(baseElevation + height) * texelsPerWorld;
+  const sourceY = ((topY % imgH) + imgH) % imgH;
 
   function blitStrip(srcX, srcW, destLeft, destRight) {
     const safeW = Math.min(srcW, imgW - srcX);
-    if (!(safeW >= 2) || !(destRight > destLeft) || !(sourceHeight >= 2)) return;
+    if (!(safeW > 0) || !(destRight > destLeft)) return;
     const dLeft = bdFortPoint(axis, normal, destLeft, topAcross + 0.18 * out, baseElevation + height);
     const dRight = bdFortPoint(axis, normal, destRight, topAcross + 0.18 * out, baseElevation + height);
     const dBottomLeft = bdFortPoint(axis, normal, destLeft, across + 0.18 * out, baseElevation);
@@ -4164,7 +4163,13 @@ function bdFortTexturedStoneFace(
       // The scan already contains directional stone relief. A nearly opaque
       // albedo coat prevents the fallback mortar pattern doubling every joint.
       g.globalAlpha = 1;
-      g.drawImage(image, srcX, sourceY, safeW, sourceHeight, 0, 0, safeW, sourceHeight);
+      let sy = sourceY;
+      for (let y = 0; y < sourceHeight;) {
+        const stripH = Math.min(imgH - sy, sourceHeight - y);
+        g.drawImage(image, srcX, sy, safeW, stripH, 0, y, safeW, stripH);
+        y += stripH;
+        sy = 0;
+      }
       // The scanned stone supplies local relief. Light the whole plane as it
       // turns away from the screen's upper-left sunlight at corners.
       const sideShade = Math.max(0, normal.x * out) * 0.30;
@@ -4198,7 +4203,7 @@ function bdFortDressedEndCap(g, axis, normal, along, halfThickness, height, seed
   if (height <= 8) return;
   const out = outSign === -1 ? -1 : 1;
   const rr = bdRnd(seed || 1);
-  const limestone = bdRamp('#777970');
+  const limestone = bdRamp(bdCrownPalette().lit);
   const darkJoint = bdRgba('#262824', 0.78);
   const courses = Math.max(3, Math.floor(height / 7.2));
   for (let row = 0; row < courses; row++) {
@@ -4221,9 +4226,10 @@ function bdFortGateSocketSleeve(g, axis, normal, endSign, halfLength, halfThickn
   const out = outSign === -1 ? -1 : 1;
   const along = endSign * (halfLength - 1.35);
   const rr = bdRnd(seed ^ (endSign < 0 ? 0x7429 : 0x29b7));
-  const sleeve = bdRamp('#686B63');
-  const cap = bdRamp('#85877D');
-  const shadow = bdRamp('#30342F');
+  const palette = bdCrownPalette();
+  const sleeve = bdRamp(palette.bed);
+  const cap = bdRamp(palette.coping);
+  const shadow = bdRamp(palette.shaded);
   const sleeveHeight = Math.min(38, Math.max(18, height + 6));
 
   // The sleeve is the visual socket: it occupies the exact wall endpoint and
@@ -4235,18 +4241,19 @@ function bdFortGateSocketSleeve(g, axis, normal, endSign, halfLength, halfThickn
     });
   bdFortBlock(g, axis, normal, along - endSign * 1.4, (halfThickness + 1.85) * out,
     1.25, 2.6, Math.max(12, sleeveHeight - 3), 0, shadow, {
-      lineW: 0.28, litW: 0.22, endPlane: false, topMaterial: bdRamp('#555851'),
+      lineW: 0.28, litW: 0.22, endPlane: false, topMaterial: sleeve,
     });
 
-  const rows = Math.max(4, Math.floor(sleeveHeight / 6));
+  const rows = Math.max(4, Math.round(sleeveHeight / 4.4));
   for (let row = 0; row < rows; row++) {
     const e0 = row * sleeveHeight / rows + 0.15;
     const e1 = Math.min(sleeveHeight - 0.3, (row + 1) * sleeveHeight / rows - 0.2);
-    const width = 2.0 + rr(-0.18, 0.26);
+    // Alternating headers tie the gate pier into the curtain courses.
+    const width = (row & 1 ? 2.0 : 3.1) + rr(-0.18, 0.26);
     const across = (halfThickness + 3.0 + rr(-0.08, 0.16)) * out;
     bdFortBlock(g, axis, normal, along + endSign * rr(-0.18, 0.28), across,
       width, 0.92, Math.max(0.8, e1 - e0), e0,
-      bdRamp(row & 1 ? '#77796F' : '#5D615A'), {
+      bdRamp(row & 1 ? palette.lit : palette.top), {
         lineW: 0.34, litW: 0.30, endPlane: false,
       });
   }
@@ -4333,8 +4340,9 @@ function bdFortCurtainButtress(g, axis, normal, along, halfThickness, height, ou
   const returnSide = axis.y >= 0 ? 1 : -1;
   const faceLight = Math.round(-normal.x * out * 13);
   const returnLight = Math.round(-axis.x * returnSide * 22);
+  const palette = bdCrownPalette();
   function stone(tone) {
-    return 'rgb(' + (tone + 10) + ',' + (tone + 6) + ',' + (tone - 4) + ')';
+    return bdMix(palette.shaded, palette.coping, bdClamp((tone - 81) / 94, 0, 1));
   }
   const shoulder = maxZ * 0.54;
   // The shallow diagonal umbra behind the pier is clipped to the wall face.
@@ -4581,7 +4589,7 @@ function bdRegisterGateTowerCover(g, foot, radius, outline) {
 }
 
 const bdCrownStone = {
-  english: { shaded: '#53554d', lit: '#918e80', top: '#aaa696', coping: '#b5afa0', bed: '#66695d' },
+  english: { shaded: '#806b54', lit: '#bea480', top: '#cbb593', coping: '#d6c2a0', bed: '#93806a' },
   ottoman: { shaded: '#675d4f', lit: '#a59982', top: '#b9ac91', coping: '#c3b79f', bed: '#726a59' },
 };
 
@@ -4775,6 +4783,10 @@ function bdFortPavedWalk(g, axis, normal, left, right, thickness, deck, uv, inte
         g.fillRect(x + 0.32, v + 0.3, stride - 0.54, row - 0.55);
       }
     }
+  }
+  if (bdCrownPalette() === bdCrownStone.english) {
+    g.fillStyle = 'rgba(209,172,124,.29)';
+    g.fillRect(left, -thickness, right - left, 2 * thickness);
   }
   // Pale wheel-worn middle stones and wet dark edges distinguish the tread
   // from the vertical fieldstone. Keep the exact soldier lanes clear.
@@ -5531,8 +5543,8 @@ function bdPaintFortification(
   const halfThickness = BUILDING_TYPES[type].h * 0.5;
   const p = bdClamp(progress == null ? 1 : progress, 0, 1);
   const ottoman = nation === 'ottoman';
-  const stone = bdRamp(ottoman ? '#6A675D' : '#615F55');
-  const rough = bdRamp(ottoman ? '#48473F' : '#4C4B43');
+  const stone = bdRamp(ottoman ? '#6A675D' : '#a08a6b');
+  const rough = bdRamp(ottoman ? '#48473F' : '#87745d');
   const unfinishedCrown = bdRamp(ottoman ? '#3A3933' : '#3A3934');
   // Damp / moss intensifies on the settlement-facing side and at inner corners.
   const faceMossBias = detail.mossBias * (interiorSide === 1 ? 1.15 : 0.8);
@@ -5780,7 +5792,7 @@ function bdPaintFortification(
     }
     for (let course = 0; course * 4.4 < Math.min(GATE_ARCH.spring, towerHeight); course++) {
       bdFortBlock(g, axis, normal, sign * 18.8, face, course % 2 ? 2.35 : 2.75, 1.1,
-        Math.min(4.1, towerHeight - course * 4.4), course * 4.4, bdRamp('#8b887a'),
+        Math.min(4.1, towerHeight - course * 4.4), course * 4.4, bdRamp(bdCrownPalette().lit),
         { lineW: 0.35, litW: 0.35 });
     }
     if (towerHeight > 32) bdFortArrowSlit(g, axis, normal, along + sign * 2,
