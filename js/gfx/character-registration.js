@@ -1,4 +1,4 @@
-import { MILITARY_ART_SPECS } from './art-assets.js';
+import { FACTION_CHARACTER_ART_SPECS, MILITARY_ART_SPECS } from './art-assets.js';
 
 // Registration measured in source pixels on the character paintings.
 // A row supplies a uniform world scale; each pose gives [left, top, right,
@@ -198,6 +198,16 @@ export function characterBakeBox(def, pose, tool = false) {
 // Map the complete, undistorted painting to its persistent body anchor.
 // Only the cached atlas builder calls this. Battle frames never scan alpha.
 export function getRegisteredCharacterPose(key, row, frame, anchorX, anchorY) {
+  const circus = FACTION_CHARACTER_ART_SPECS.nightmare_circus;
+  if (key === circus.key && row >= 0 && row < circus.rows && frame >= 0 && frame < circus.columns) {
+    const scale = [0.16, 0.184, 0.188, 0.192, 0.194, 0.208][row];
+    return {
+      sourceX: frame * circus.sourceW, sourceY: row * circus.sourceH,
+      sourceW: circus.sourceW, sourceH: circus.sourceH,
+      destX: anchorX - 128 * scale, destY: anchorY - 237 * scale,
+      destW: circus.sourceW * scale, destH: circus.sourceH * scale, scale,
+    };
+  }
   if (key === 'starwarsCitizens') {
     // The six figures share a ground line. Vehicles use a larger scale to
     // preserve the silhouette of the prow and the ion barrel.

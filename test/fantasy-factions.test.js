@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 
+import { getCircusFrame } from '../js/circus-animation.js';
 import { Commander } from '../js/ai.js';
 import {
   BUILDING_TYPES, NATION_TRAINING_ROSTERS, UNIT_TYPES, getTrainableUnitTypes,
@@ -391,6 +392,36 @@ test('Nightmare Circus AI production rotates through its five hostile clown iden
   assert.ok(queued.every(unitType => circusRoster.has(unitType)));
   for (const unitType of ['pennywise', 'art_clown', 'twisty_clown', 'captain_spaulding', 'killer_klown']) {
     assert.ok(UNIT_TYPES[unitType], `${unitType} should be a distinct combat identity`);
+  }
+});
+
+test('all circus performers plant alternating feet and release their attack on the combat tick', () => {
+  const spec = FACTION_CHARACTER_ART_SPECS.nightmare_circus;
+  for (const unitType of Object.keys(spec.unitRows)) {
+    const world = factionWorld();
+    world.time = OPENING_PEACE_SECONDS;
+    world.units = [];
+    world.buildings = [];
+    world.resources = [];
+    const unit = spawnUnit(world, 3, unitType, 2400, 1500);
+    const target = spawnUnit(world, 0, 'musk', unit.x + (unit.range ? 150 : 6), unit.y);
+    target.acquire = 0;
+    target.hp = target.maxHp = 1000;
+    applyAttackOrder([unit], target);
+    unit.moving = true;
+    const frames = Array.from({ length: 90 }, (_, distance) => {
+      unit.gaitDistance = distance;
+      return getCircusFrame(unit, world.time);
+    });
+    assert.deepEqual([...new Set(frames)].sort(), [1, 2, 3, 4, 5, 6, 7, 8], unitType);
+    unit.reload = unit.meleeCd = 0.1;
+    step(world, 1 / 30);
+    assert.equal(getCircusFrame(unit, world.time), 10, unitType);
+    unit.reload = unit.meleeCd = 0;
+    step(world, 1 / 30);
+    assert.equal(getCircusFrame(unit, world.time), 11, unitType);
+    assert.equal(getCircusFrame(unit, world.time + 0.21) > 11, true, unitType);
+    assert.equal(getFactionCharacterFrameSources(unitType).length, spec.columns);
   }
 });
 
