@@ -1,3 +1,5 @@
+import { MILITARY_ART_SPECS } from './art-assets.js';
+
 // Registration measured in source pixels on the character paintings.
 // A row supplies a uniform world scale; each pose gives [left, top, right,
 // bottom, body centre, ground contact]. Weapon tips, cloth and feet often
@@ -85,38 +87,6 @@ const sheets = {
       [821, 515, 970, 930, 887, 926],
       [1077, 516, 1217, 932, 1135, 928],
       [1295, 516, 1448, 930, 1364, 926],
-    ] },
-  ],
-  cavalry: [
-    { scale: 0.140, poses: [
-      [43, 53, 356, 460, 182, 456],
-      [385, 79, 770, 452, 579, 448],
-      [768, 65, 1078, 451, 924, 447],
-      [1074, 81, 1522, 461, 1248, 457],
-    ] },
-    { scale: 0.135, poses: [
-      [34, 499, 354, 922, 180, 918],
-      [358, 534, 768, 925, 557, 921],
-      [770, 515, 1094, 920, 929, 916],
-      [1079, 542, 1517, 937, 1258, 933],
-    ] },
-  ],
-  cavalryWalk: [
-    { scale: 0.199, poses: [
-      [21, 134, 260, 415, 130, 411],
-      [265, 135, 503, 412, 371, 408],
-      [504, 135, 749, 415, 614, 411],
-      [756, 136, 994, 411, 864, 407],
-      [998, 136, 1242, 414, 1110, 410],
-      [1242, 136, 1488, 413, 1354, 409],
-    ] },
-    { scale: 0.187, poses: [
-      [24, 542, 262, 847, 134, 843],
-      [261, 542, 506, 840, 375, 836],
-      [501, 546, 741, 847, 610, 843],
-      [746, 544, 992, 843, 861, 839],
-      [991, 545, 1236, 846, 1105, 842],
-      [1234, 549, 1481, 845, 1349, 841],
     ] },
   ],
   englishVillager: [
@@ -228,6 +198,18 @@ export function characterBakeBox(def, pose, tool = false) {
 // Map the complete, undistorted painting to its persistent body anchor.
 // Only the cached atlas builder calls this. Battle frames never scan alpha.
 export function getRegisteredCharacterPose(key, row, frame, anchorX, anchorY) {
+  // Both horse atlases are baked on the same saddle centre and hoof line.
+  if (key === 'cavalry' || key === 'cavalryWalk') {
+    const spec = key === 'cavalry' ? MILITARY_ART_SPECS.cav : MILITARY_ART_SPECS.cav.walk;
+    if (frame < 0 || frame >= spec.columns || row < 0 || row >= spec.rows) return null;
+    const { sourceW, sourceH } = spec;
+    const scale = 0.18;
+    return {
+      sourceX: frame * sourceW, sourceY: row * sourceH, sourceW, sourceH,
+      destX: anchorX - 149 * scale, destY: anchorY - 318 * scale,
+      destW: sourceW * scale, destH: sourceH * scale, scale,
+    };
+  }
   const record = sheets[key]?.[row];
   const pose = record?.poses[frame];
   if (!pose) return null;

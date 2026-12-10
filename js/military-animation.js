@@ -23,6 +23,18 @@ export function artilleryPoseFrames() {
 }
 export const MILITARY_WALK_FRAME_COUNT = CHARACTER_WALK_FRAME_COUNT;
 
+export const CAVALRY_STRIDE_FRAMES = 12;
+export const CAVALRY_ATTACK_FRAME = 1 + CAVALRY_STRIDE_FRAMES;
+
+export function cavalryPoseFrames() {
+  return [
+    ['idle', 0, null, 0],
+    ...Array.from({ length: CAVALRY_STRIDE_FRAMES }, (_, i) =>
+      ['ride', i < CAVALRY_STRIDE_FRAMES / 2 ? 1 : 2, null, i, 'walk']),
+    ['attack', 0, null, 3],
+  ];
+}
+
 const WALK_BOB = Object.freeze({
   musk: 0.38,
   pike: 0.34,
@@ -41,6 +53,10 @@ function getWalkPhase(unit) {
 }
 
 export function getMilitaryFrame(unit, worldTime = 0) {
+  if ((unit.unitType || unit.type) === 'cav') {
+    if (unit.moving) return 1 + getCharacterWalkFrame(unit, CAVALRY_STRIDE_FRAMES);
+    return unit.fireT > 0 ? CAVALRY_ATTACK_FRAME : MILITARY_FRAME.READY;
+  }
   if (unit.unitType === 'starwars_pulse_cannon') return unit.fireT > 0 ? 1 : 0;
   if ((unit.unitType || unit.type) === 'gun') {
     if (unit.fireT > 0) return 1;
