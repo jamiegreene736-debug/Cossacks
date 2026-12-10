@@ -397,7 +397,7 @@ export const BUILDING_TYPES = {
   },
   house: {
     label: 'House',
-    description: '+40 population capacity. Restrained brick residence with sash windows and a hipped tile roof.',
+    description: '+40 population capacity. A home for local families.',
     w: 62, h: 52, radius: 34, visualScale: 1.28, hp: 650, buildTime: 9,
     cost: { wood: 70 }, popCap: 40, hotkey: 'H',
   },
