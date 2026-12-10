@@ -173,7 +173,7 @@ const ART_URLS = Object.freeze({
   englishDairyBarn: new URL('../../assets/buildings/english-dairy-yard.webp', import.meta.url).href,
   englishMarketplace: new URL('../../assets/buildings/english-marketplace.webp', import.meta.url).href,
   englishBarracks: new URL('../../assets/buildings/english-barracks.webp', import.meta.url).href,
-  englishStable: new URL('../../assets/buildings/english-stable.webp', import.meta.url).href,
+  englishStable: new URL('../../assets/buildings/english-stable.webp?v=royal-mews', import.meta.url).href,
   englishFoundry: new URL('../../assets/buildings/english-foundry.webp', import.meta.url).href,
   englishTower: new URL('../../assets/buildings/english-tower.webp', import.meta.url).href,
   estateLantern: new URL('../../assets/items/estate-lantern.webp', import.meta.url).href,
@@ -328,7 +328,11 @@ function completeTreeCrowns(image) {
   return sheet;
 }
 
-function loadArtImage(key, url) {
+const ART_BACKUP_URLS = Object.freeze({
+  englishStable: new URL('../../assets/buildings/english-cavalry-stable-small.png', import.meta.url).href,
+});
+
+function loadArtImage(key, url, backupUrl = ART_BACKUP_URLS[key]) {
   return new Promise(resolve => {
     const image = new Image();
     image.decoding = 'async';
@@ -337,6 +341,10 @@ function loadArtImage(key, url) {
       resolve(true);
     };
     image.onerror = () => {
+      if (backupUrl) {
+        resolve(loadArtImage(key, backupUrl, null));
+        return;
+      }
       console.warn(`Production art could not be loaded (${key}); using the procedural fallback.`);
       resolve(false);
     };
