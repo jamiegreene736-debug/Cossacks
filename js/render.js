@@ -1,8 +1,12 @@
 // Rendering: procedural sprite atlases plus selected production building art,
 // terrain and corpse-decal canvases, camera transform, effects, and minimap.
 
+import { affectedResourceTrees, wallClearingFootprint } from './wall-clearing.js';
 import { WORLD, NATIONS, UNIT_TYPES, BUILDING_TYPES } from './config.js';
-import { buildTerrain, drawTerrain, drawTree, buildMinimapTerrain, visitVisibleTerrainTrees, drawTerrainTree } from './gfx/terrain.js';
+import {
+  buildTerrain, drawTerrain, drawTree, buildMinimapTerrain, visitVisibleTerrainTrees,
+  drawTerrainTree, drawTreeShadow, syncWallClearings, visitWallTrees, minimapBoard,
+} from './gfx/terrain.js';
 import { characterBakeBox, getRegisteredCharacterPose } from './gfx/character-registration.js';
 import { infantryEquipment, includeInfantryEquipment, paintInfantryPack, paintInfantryWeapon } from './gfx/infantry-equipment.js';
 import { getWizardFrame, wizardSpriteDef } from './gfx/wizard-art.js';
@@ -14,7 +18,6 @@ import {
 import { setEffectsCamera, setEffectsView, buildParticleTextures,
          resetEffectFields, fxNoteDecal, drawSmokeUnder, drawBuildingFires,
          drawEffects } from './gfx/effects.js';
-import { getTerrainCanvas } from './gfx/terrain.js';
 import { rebuildDecalLayer, drawDecalLayer, stampDecalLayer } from './gfx/decal-layer.js';
 import { getTrampleCanvas } from './gfx/decals.js';
 import { drawCavalry, drawCannon } from './gfx/mounted.js';
@@ -31,7 +34,7 @@ import {
   getProductionArt,
   getProductionFrameSlice,
 } from './gfx/art-assets.js';
-import { canOccupyWall, fortificationCorners, isFortificationType } from './fortifications.js';
+import { canOccupyWall, fortificationCorners, isFortificationType, isWallSegmentType } from './fortifications.js';
 import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
 import { artilleryPoseFrames, cavalryPoseFrames, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
 import { CIRCUS_COLUMNS, getCircusFrame } from './circus-animation.js';
@@ -343,7 +346,8 @@ export function startBattle(world) {
   mmTerrain = buildMinimapTerrain(mmCanvas.width, mmCanvas.height);
   setCompositeRefs({ mmTerrain });
   setCompositeTrampleLayer(getTrampleCanvas());
-  buildMinimapBase(getTerrainCanvas());
+  syncWallClearings(world);
+  buildMinimapBase(minimapBoard(mmCanvas.width, mmCanvas.height));
   const townCenter = world.buildings.find(building => building.side === 0 && building.type === 'town_center');
   camera.x = townCenter?.x || 660;
   camera.y = townCenter?.y || WORLD.h / 2;
@@ -1496,6 +1500,7 @@ function paintVillageGround(g, world, decalView, rotation) {
   g.restore();
   const extents = rotatedViewHalfExtents(camera, cw, ch);
   drawTerrain(g, camera.x, camera.y, extents.x * 2, extents.y * 2);
+  visitVisibleTerrainTrees(decalView, tree => drawTreeShadow(g, tree));
   drawDecalLayer(g, decalView);
   for (const field of visibleBuildings) {
     if (field.type !== 'farm' || !Number.isFinite(field.millId)) continue;
@@ -1531,6 +1536,24 @@ function drawVillageGround(world, bounds, rotation) {
   ctx.resetTransform();
   ctx.drawImage(groundView, 0, 0);
   ctx.restore();
+}
+
+let lastWallPreview = null;
+function wallTreePreview(world, preview) {
+  if (!preview?.valid || !isWallSegmentType(preview.type)) {
+    lastWallPreview = null;
+    return null;
+  }
+  const { segments, type, x, y, w, orientation } = preview;
+  const last = lastWallPreview;
+  if (last && last.world === world && last.version === world.navigationVersion && last.segments === segments
+    && last.type === type && last.x === x && last.y === y && last.w === w && last.orientation === orientation) return last;
+  const footprints = (segments || [preview]).map(wallClearingFootprint);
+  const scenery = new Set();
+  for (const footprint of footprints) visitWallTrees(footprint, tree => scenery.add(tree));
+  lastWallPreview = { world, version: world.navigationVersion, segments, type, x, y, w, orientation,
+    scenery, resources: affectedResourceTrees(world.resources, footprints) };
+  return lastWallPreview;
 }
 
 export function draw(
@@ -1580,6 +1603,8 @@ export function draw(
     }
   }
 
+  if (syncWallClearings(world)) buildMinimapBase(minimapBoard(mmCanvas.width, mmCanvas.height));
+  const marked = wallTreePreview(world, placementPreview);
   drawVillageGround(world, decalView, rotation);
   for (const building of visibleBuildings) {
     if (building.type === STATION_TYPE || building.type === STATION_CONSTRUCTOR_TYPE) drawStationGround(ctx, building);
@@ -1717,8 +1742,8 @@ export function draw(
           buildingOutlines.cover(ctx, entity.x - reach, entity.y - reach, reach * 2, reach * 2, paint);
         } else drawBuilding(entity, world, entity.type === 'farm' ? livingMills.get(entity.millId) : null, buildingOutlines);
         break;
-      case 'resource': drawResourceNode(entity); break;
-      case 'terrainTree': drawTerrainTree(ctx, entity, rotation); break;
+      case 'resource': drawResourceNode(entity, marked?.resources.get(entity)); break;
+      case 'terrainTree': drawTerrainTree(ctx, entity, rotation, marked?.scenery.has(entity)); break;
       case 'lantern': drawSettlementLantern(ctx, entity, world.time, rotation); break;
       case 'crop': drawFarmForeground(entity, support); break;
       case 'trainCar':
@@ -1737,7 +1762,7 @@ export function draw(
     : movePreview?.kind === 'attack' && isBroomWitch(movePreview.target) ? movePreview.target : null;
   if (resourceHover !== witchTarget) drawResourceHover(resourceHover, z, hoverKind);
 
-  if (placementPreview) {
+  if (placementPreview && !placementPreview.cancelOnRelease) {
     const def = BUILDING_TYPES[placementPreview.type];
     if (def) {
       ctx.save();

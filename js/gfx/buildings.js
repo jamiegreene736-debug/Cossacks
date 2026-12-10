@@ -16,7 +16,8 @@ import {
   classifyWallKitTopology, wallKitWorldUvOrigin, WALL_KIT_SEAM_OVERLAP,
 } from '../wall-kit.js';
 import { viewMirrorsHorizontalFacing } from '../camera.js';
-import { createResourceVisualLayout, getResourceVisualProfile } from '../resource-visuals.js';
+import { redTreeArt } from './tree-preview.js';
+import { resourceTreeLayout, getResourceVisualProfile } from '../resource-visuals.js';
 import { COUNTRY_TREE_ROOT_X, COUNTRY_TREE_ROOT_Y, getProductionArt } from './art-assets.js';
 import { drawDairyHerd } from './dairy-herd.js';
 import { drawFieldBand, drawFieldConstruction, drawFieldSoil, getFieldCropBands, resetFieldArt } from './fields.js';
@@ -7976,24 +7977,27 @@ function bdPaintResourceFloor(g, res, profile, rr) {
   }
 }
 
-function bdDrawDetailedWoodNode(g, res, profile, frac, rr) {
-  const trees = getProductionArt('countryTrees');
-  const layout = createResourceVisualLayout(res);
-  const liveCount = Math.max(2, Math.round(layout.length * (0.18 + frac * 0.82)));
-  const survivors = new Set([...layout]
-    .sort((a, b) => a.harvestRank - b.harvestRank)
-    .slice(0, liveCount));
+function projectedResourceTrees(res, rotation) {
+  const cos = Math.cos(rotation), sin = Math.sin(rotation);
+  return resourceTreeLayout(res).map(tree => ({
+    ...tree, x: cos * tree.x - sin * (tree.y + 5),
+    y: sin * tree.x + cos * (tree.y + 5) - 5,
+  })).sort((a, b) => a.y - b.y);
+}
 
+function bdDrawDetailedWoodNode(g, res, profile, frac, rr, rotation) {
+  const trees = getProductionArt('countryTrees');
+  const layout = projectedResourceTrees(res, rotation);
   bdPaintResourceFloor(g, res, profile, rr);
   for (const item of layout) {
-    if (!survivors.has(item)) continue;
+    if (!item.standing) continue;
     const width = res.radius * profile.treeWidth * item.scale;
     bdContactShadow(g, item.x, item.y + 3, width * 0.31, width * 0.39, 0.55);
   }
 
   for (const item of layout) {
     const local = bdRnd(((res.seed * 1000 + item.x * 41 + item.y * 67) | 0));
-    if (!survivors.has(item)) {
+    if (!item.standing) {
       bdStump(g, item.x, item.y + 3, res.radius * (0.045 + item.scale * 0.018), local);
       continue;
     }
@@ -8010,8 +8014,8 @@ function bdDrawDetailedWoodNode(g, res, profile, frac, rr) {
 
   // The cut ends stay attached to their trunks. Stack timber on the clearing
   // only after harvesting begins, when gaps appear in the stand.
-  if (liveCount < layout.length) {
-    const stump = layout.findLast(item => !survivors.has(item));
+  const stump = layout.findLast(item => !item.standing);
+  if (stump) {
     const r = res.radius, x = stump.x - r * 0.24, y = stump.y + r * 0.12;
     const timber = bdRamp(BMAT.LOG);
     bdContactShadow(g, x + r * 0.15, y, r * 0.25, 1.5, 0.75);
@@ -8057,16 +8061,16 @@ function bdDrawBerryGarden(g, res, frac, rr) {
   }
 }
 
-function bdDrawAppleOrchard(g, res, profile, frac, rr) {
+function bdDrawAppleOrchard(g, res, profile, frac, rr, rotation) {
   const trees = getProductionArt('countryTrees');
-  const layout = createResourceVisualLayout(res);
+  const layout = projectedResourceTrees(res, rotation);
   for (const item of layout) {
     const width = res.radius * profile.treeWidth * item.scale;
     bdContactShadow(g, item.x, item.y + 4, width * 0.30, width * 0.38, 0.51);
   }
   for (let index = 0; index < layout.length; index++) {
     const item = layout[index];
-    const local = bdRnd((res.id * 193 + index * 997) | 0);
+    const local = bdRnd((res.id * 193 + item.index * 997) | 0);
     const width = res.radius * profile.treeWidth * item.scale;
     if (!bdDrawVegetationFrame(
       g, trees, profile.treeFrame, item.x, item.y + 5, width, item.flip,
@@ -8074,7 +8078,7 @@ function bdDrawAppleOrchard(g, res, profile, frac, rr) {
       bdTree(g, item.x, item.y + 3, width * 0.31, local, 'broadleaf');
     }
     const fruitCount = Math.round(10 * frac);
-    const apples = bdRamp(index % 2 ? '#A84434' : '#C18A34');
+    const apples = bdRamp(item.index % 2 ? '#A84434' : '#C18A34');
     for (let fruit = 0; fruit < fruitCount; fruit++) {
       const x = item.x + local(-width * 0.28, width * 0.28);
       const y = item.y - local(width * 0.28, width * 0.68);
@@ -8092,7 +8096,7 @@ function bdDrawAppleOrchard(g, res, profile, frac, rr) {
   }
 }
 
-function bdDetailedOrganicResourceSprite(res, step) {
+function bdDetailedOrganicResourceSprite(res, step, rotation) {
   const profile = getResourceVisualProfile(res);
   if (!profile) return null;
   const frac = step / (BD_RES_STEPS - 1);
@@ -8108,10 +8112,10 @@ function bdDetailedOrganicResourceSprite(res, step) {
   const rr = bdRnd((res.seed * 1000) | 0);
   return bdBake(box, BD_RES_SCALE, function (g) {
     if (profile.type === 'wood') {
-      bdDrawDetailedWoodNode(g, res, profile, frac, rr);
+      bdDrawDetailedWoodNode(g, res, profile, frac, rr, rotation);
     } else {
       bdPaintResourceFloor(g, res, profile, rr);
-      if (profile.crop === 'orchard') bdDrawAppleOrchard(g, res, profile, frac, rr);
+      if (profile.crop === 'orchard') bdDrawAppleOrchard(g, res, profile, frac, rr, rotation);
       else bdDrawBerryGarden(g, res, frac, rr);
     }
     bdPassSurfacePatina(g, box, (res.seed * 97 + step * 13) | 0);
@@ -8198,11 +8202,14 @@ function bdResourceSprite(res) {
   // r=95 woods alone are ~0.9 MB per step, so the settlement's resource stamps
   // held roughly 40 MB of surfaces that could never be drawn again.
   const prev = bdResourceCache.get(res.id);
-  if (prev && prev.step === step) return prev.s;
+  const treeNode = getResourceVisualProfile(res)?.treeCount;
+  const rotation = treeNode ? camera.rotation || 0 : 0;
+  const layout = treeNode ? resourceTreeLayout(res) : null;
+  if (prev && prev.step === step && (!treeNode || (prev.rotation === rotation && prev.layout === layout))) return prev.s;
 
   if (res.type === 'wood' || res.type === 'food') {
-    const organic = bdDetailedOrganicResourceSprite(res, step);
-    bdResourceCache.set(res.id, { step: step, s: organic });
+    const organic = bdDetailedOrganicResourceSprite(res, step, rotation);
+    bdResourceCache.set(res.id, { step, rotation, layout, s: organic });
     return organic;
   }
 
@@ -9015,13 +9022,27 @@ export function drawRampartCover(unit, building, alpha) {
  * it by addition rather than by save/translate/restore keeps this to exactly
  * one canvas call per node with zero state changes.
  */
-function drawResourceNode(resource) {
+function drawResourceNode(resource, markedTrees) {
   const s = bdResourceSprite(resource);
   if (!s) return;
   ctx.save();
   ctx.translate(resource.x, resource.y);
   ctx.rotate(-(camera.rotation || 0));
   ctx.drawImage(s.c, s.x, s.y, s.w, s.h);
+  if (markedTrees?.size) {
+    const profile = getResourceVisualProfile(resource);
+    const art = redTreeArt(getProductionArt('countryTrees'));
+    for (const tree of projectedResourceTrees(resource, camera.rotation || 0)) {
+      if (!markedTrees.has(tree.index)) continue;
+      const width = resource.radius * profile.treeWidth * tree.scale;
+      if (!tree.standing || !bdDrawVegetationFrame(ctx, art, profile.treeFrame, tree.x, tree.y + 5, width, tree.flip)) {
+        ctx.fillStyle = '#ff3830';
+        ctx.beginPath();
+        ctx.ellipse(tree.x, tree.y + 5, tree.standing ? width * 0.25 : 5, tree.standing ? 9 : 3, 0, 0, BD_TAU);
+        ctx.fill();
+      }
+    }
+  }
   ctx.restore();
 }
 

@@ -575,3 +575,49 @@ test('refitting a wall cannot erase an attached staircase or spend resources on 
   assert.equal(wall.type, 'wall');
   assert.deepEqual(world.sides[0].resources, before);
 });
+
+test('a wall preview and paid foundations clear exactly the same trunks, including after a reload', async () => {
+  const { affectedResourceTrees, wallClearingFootprint } = await import('../js/wall-clearing.js');
+  const { resourceTreeLayout, resourceObstacleDiscs } = await import('../js/resource-visuals.js');
+  const { createGameSnapshot, restoreGameSnapshot } = await import('../js/savegame.js');
+  const { Commander } = await import('../js/ai.js');
+  const world = makeWorld();
+  const trees = { id: 71001, type: 'food', visualVariant: 'apple_orchard', seed: 1, x: 1100, y: 1618,
+    radius: 70, amount: 600, maxAmount: 600, alive: true };
+  const distant = { ...trees, id: 71002, type: 'wood', visualVariant: 'pine_stand', x: 1450 };
+  world.resources = [trees, distant];
+  world.sides[0].resources.stone = 50;
+  const plan = planWallRun(world, 0, 1100, 1600, 1800, 1600);
+  assert.equal(plan.ok, true);
+  assert.equal(plan.segments.length, 2);
+  const marked = affectedResourceTrees(world.resources, plan.segments.map(wallClearingFootprint));
+  const indices = [...marked.get(trees)];
+  assert.ok(indices.length > 0 && indices.length < 6);
+  assert.equal(marked.has(distant), false);
+  assert.equal(placeWallRun(world, 0, 1100, 1600, 1800, 1600, []).ok, false);
+  assert.equal(trees.amount, 600);
+  assert.equal(trees.removedTrees, undefined);
+  assert.equal(placeWallRun(world, 0, 1100, 1600, 1800, 1600, [builder()]).ok, true);
+  assert.deepEqual(trees.removedTrees, indices);
+  assert.equal(trees.amount, 600 - indices.length * 100);
+  assert.equal(resourceObstacleDiscs(trees).length, 6 - indices.length);
+  assert.equal(distant.amount, 600);
+  const restored = restoreGameSnapshot(createGameSnapshot(world, new Commander(world, 1), {})).world;
+  assert.deepEqual(restored.wallClearings, world.wallClearings);
+  assert.deepEqual(resourceTreeLayout(restored.resources[0]), resourceTreeLayout(trees));
+});
+
+test('short walls can clear a forest but still respect stone deposits and costs', () => {
+  const world = makeWorld();
+  const node = { id: 100, seed: 1, type: 'stone', x: 660, y: 1800, radius: 24, amount: 300, maxAmount: 300, alive: true };
+  world.resources = [node];
+  assert.equal(validatePlacement(world, 0, 'wall_short', 660, 1800).ok, false);
+  node.type = 'wood';
+  assert.equal(validatePlacement(world, 0, 'house', 660, 1800).ok, false);
+  world.sides[0].resources.stone = 0;
+  assert.equal(placeBuilding(world, 0, 'wall_short', 660, 1800, [builder()]).ok, false);
+  assert.equal(node.amount, 300);
+  world.sides[0].resources.stone = 100;
+  assert.equal(placeBuilding(world, 0, 'wall_short', 660, 1800, [builder()]).ok, true);
+  assert.ok(node.amount < 300);
+});

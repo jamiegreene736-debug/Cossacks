@@ -133,6 +133,28 @@ test('building placement supports one-action click-away, secondary-click, and Es
     assert.equal(input.getPlacementPreview(), null);
     input.cancelPlacement();
     assert.equal(placements.filter(placement => placement === null).length, 4);
+
+    for (const gesture of ['return to start', 'blur', 'pointercancel', 'secondary click', 'escape']) {
+      placedWallRun = null;
+      input.beginPlacement('wall');
+      const start = { clientX: 200, clientY: 220 };
+      canvas.dispatchEvent(mouseEvent('mousedown', 0, start));
+      fakeWindow.dispatchEvent(mouseEvent('mousemove', 0, { clientX: 480, clientY: 300 }));
+      if (gesture === 'return to start') fakeWindow.dispatchEvent(mouseEvent('mousemove', 0, start));
+      else if (gesture === 'escape') fakeWindow.dispatchEvent(keyEvent('Escape'));
+      else if (gesture === 'secondary click') canvas.dispatchEvent(mouseEvent('mousedown', 2, start));
+      else fakeWindow.dispatchEvent(new Event(gesture));
+      fakeWindow.dispatchEvent(mouseEvent('mouseup', 0, start));
+      assert.equal(placedWallRun, null, gesture);
+      assert.equal(input.getPlacementPreview(), null, gesture);
+    }
+
+    input.beginPlacement('wall');
+    const loop = [[200, 220], [440, 220], [440, 480], [200, 480], [200, 220]];
+    canvas.dispatchEvent(mouseEvent('mousedown', 0, { clientX: 200, clientY: 220 }));
+    for (const [clientX, clientY] of loop) fakeWindow.dispatchEvent(mouseEvent('mousemove', 0, { clientX, clientY }));
+    fakeWindow.dispatchEvent(mouseEvent('mouseup', 0, { clientX: 200, clientY: 220 }));
+    assert.ok(placedWallRun, 'returning around an enclosure still places the drawn walls');
   } finally {
     globalThis.window = previousWindow;
     globalThis.document = previousDocument;

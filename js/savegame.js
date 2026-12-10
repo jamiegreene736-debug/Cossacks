@@ -22,7 +22,7 @@ export const SAVE_VERSION = 1;
 
 const NUMBER_TAG = '__empires1700_number__';
 const WORLD_ARRAYS = [
-  'buildings', 'resources', 'particles', 'flags', 'destructions',
+  'buildings', 'resources', 'wallClearings', 'particles', 'flags', 'destructions',
   'pendingDecals', 'decals', 'printedModels', 'trains', 'events',
 ];
 const WORLD_VALUES = [

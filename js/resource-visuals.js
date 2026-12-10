@@ -118,3 +118,31 @@ export function createResourceVisualLayout(resource) {
   }
   return positions.sort((a, b) => a.y - b.y || a.x - b.x);
 }
+
+// Clearing a foundation removes particular trunks. Ordinary harvesting still
+// thins the original stand in its seeded order.
+const treeLayouts = new WeakMap();
+export function resourceTreeLayout(resource) {
+  const baseline = resource.treeBaseline;
+  const fraction = resource.amount / Math.max(1, baseline?.amount ?? resource.maxAmount);
+  const step = Math.max(0, Math.min(4, Math.round(fraction * 4)));
+  const previous = treeLayouts.get(resource);
+  if (previous && previous.step === step && previous.removed === resource.removedTrees) return previous.layout;
+  const trees = createResourceVisualLayout(resource);
+  const candidates = baseline ? trees.filter((_, index) => baseline.standing.includes(index)) : trees.slice();
+  const count = getResourceVisualProfile(resource)?.crop === 'orchard' ? candidates.length
+    : Math.max(2, Math.round(candidates.length * (0.18 + step / 4 * 0.82)));
+  const standing = new Set(candidates.sort((a, b) => a.harvestRank - b.harvestRank).slice(0, count));
+  const layout = trees.map((tree, index) => ({ ...tree, index, standing: standing.has(tree) }))
+    .filter(tree => !resource.removedTrees?.includes(tree.index));
+  treeLayouts.set(resource, { step, removed: resource.removedTrees, layout });
+  return layout;
+}
+
+export function resourceObstacleDiscs(resource) {
+  if (!resource.removedTrees?.length) return [resource];
+  return resourceTreeLayout(resource).filter(tree => tree.standing).map(tree => ({
+    id: resource.id, x: resource.x + tree.x, y: resource.y + tree.y + 5, radius: 4,
+    alive: resource.alive, amount: resource.amount,
+  }));
+}
