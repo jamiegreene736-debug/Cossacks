@@ -198,6 +198,16 @@ export function characterBakeBox(def, pose, tool = false) {
 // Map the complete, undistorted painting to its persistent body anchor.
 // Only the cached atlas builder calls this. Battle frames never scan alpha.
 export function getRegisteredCharacterPose(key, row, frame, anchorX, anchorY) {
+  if (key === 'starwarsCitizens') {
+    // The six figures share a ground line. Vehicles use a larger scale to
+    // preserve the silhouette of the prow and the ion barrel.
+    const scale = [0.166, 0.166, 0.184, 0.184, 0.27, 0.29][row];
+    return {
+      sourceX: frame * 256, sourceY: row * 256, sourceW: 256, sourceH: 256,
+      destX: anchorX - 128 * scale, destY: anchorY - 235 * scale,
+      destW: 256 * scale, destH: 256 * scale, scale,
+    };
+  }
   // Both horse atlases are baked on the same saddle centre and hoof line.
   if (key === 'cavalry' || key === 'cavalryWalk') {
     const spec = key === 'cavalry' ? MILITARY_ART_SPECS.cav : MILITARY_ART_SPECS.cav.walk;
