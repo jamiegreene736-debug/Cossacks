@@ -6107,7 +6107,8 @@ const BD_MINIMUM_HUMAN_HEIGHTS = Object.freeze({
 });
 
 const BD_NATION_MINIMUM_HUMAN_HEIGHTS = Object.freeze({
-  england: Object.freeze({ castle: 8.3 }),
+  // Keep the single-storey stable level with the barracks roofline.
+  england: Object.freeze({ castle: 8.3, stable: 3.1 }),
   starwars: Object.freeze({
     // The StarWars village uses broad cinematic silhouettes with very small
     // painted doors and vents. Give that faction a taller human yardstick so
@@ -6726,7 +6727,8 @@ function bdProductionYard(g, type, nation, width, bottom, seed) {
       bdLogPile(g, right, y, 15, 3, seed);
       break;
     case 'stable':
-      bdTrough(g, left, y + 1, 15);
+      // The English stable has a stone trough built into its front wall.
+      if (nation === 'ottoman') bdTrough(g, left, y + 1, 15);
       break;
     case 'marketplace':
       bdMarketStall(g, left, y + 1, seed);
