@@ -33,6 +33,7 @@ let controlledSide = 0;
 let placement = null;
 let wallDrag = null;
 let primaryBuildingRallyArmed = false;
+let selectAfterBuild = false;
 const groups = {};
 const keys = new Set();
 
@@ -99,7 +100,9 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
     }
     if (secondaryClick) {
       event.preventDefault();
+      selectAfterBuild = false;
       issueOrder(event.clientX, event.clientY);
+      updateResourceHover(event.clientX, event.clientY);
       return;
     }
     if (event.button === 0) {
@@ -114,7 +117,7 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
           announceBuildingRally(world, rally.buildings, point, rally);
           return;
         }
-        if (gatherAt(event.clientX, event.clientY)) {
+        if (!selectAfterBuild && gatherAt(event.clientX, event.clientY)) {
           return;
         }
         drag = { x0: event.clientX, y0: event.clientY, x1: event.clientX, y1: event.clientY };
@@ -347,6 +350,7 @@ export function findSelectableUnitsOfType(world, entity) {
 }
 
 function setSelection(entities) {
+  selectAfterBuild = false;
   const world = getWorld();
   for (const entity of selection) entity.selected = false;
   selection = entities.filter(entity => canPlayerSelectEntity(world, entity));
@@ -388,7 +392,7 @@ function finishSelect(additive) {
     const entity = findPlayerSelectableEntityAt(world, point.x, point.y);
     // Clicking a soldier still selects them. Clicking a tread or a deck with
     // infantry selected is a move order, just like clicking open ground.
-    if (!additive && (!entity || isFortificationType(entity.type) || entity.type === 'wall_stairs')
+    if (!selectAfterBuild && !additive && (!entity || isFortificationType(entity.type) || entity.type === 'wall_stairs')
         && issuePrimaryUnitCommand(world, getSelection(), point.x, point.y, currentFormation)) {
       callbacks.onSelection?.(getSelection());
       updateResourceHover(drag.x1, drag.y1);
@@ -440,6 +444,7 @@ function issueOrder(screenX, screenY) {
   const ownEntity = surface?.building
     || findEntityAt(world, point.x, point.y, controlledSide);
   if (assignVillagersToConstruction(world, workers, ownEntity)) {
+    selectAfterBuild = true;
     world.flags.push({ x: ownEntity.x, y: ownEntity.y, life: 1.2, max: 1.2 });
     callbacks.onOrder?.('build');
     return;
@@ -732,6 +737,10 @@ export function issueVillagerAttack(world, selected, target) {
 }
 
 function updateResourceHover(screenX, screenY) {
+  if (selectAfterBuild) {
+    clearResourceHover();
+    return;
+  }
   const attackTarget = hoverableVillagerAttackTargetAt(screenX, screenY);
   const target = attackTarget || hoverableWorkerTargetAt(screenX, screenY);
   const repair = !attackTarget && target?.entityKind === 'building'
@@ -791,6 +800,7 @@ function gatherAt(screenX, screenY) {
   const target = hoverableWorkerTargetAt(screenX, screenY);
   if (!world || !target || workers.length === 0) return false;
   if (assignVillagersToConstruction(world, workers, target)) {
+    selectAfterBuild = true;
     world.flags.push({ x: target.x, y: target.y, life: 1.2, max: 1.2 });
     callbacks.onToast?.(`${workers.length} villager${workers.length === 1 ? '' : 's'} continuing ${BUILDING_TYPES[target.type].label}.`, 'good');
     callbacks.onOrder?.('build');
@@ -998,6 +1008,7 @@ function finishWallDrag(screenX, screenY) {
     orientation: placement.orientation,
     pathPoints: dragState.points,
   });
+  selectAfterBuild = workers.length > 0;
   cancelPlacement();
 }
 
@@ -1046,6 +1057,7 @@ function placeAt(screenX, screenY, keepPlacing) {
       stairAlong: placement.stairAlong,
     },
   });
+  selectAfterBuild = workers.length > 0;
   if (!keepPlacing) cancelPlacement();
 }
 
@@ -1081,6 +1093,7 @@ export function getDragRect() {
 }
 
 export function resetForBattle() {
+  selectAfterBuild = false;
   selection = [];
   placement = null;
   wallDrag = null;
