@@ -2,6 +2,7 @@
 // clusters, terrain accents and military units use pre-rendered sources; every
 // consumer still bakes them into its own one-blit runtime cache.
 
+import { STARWARS_COLUMNS } from '../starwars-animation.js';
 import { CAVALRY_STRIDE_FRAMES } from '../military-animation.js';
 
 const MILITARY_ART_ROWS = Object.freeze({ england: 0, ottoman: 1 });
@@ -47,8 +48,8 @@ const FACTION_CHARACTER_ART_SPECS = Object.freeze({
     }),
   }),
   starwars: Object.freeze({
-    key: 'starwarsCitizens', file: 'starwars-citizens.webp', columns: 4, rows: 6,
-    sourceW: 384, sourceH: 448,
+    key: 'starwarsCitizens', file: 'starwars-performers.webp', columns: STARWARS_COLUMNS, rows: 6,
+    sourceW: 256, sourceH: 256,
     unitRows: Object.freeze({
       starwars_mechanic: 0, starwars_robed_villager: 1,
       starwars_sentinel: 2, starwars_blade_guard: 3,
@@ -268,7 +269,7 @@ const ART_URLS = Object.freeze({
   hogwartsWizard: new URL('../../assets/units/hogwarts-wizard.webp', import.meta.url).href,
   hogwartsMagic: new URL('../../assets/units/hogwarts-magic.webp', import.meta.url).href,
   witchBroomFlight: new URL('../../assets/units/witch-broom-flight.webp', import.meta.url).href,
-  starwarsCitizens: new URL('../../assets/units/starwars-citizens.webp', import.meta.url).href,
+  starwarsCitizens: new URL('../../assets/units/starwars-performers.webp', import.meta.url).href,
   nightmareClowns: new URL('../../assets/units/nightmare-clowns.webp', import.meta.url).href,
   musketeers: new URL('../../assets/units/musketeers.webp', import.meta.url).href,
   musketeersWalk: new URL('../../assets/units/musketeers-walk.webp', import.meta.url).href,

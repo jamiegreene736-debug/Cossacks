@@ -37,6 +37,10 @@ import {
 } from './teams.js';
 import { stepTrains } from './railways.js';
 
+function hasAttackPoses(unit) {
+  return unit.nation === 'nightmare_circus' || unit.nation === 'starwars';
+}
+
 const PARTICLE_CAP = 900;
 const blockingFortifications = [];
 
@@ -461,6 +465,7 @@ function fireBlocked(world, u, t, d) {
 }
 
 function fireMusket(world, u, t, d, accMul = 1) {
+  if (hasAttackPoses(u)) u.performanceImpactAt = world.time;
   if (u.projectileKind) {
     fireSpecialBolt(world, u, t, d, accMul);
     return;
@@ -694,6 +699,8 @@ function updateUnit(world, u, dt) {
   u.torchT = Math.max(0, (u.torchT || 0) - dt);
   u.healthBarT = Math.max(0, (u.healthBarT || 0) - dt);
   u.moving = false;
+  const animateAttack = hasAttackPoses(u);
+  if (animateAttack) u.performanceWindup = null;
 
   if (u.state === 'flee') {
     if (u.wallTravel || u.wallMount) {
@@ -815,6 +822,7 @@ function updateUnit(world, u, dt) {
 
   if (t && isRanged && d <= u.range && d >= u.minRange) {
     // Stand and shoot.
+    if (animateAttack) u.performanceWindup = u.reload;
     u.facing = t.x > u.x ? 1 : -1;
     if (u.reload <= 0) {
       let rate = 1;
@@ -839,6 +847,7 @@ function updateUnit(world, u, dt) {
 
   if (t && !isRanged && d <= meleeReach) {
     // In melee contact.
+    if (animateAttack) u.performanceWindup = u.meleeCd;
     u.facing = t.x > u.x ? 1 : -1;
     if (u.meleeCd <= 0) meleeStrike(world, u, t);
     u.charge = Math.max(0, u.charge - dt * 2);
@@ -1007,6 +1016,7 @@ function updateUnit(world, u, dt) {
 }
 
 function meleeStrike(world, u, t) {
+  if (hasAttackPoses(u)) u.performanceImpactAt = world.time;
   u.meleeCd = u.meleeRate * (0.85 + Math.random() * 0.3);
   u.fireT = 0.12;
   let dmg = u.meleeDmg * (0.8 + Math.random() * 0.4);

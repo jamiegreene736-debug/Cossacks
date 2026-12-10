@@ -17,7 +17,7 @@ import {
 } from '../js/gfx/buildings.js';
 import { FACTION_CHARACTER_ART_SPECS } from '../js/gfx/art-assets.js';
 import { getSpecialProjectileVisualProfile } from '../js/gfx/effects.js';
-import { getMilitaryFrame } from '../js/military-animation.js';
+import { getStarWarsFrame } from '../js/starwars-animation.js';
 import {
   CHARACTER_SCALE_TIERS, getFactionCharacterFrameSources, getFactionCharacterPresentation,
 } from '../js/render.js';
@@ -330,13 +330,26 @@ test('StarWars starting village keeps broad production buildings separated', () 
 });
 
 test('StarWars attacks retain distinct authored weapon and effect contracts', () => {
-  assert.deepEqual(getFactionCharacterFrameSources('starwars_pulse_cannon'), [0, 2]);
-  assert.equal(getMilitaryFrame({
-    type: 'starwars_pulse_cannon', unitType: 'starwars_pulse_cannon', fireT: 0.1, moving: false,
-  }), 1);
-  assert.equal(getFactionCharacterFrameSources('starwars_sentinel').at(-1), 2);
-  assert.deepEqual(getFactionCharacterFrameSources('starwars_sentinel').slice(1, 7), [1, 0, 3, 1, 0, 3]);
-  assert.equal(getFactionCharacterFrameSources('starwars_mechanic').length, 29);
+  for (const unitType of Object.keys(FACTION_CHARACTER_ART_SPECS.starwars.unitRows)) {
+    const worker = UNIT_TYPES[unitType].worker;
+    const unit = { unitType, type: worker ? 'villager' : unitType };
+    const frames = getFactionCharacterFrameSources(unitType);
+    assert.equal(frames.length, worker ? 22 : 14);
+    assert.equal(getStarWarsFrame(unit, 1), 0);
+    const strides = new Set();
+    for (let distance = 0; distance < 80; distance++) {
+      strides.add(getStarWarsFrame({ ...unit, moving: true, gaitDistance: distance }, 1));
+    }
+    assert.deepEqual([...strides].sort((a,b) => a-b), [1,2,3,4,5,6,7,8]);
+    assert.equal(getStarWarsFrame({ ...unit, performanceWindup: 0.2 }, 1), 9);
+    assert.equal(getStarWarsFrame({ ...unit, performanceWindup: 0.1 }, 1), 10);
+    assert.equal(getStarWarsFrame({ ...unit, performanceImpactAt: 1 }, 1), 11);
+    assert.equal(getStarWarsFrame({ ...unit, performanceImpactAt: 1 }, 2), 0);
+    if (worker) {
+      assert.equal(getStarWarsFrame({ ...unit, state: 'work', animT: 0.2 }, 1), 15);
+      assert.equal(getStarWarsFrame({ ...unit, moving: true, job: { carriedAmount: 1 } }, 1), 18);
+    }
+  }
 
   const plasma = getSpecialProjectileVisualProfile('plasma');
   const ion = getSpecialProjectileVisualProfile('ion');
