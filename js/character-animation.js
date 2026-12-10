@@ -34,19 +34,19 @@ export function advanceCharacterGait(unit, distance) {
   unit.gaitDistance = currentDistance + distance;
 }
 
-export function getCharacterGaitPhase(unit) {
+export function getCharacterGaitPhase(unit, stride = unitStrideLength(unit)) {
   const distance = Number.isFinite(unit.gaitDistance)
     ? unit.gaitDistance
     : (Number(unit.animT) || 0) * unitStrideLength(unit);
   const offsetFrames = Number.isFinite(unit.walkPhaseOffset) ? unit.walkPhaseOffset : 0;
   return positiveModulo(
-    distance / unitStrideLength(unit) + offsetFrames / CHARACTER_WALK_FRAME_COUNT,
+    distance / stride + offsetFrames / CHARACTER_WALK_FRAME_COUNT,
     1,
   );
 }
 
-export function getCharacterWalkFrame(unit, frameCount = CHARACTER_WALK_FRAME_COUNT) {
-  return Math.floor(getCharacterGaitPhase(unit) * frameCount + 1e-9) % frameCount;
+export function getCharacterWalkFrame(unit, frameCount = CHARACTER_WALK_FRAME_COUNT, stride) {
+  return Math.floor(getCharacterGaitPhase(unit, stride) * frameCount + 1e-9) % frameCount;
 }
 
 function attackDuration(unit) {

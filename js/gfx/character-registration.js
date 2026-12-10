@@ -198,6 +198,14 @@ export function characterBakeBox(def, pose, tool = false) {
 // Map the complete, undistorted painting to its persistent body anchor.
 // Only the cached atlas builder calls this. Battle frames never scan alpha.
 export function getRegisteredCharacterPose(key, row, frame, anchorX, anchorY) {
+  if (key === 'englishVillagerWalk') {
+    const w = 112, h = 152, scale = 0.25;
+    return {
+      sourceX: frame * w, sourceY: row * h, sourceW: w, sourceH: h,
+      destX: anchorX - 56 * scale, destY: anchorY - 144 * scale,
+      destW: w * scale, destH: h * scale, scale,
+    };
+  }
   // Both horse atlases are baked on the same saddle centre and hoof line.
   if (key === 'cavalry' || key === 'cavalryWalk') {
     const spec = key === 'cavalry' ? MILITARY_ART_SPECS.cav : MILITARY_ART_SPECS.cav.walk;

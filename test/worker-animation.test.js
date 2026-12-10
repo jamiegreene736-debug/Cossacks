@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   CARRY_FRAMES, COMBAT_FRAMES, WOMAN_WORKER_FRAMES,
-  resolveWorkerAction, getWomanVillagerFrame, getWorkerFrame, WORKER_WALK_FRAME_COUNT,
+  englishWorkerWalkPoses, ENGLISH_WALK_STEPS, resolveWorkerAction, getWomanVillagerFrame, getWorkerFrame, WORKER_WALK_FRAME_COUNT,
 } from '../js/worker-animation.js';
 
 test('worker jobs resolve to historically legible tool actions', () => {
@@ -115,4 +115,29 @@ test('woman villagers visibly work, wheel out, fire and reload their cannon', ()
   worker.fireT = 0;
   worker.reload = 4;
   assert.equal(getWomanVillagerFrame(worker), WOMAN_WORKER_FRAMES.reload);
+});
+
+test('English civilian cycles use twelve registered poses for each load and stop on arrival', () => {
+  for (const female of [false, true]) {
+    const select = female ? getWomanVillagerFrame : getWorkerFrame;
+    const poses = englishWorkerWalkPoses(female);
+    const worker = { type: 'villager', moving: true, state: 'move' };
+    const first = female ? 12 : 29;
+    for (const [load, row] of [[null, female ? 1 : 0], ['wood', female ? 4 : 2], ['gold', female ? 5 : 3]]) {
+      worker.job = load && { resourceType: load, carriedAmount: 10 };
+      for (let i = 0; i <= ENGLISH_WALK_STEPS; i++) {
+        worker.gaitDistance = i * (load ? 24.4 : 29) / ENGLISH_WALK_STEPS;
+        const index = select(worker, false, first);
+        assert.deepEqual(poses[index - first].slice(3), [i % ENGLISH_WALK_STEPS, 'walk', row]);
+      }
+    }
+    worker.moving = false;
+    assert.equal(select(worker, false, first), 0);
+    worker.state = 'work';
+    worker.animT = .5;
+    assert.equal(select(worker, false, first), select(worker));
+    worker.orderTarget = { alive: true };
+    worker.moving = true;
+    assert.equal(select(worker, false, first), select(worker));
+  }
 });

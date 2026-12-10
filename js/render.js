@@ -31,7 +31,7 @@ import {
   getProductionFrameSlice,
 } from './gfx/art-assets.js';
 import { canOccupyWall, fortificationCorners, isFortificationType } from './fortifications.js';
-import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
+import { englishWorkerWalkPoses, getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
 import { artilleryPoseFrames, cavalryPoseFrames, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
 import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
@@ -945,6 +945,15 @@ function buildNationSprites(nationKey, side = 0) {
     combatPainter: (g, pose) => paintFallbackWomanCannon(g, nat, pose, side),
   };
 
+  const englishWalk = nationKey === 'england' && getProductionArt('englishVillagerWalk');
+  if (englishWalk) {
+    for (const def of [workerDef, womanWorkerDef]) {
+      def.englishWalkStart = def.frames.length;
+      def.walkProduction = { key: 'englishVillagerWalk', image: englishWalk };
+      def.frames.push(...englishWorkerWalkPoses(def === womanWorkerDef));
+    }
+  }
+
   const proceduralDefs = {
     villager: workerDef,
     woman_villager: womanWorkerDef,
@@ -1112,6 +1121,7 @@ function buildNationSprites(nationKey, side = 0) {
     out[type] = {
       w: def.w, h: def.h, ax: def.ax, ay: def.ay,
       flightFrameStart: def.flightFrameStart,
+      englishWalkStart: def.englishWalkStart,
       paintedPoses: Boolean(def.production || def.flightProduction),
       getPose(direction, frameIndex) {
         const facing = frames[direction];
@@ -1453,9 +1463,9 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
     frame = sp.flightFrameStart + (clothPose >= 0 && Math.abs(flutter) > 0.4
       ? WITCH_POSE_COUNT + 2 * clothPose + (flutter > 0 ? 1 : 0) : pose);
   } else if (unitType === 'woman_villager') {
-    frame = getWomanVillagerFrame(u, hoverKind === 'attack' && u.selected);
+    frame = getWomanVillagerFrame(u, hoverKind === 'attack' && u.selected, sp.englishWalkStart);
   } else if (u.type === 'villager') {
-    frame = getWorkerFrame(u, hoverKind === 'attack' && u.selected);
+    frame = getWorkerFrame(u, hoverKind === 'attack' && u.selected, sp.englishWalkStart);
   } else {
     frame = getMilitaryFrame(u, worldTime);
   }
@@ -1466,8 +1476,9 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
     ? Math.cos(rotation) * (u.x - u.px) - Math.sin(rotation) * (u.y - u.py) : 0;
   const fallbackFacing = (Math.abs(motionX) > 0.03
     ? Math.sign(motionX) : (facingValue >= 0) !== rearView ? 1 : -1);
+  const englishWalk = frame >= sp.englishWalkStart;
   const regiment = unitType === 'musk' || unitType === 'pike' || unitType === 'cav';
-  const visualFacing = flightDirection?.facing ?? (regiment || unitType === 'starwars_skiff_rider'
+  const visualFacing = flightDirection?.facing ?? (englishWalk || regiment || unitType === 'starwars_skiff_rider'
     ? regimentViewFacing(u, rotation, fallbackFacing, !u.moving && frame !== MILITARY_FRAME.READY) : fallbackFacing);
   const dir = visualFacing > 0 ? 0 : 1;
   context.save();
@@ -1493,8 +1504,13 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
     return;
   }
   const pose = sp.getPose(dir, frame);
-  drawAnimatedCharacterFrame(context, outline || u.wallElevation > 0 ? pose : infantryFrameOnGround(pose), sp,
-    witchVisual?.motion || getCharacterMotion(u, visualFacing), outline);
+  if (englishWalk) {
+    // Weight transfer is already painted in. Keep the supporting sole and its marker grounded.
+    drawPoseImage(context, pose, pose.worldLeft, pose.worldTop, pose.width / SCALE, pose.height / SCALE, outline);
+  } else {
+    drawAnimatedCharacterFrame(context, outline || u.wallElevation > 0 ? pose : infantryFrameOnGround(pose), sp,
+      witchVisual?.motion || getCharacterMotion(u, visualFacing), outline);
+  }
   if (!outline) {
     drawThrowingTorch(u, 0, 0, visualFacing);
     drawStarWarsEnergyBlade(u, visualFacing);

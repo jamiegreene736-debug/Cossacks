@@ -1,5 +1,21 @@
 import { CHARACTER_WALK_FRAME_COUNT, getCharacterWalkFrame } from './character-animation.js';
 
+export const ENGLISH_WALK_STEPS = 12;
+
+// Each worker has an ordinary, firewood and sack cycle on the shared sheet.
+export function englishWorkerWalkPoses(female) {
+  const rows = female ? [1, 4, 5] : [0, 2, 3];
+  return rows.flatMap(row => Array.from({ length: ENGLISH_WALK_STEPS }, (_, step) =>
+    ['idle', 0, null, step, 'walk', row]));
+}
+
+function englishWorkerWalkFrame(worker, first) {
+  const carrying = Number(worker.job?.carriedAmount) > 0;
+  const cycle = carrying ? (worker.job.resourceType === 'wood' ? 1 : 2) : 0;
+  const stride = carrying ? 24.4 : 29;
+  return first + cycle * ENGLISH_WALK_STEPS + getCharacterWalkFrame(worker, ENGLISH_WALK_STEPS, stride);
+}
+
 export const WORKER_WALK_FRAME_COUNT = CHARACTER_WALK_FRAME_COUNT;
 
 const WORK_FRAMES = Object.freeze({
@@ -51,7 +67,7 @@ export function resolveWorkerAction(job, target) {
   return RESOURCE_ACTIONS[target.resourceType] || null;
 }
 
-export function getWorkerFrame(worker, combatReady = false) {
+export function getWorkerFrame(worker, combatReady = false, englishWalkStart) {
   if (worker.fireT > 0) return COMBAT_FRAMES.fire;
   if (worker.orderTarget) {
     if (worker.moving) return COMBAT_FRAMES.advance;
@@ -66,6 +82,7 @@ export function getWorkerFrame(worker, combatReady = false) {
     const strikePhase = ((worker.animT * 2) | 0) & 1;
     return WORK_FRAMES[action] + strikePhase;
   }
+  if (worker.moving && englishWalkStart !== undefined) return englishWorkerWalkFrame(worker, englishWalkStart);
   if (worker.moving && (Number(worker.job?.carriedAmount) || 0) > 0) {
     const first = worker.job?.resourceType === 'wood'
       ? CARRY_FRAMES.woodFirst : CARRY_FRAMES.resourceFirst;
@@ -75,7 +92,7 @@ export function getWorkerFrame(worker, combatReady = false) {
   return 0;
 }
 
-export function getWomanVillagerFrame(worker, combatReady = false) {
+export function getWomanVillagerFrame(worker, combatReady = false, englishWalkStart) {
   if (worker.fireT > 0) return WOMAN_WORKER_FRAMES.fire;
   if (worker.orderTarget) {
     if (worker.moving) return WOMAN_WORKER_FRAMES.deploy;
@@ -88,6 +105,7 @@ export function getWomanVillagerFrame(worker, combatReady = false) {
       ? WOMAN_WORKER_FRAMES.work : WOMAN_WORKER_FRAMES.idle;
   }
   if (worker.moving) {
+    if (englishWalkStart !== undefined) return englishWorkerWalkFrame(worker, englishWalkStart);
     return WOMAN_WORKER_FRAMES.walkFirst + getCharacterWalkFrame(worker);
   }
   return WOMAN_WORKER_FRAMES.idle;

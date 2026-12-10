@@ -249,6 +249,7 @@ const ART_URLS = Object.freeze({
   fieldCrops: new URL('../../assets/terrain/field-crops.webp', import.meta.url).href,
   fieldFurrows: new URL('../../assets/terrain/field-furrows.webp', import.meta.url).href,
   countryStubble: new URL('../../assets/terrain/country-stubble.jpg', import.meta.url).href,
+  englishVillagerWalk: new URL('../../assets/units/english-villager-walk.webp', import.meta.url).href,
   englishVillager: new URL('../../assets/units/english-villager.webp', import.meta.url).href,
   ottomanVillager: new URL('../../assets/units/ottoman-villager.webp', import.meta.url).href,
   englishVillagerCarry: new URL('../../assets/units/english-villager-carry.webp', import.meta.url).href,
