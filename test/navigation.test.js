@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 
 import { BUILDING_TYPES } from '../js/config.js';
 import { createBuilding, validatePlacement } from '../js/economy.js';
+import { issuePrimaryUnitCommand } from '../js/input.js';
 import { applyAttackOrder } from '../js/formations.js';
+import { GATE_PASSAGE_HALF_WIDTH } from '../js/fortification-dimensions.js';
 import { pointInsideFortification, resolveUnitFortificationCollision, toggleGate } from '../js/fortifications.js';
 import {
   assignVillagerPath, findUnitPath, findVillagerPath, segmentBlocksGround,
@@ -270,3 +272,49 @@ test('an enclosed destination becomes reachable when its barrier is removed', ()
   world.time += 1 / 30;
   assert.deepEqual(route().at(-1), goal);
 });
+
+// The gate center falls between grid columns. A cannon fits the opening but a
+// formation has to funnel through it and then fan back out on the far side.
+for (const [name, angle, direction, open] of [
+  ['forward through an open gate', 0, 1, true],
+  ['back through a rotated open gate', 0.48, -1, true],
+  ['around a wall with a closed gate', 0, 1, false],
+]) {
+  test(`a battery of 18 cannons moves ${name}`, () => {
+    const world = navigationWorld();
+    world.units = [];
+    world.buildings = [];
+    world.checkT = Infinity;
+    const ax = Math.cos(angle), ay = Math.sin(angle);
+    const gate = createBuilding(0, 'gate', 1504, 1600, true, { orientation: angle, gateOpen: open });
+    world.buildings.push(gate);
+    const point = (along, across) => [
+      gate.x + ax * along - ay * across, gate.y + ay * along + ax * across,
+    ];
+    const across = unit => (unit.y - gate.y) * ax - (unit.x - gate.x) * ay;
+    for (let i = 0; i < 4; i++) {
+      const offset = gate.w / 2 + BUILDING_TYPES.wall.w * (i + 0.5);
+      for (const sign of [-1, 1]) {
+        world.buildings.push(createBuilding(0, 'wall', ...point(sign * offset, 0), true, { orientation: angle }));
+      }
+    }
+    const guns = Array.from({ length: 18 }, (_, i) => spawnUnit(world, 0, 'gun',
+      ...point(-105 + (i % 6) * 24, direction * (-45 - 24 * Math.floor(i / 6)))));
+    assert.ok(issuePrimaryUnitCommand(world, guns, ...point(0, direction * 220), 'line'));
+    const crossed = new Set();
+    for (let tick = 0; tick < 2400; tick++) {
+      step(world, 1 / 30);
+      for (const gun of guns) {
+        if (Math.abs(across(gun)) > 1 || crossed.has(gun.id)) continue;
+        const along = Math.abs((gun.x - gate.x) * ax + (gun.y - gate.y) * ay);
+        if (open) assert.ok(along + gun.radius < GATE_PASSAGE_HALF_WIDTH, 'the entire cannon clears the arch');
+        else assert.ok(along > gate.w / 2 + 4 * BUILDING_TYPES.wall.w, 'the cannon rounds the wall end');
+        crossed.add(gun.id);
+      }
+      if (guns.every(gun => direction * across(gun) > 140 && gun.state === 'idle')) break;
+    }
+    assert.equal(crossed.size, guns.length);
+    assert.ok(guns.every(gun => direction * across(gun) > 140));
+    assert.ok(guns.every(gun => gun.state === 'idle'));
+  });
+}

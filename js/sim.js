@@ -24,7 +24,7 @@ import {
   isGatePassable, isWallSegmentType, updateWallAssignment,
 } from './fortifications.js';
 import {
-  NAV_CELL, assignUnitPath, clearUnitPath, nearbyGroundBuildings, pointBlocksGround, segmentBlocksGround,
+  NAV_CELL, assignUnitPath, clearUnitPath, findUnitPath, nearbyGroundBuildings, pointBlocksGround, segmentBlocksGround,
 } from './navigation.js';
 import {
   distanceToStructure, nearestPointOutsideStructure, resolveUnitStructureCollision,
@@ -152,6 +152,30 @@ function makeUnit(side, nationKey, type, x, y, team = null) {
   };
   initializeWitchFlight(unit);
   return unit;
+}
+
+function routeAroundParkedAllies(world, unit) {
+  // Parked ranks are circular obstacles just like deposits. Use a temporary
+  // snapshot for this crew, keeping moving units out of the shared terrain grid.
+  const obstacles = [];
+  world.sepGrid.forEach(unit.x, unit.y, 240, index => {
+    const ally = world.active[index];
+    if (!ally.alive || ally.side !== unit.side || ally.state !== 'idle' || ally.moving
+      || ally.wallMount || ally.wallAscent || ally.wallTravel) return;
+    obstacles.push({ id: ally.id, x: ally.x, y: ally.y, radius: ally.radius, alive: true, amount: 1 });
+  });
+  const localWorld = {
+    time: world.time, sides: world.sides, buildings: world.buildings, resources: world.resources.concat(obstacles),
+    navigationVersion: world.navigationVersion,
+  };
+  const path = findUnitPath(localWorld, unit.x, unit.y, unit.orderX, unit.orderY, unit.radius + 2, 256);
+  const end = path.at(-1);
+  if (!end || Math.hypot(end.x - unit.orderX, end.y - unit.orderY) > 5) return;
+  unit.navigationPath = path;
+  unit.navigationIndex = 0;
+  unit.navigationGoalX = unit.orderX;
+  unit.navigationGoalY = unit.orderY;
+  unit.navigationVersion = world.navigationVersion || 0;
 }
 
 function setMovementFacing(unit, directionX, dt) {
@@ -1090,6 +1114,7 @@ export function step(world, dt) {
   for (let i = 0; i < active.length; i++) {
     const u = active[i];
     if (!u.alive || !u.moving || u.wallAscent || u.wallTravel || u.wallMount) continue;
+    let touchesParkedAlly = false;
     world.sepGrid.forEach(u.x, u.y, 20, (j) => {
       const v = active[j];
       if (v === u || !v.alive || v.wallAscent || v.wallTravel || v.wallMount) return;
@@ -1100,6 +1125,16 @@ export function step(world, dt) {
       const minD = (u.radius + v.radius) * (mixedFlightLayer ? 0.68 : 1);
       const d2 = dx * dx + dy * dy;
       if (d2 < minD * minD) {
+        if (v.side === u.side && v.state === 'idle' && !v.moving) touchesParkedAlly = true;
+        // A following crew yields space at the arch. Pushing the leader back
+        // toward the entrance can lock the whole column against a tower.
+        const lane = u.navigationPath?.[u.navigationIndex]?.lane;
+        const other = v.navigationPath?.[v.navigationIndex]?.lane;
+        if (lane && other && lane.gateId === other.gateId && v.moving
+          && lane.dx * other.dx + lane.dy * other.dy > 0) {
+          const lead = dx * lane.dx + dy * lane.dy;
+          if (lead > 0 || (lead === 0 && u.id < v.id)) return;
+        }
         if (d2 > 0.0001) {
           const dd = Math.sqrt(d2);
           const push = (minD - dd) * 0.5;
@@ -1122,6 +1157,13 @@ export function step(world, dt) {
     resolveUnitFortificationCollision(u, blockingFortifications, world.time, world);
     resolveUnitStructureCollision(u, nearbyGroundBuildings(world, u));
     clampPos(u);
+    if (touchesParkedAlly && (u.type === 'gun' || u.type === 'starwars_pulse_cannon')
+      && u.state === 'move' && world.time >= (u.formationRetryAt || 0)
+      && Math.hypot(u.x - u.px, u.y - u.py) < u.speed * dt * 0.2
+      && Math.hypot(u.x - u.orderX, u.y - u.orderY) < 240) {
+      u.formationRetryAt = world.time + 2;
+      routeAroundParkedAllies(world, u);
+    }
   }
 
   // Projectiles

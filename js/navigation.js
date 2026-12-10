@@ -12,6 +12,7 @@ export const NAV_CELL = 32;
 const COLS = Math.ceil(WORLD.w / NAV_CELL);
 const ROWS = Math.ceil(WORLD.h / NAV_CELL);
 const NODE_COUNT = COLS * ROWS;
+const EMPTY_LINKS = Object.freeze([]);
 const SQRT2 = Math.SQRT2;
 const DIRECTIONS = Object.freeze([
   [1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
@@ -212,11 +213,13 @@ function heuristic(index, goal) {
   return Math.max(dx, dy) + (SQRT2 - 1) * Math.min(dx, dy);
 }
 
-function reconstruct(cameFrom, goal) {
+function reconstruct(cameFrom, goal, crossedGates) {
   const path = [];
   let current = goal;
   while (current >= 0) {
     path.push(worldPoint(current));
+    const crossing = crossedGates.get(current);
+    if (crossing) path.push(crossing[1], crossing[0]);
     current = cameFrom[current];
   }
   path.reverse();
@@ -234,12 +237,12 @@ function smoothPath(world, start, gridPath, goal, clearance) {
       world, anchor.x, anchor.y, candidates[index].x, candidates[index].y, clearance,
     )) return [];
     let furthest = index;
-    while (furthest + 1 < candidates.length
+    while (!candidates[furthest].lane && furthest + 1 < candidates.length
       && !segmentBlocksGround(
         world, anchor.x, anchor.y, candidates[furthest + 1].x, candidates[furthest + 1].y, clearance,
       )) furthest++;
     const waypoint = candidates[furthest];
-    result.push({ x: waypoint.x, y: waypoint.y });
+    result.push(waypoint);
     anchor = waypoint;
     index = furthest + 1;
   }
@@ -289,7 +292,8 @@ function occupancyGrid(world, clearance) {
     const radius = r.radius + clearance;
     mark(r.x, r.y, radius, radius, (x, y) => Math.hypot(x - r.x, y - r.y) <= radius);
   }
-  const grid = { blocked, edges: new Uint8Array(NODE_COUNT * 4) };
+  const links = gateGridLinks(world, cache.shapes, clearance);
+  const grid = { blocked, edges: new Uint8Array(NODE_COUNT * 4), links };
   cache.grids.set(clearance, grid);
   return grid;
 }
@@ -297,10 +301,11 @@ function occupancyGrid(world, clearance) {
 // Once a forward search has ranged well beyond its start, cheaply check whether
 // the goal is inside a tiny enclosed courtyard. Ignoring edge obstructions makes
 // this a conservative check: a legal diagonal always has both cardinal sides free.
-function goalPocketDisconnected(goal, start, blocked) {
+function goalPocketDisconnected(goal, start, blocked, links) {
   const queue = [goal], seen = new Set(queue);
   for (let i = 0; i < queue.length; i++) {
     const cell = queue[i], cx = nodeX(cell), cy = nodeY(cell);
+    if (links.has(cell)) return false;
     for (let j = 0; j < 4; j++) {
       const [dx, dy] = DIRECTIONS[j], nx = cx + dx, ny = cy + dy;
       if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) continue;
@@ -315,7 +320,50 @@ function goalPocketDisconnected(goal, start, blocked) {
   return true;
 }
 
-export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7) {
+function gateApproachDistances(world, gate, nx, ny, clearance) {
+  let front = gate.h / 2, back = gate.h / 2;
+  for (const drum of gateGroundDrums(gate, world)) {
+    const across = (drum.x - gate.x) * nx + (drum.y - gate.y) * ny;
+    front = Math.max(front, across + drum.radius);
+    back = Math.max(back, -across + drum.radius);
+  }
+  return { front: front + clearance + 8, back: back + clearance + 8 };
+}
+
+// Preserve the direction of travel on both legs so following units yield to
+// the leader even when several formation slots converge on the same arch.
+function gateWaypoints(gate, entry, exit) {
+  const lane = { gateId: gate.id, dx: exit.x - entry.x, dy: exit.y - entry.y };
+  return [{ ...entry, lane }, { ...exit, lane }];
+}
+
+// A cannon has only a few units of lateral clearance inside the arch. Connect
+// the actual mouths to the grid so a route can turn around a building first.
+function gateGridLinks(world, gates, clearance) {
+  const links = new Map();
+  for (const gate of gates) {
+    if (!isGatePassable(gate, world.time)) continue;
+    const axis = fortificationAxis(gate.orientation);
+    const nx = -axis.y, ny = axis.x;
+    const { front, back } = gateApproachDistances(world, gate, nx, ny, clearance);
+    const a = { x: gate.x + nx * front, y: gate.y + ny * front };
+    const b = { x: gate.x - nx * back, y: gate.y - ny * back };
+    if (segmentBlocksGround(world, a.x, a.y, b.x, b.y, clearance)) continue;
+    const ai = nearestNavigableNode(world, a.x, a.y, clearance);
+    const bi = nearestNavigableNode(world, b.x, b.y, clearance);
+    if (ai < 0 || bi < 0 || ai === bi) continue;
+    const pa = worldPoint(ai), pb = worldPoint(bi);
+    const cost = (Math.hypot(pa.x - a.x, pa.y - a.y) + Math.hypot(a.x - b.x, a.y - b.y)
+      + Math.hypot(b.x - pb.x, b.y - pb.y)) / NAV_CELL;
+    for (const [from, to, entry, exit] of [[ai, bi, a, b], [bi, ai, b, a]]) {
+      if (!links.has(from)) links.set(from, []);
+      links.get(from).push({ to, cost, waypoints: gateWaypoints(gate, entry, exit) });
+    }
+  }
+  return links;
+}
+
+export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7, maxExpanded = NODE_COUNT) {
   const start = { x: startX, y: startY };
   let goal = { x: goalX, y: goalY };
   if (!pointBlocksGround(world, goalX, goalY, clearance)
@@ -330,13 +378,7 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
     const nx = -axis.y, ny = axis.x;
     const side = Math.sign((startX - gate.x) * nx + (startY - gate.y) * ny);
     if (!side || side * ((goalX - gate.x) * nx + (goalY - gate.y) * ny) >= 0) continue;
-    let front = gate.h / 2, back = gate.h / 2;
-    for (const drum of gateGroundDrums(gate, world)) {
-      const across = (drum.x - gate.x) * nx + (drum.y - gate.y) * ny;
-      front = Math.max(front, across + drum.radius);
-      back = Math.max(back, -across + drum.radius);
-    }
-    front += clearance + 8; back += clearance + 8;
+    const { front, back } = gateApproachDistances(world, gate, nx, ny, clearance);
     const approachPoint = (point, direction) => {
       const offset = direction > 0 ? front : back;
       // An oblique approach may need to round the near drum before turning
@@ -353,7 +395,7 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
     const length = Math.hypot(startX - entry.x, startY - entry.y) + Math.hypot(entry.x - exit.x, entry.y - exit.y)
       + Math.hypot(goalX - exit.x, goalY - exit.y);
     if (length >= bestLength || segmentBlocksGround(world, entry.x, entry.y, exit.x, exit.y, clearance)) continue;
-    gateRoute = [entry, exit, goal];
+    gateRoute = [...gateWaypoints(gate, entry, exit), goal];
     bestLength = length;
   }
   if (gateRoute) return gateRoute;
@@ -366,7 +408,8 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
   const cameFrom = new Int32Array(NODE_COUNT);
   const scores = new Float64Array(NODE_COUNT);
   const closed = new Uint8Array(NODE_COUNT);
-  const { blocked, edges } = occupancyGrid(world, clearance);
+  const { blocked, edges, links } = occupancyGrid(world, clearance);
+  const crossedGates = new Map();
   cameFrom.fill(-1);
   scores.fill(Infinity);
   scores[startNode] = 0;
@@ -387,7 +430,7 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
     const current = entry.node;
     if (closed[current]) continue;
     if (current === goalNode) {
-      const gridPath = reconstruct(cameFrom, goalNode);
+      const gridPath = reconstruct(cameFrom, goalNode, crossedGates);
       if (pointBlocksGround(world, startX, startY, clearance)) {
         const escape = gridPath.shift();
         const rest = smoothPath(world, escape, gridPath, goal, clearance);
@@ -395,8 +438,17 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
       }
       return smoothPath(world, start, gridPath, goal, clearance);
     }
-    if (++expanded === 128 && goalPocketDisconnected(goalNode, startNode, blocked)) return [];
+    if (++expanded > maxExpanded) return [];
+    if (expanded === 128 && goalPocketDisconnected(goalNode, startNode, blocked, links)) return [];
     closed[current] = 1;
+    for (const link of links.get(current) || EMPTY_LINKS) {
+      const score = scores[current] + link.cost;
+      if (closed[link.to] || score >= scores[link.to]) continue;
+      scores[link.to] = score;
+      cameFrom[link.to] = current;
+      crossedGates.set(link.to, link.waypoints);
+      open.push(link.to, score + heuristic(link.to, goalNode));
+    }
     const cx = nodeX(current);
     const cy = nodeY(current);
     for (const [dx, dy, cost] of DIRECTIONS) {
@@ -418,6 +470,7 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7)
       if (edges[edge] === 2) continue;
       const tentative = scores[current] + cost;
       if (tentative + 1e-8 >= scores[neighbor]) continue;
+      crossedGates.delete(neighbor);
       cameFrom[neighbor] = current;
       scores[neighbor] = tentative;
       open.push(neighbor, tentative + heuristic(neighbor, goalNode));
