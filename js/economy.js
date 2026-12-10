@@ -6,7 +6,7 @@ import {
   STARTING_RESOURCES, CHEESE_BATCH, GATHER_RATES, MAX_POPULATION, canNationBuildBuilding,
   defaultStartPositionForSide,
 } from './config.js';
-import { englishCastleCourtRadius } from './gfx/buildings.js';
+import { castleCourtRadius } from './gfx/buildings.js';
 import { getResourceVisualProfile } from './resource-visuals.js';
 import { countryParkVariant } from './countries.js';
 import { productionFront, rallyRecruit } from './production-rally.js';
@@ -253,7 +253,7 @@ function clearsCastleCourt(court, x, y, node) {
 export function clearSettlementDeposits(world, { castleConflictsOnly = false } = {}) {
   const buildings = world.buildings.filter(b => b.alive);
   const courts = buildings.filter(b => b.type === 'castle').map(b => ({
-    x: b.x, y: b.y, radius: englishCastleCourtRadius(b, world.sides),
+    x: b.x, y: b.y, radius: castleCourtRadius(b, world.sides),
   })).filter(court => court.radius > 0);
   if (castleConflictsOnly && !courts.length) return;
   // Keep the mill's field entrances clear when natural deposits are seeded.
@@ -606,7 +606,7 @@ export function validatePlacement(world, side, type, x, y, options = {}, fittedW
       return reject('Too close to another building.');
     }
   }
-  const courtRadius = englishCastleCourtRadius(candidate, world.sides);
+  const courtRadius = castleCourtRadius(candidate, world.sides);
   const court = { x: candidate.x, y: candidate.y, radius: courtRadius };
   for (const r of world.resources) {
     if (!r.alive || r.amount <= 0) continue;
@@ -2229,6 +2229,8 @@ export function findEntityAt(world, x, y, sideFilter = null) {
     const visualScale = def?.visualScale || 1;
     const contains = isFortificationType(building.type) || def?.wallAttachment
       ? pointInsideFortification(building, x, y, 8 + def.w * (visualScale - 1))
+      : building.type === 'castle' && (building.nation || world.sides?.[building.side]?.nation) === 'ottoman'
+      ? distance <= structureObstacleFrame(building).halfLength
       : distance <= Math.max(building.radius * visualScale, def.w * visualScale * 0.75);
     if (contains && distance < bestDistance + 20) {
       best = building; bestDistance = distance;

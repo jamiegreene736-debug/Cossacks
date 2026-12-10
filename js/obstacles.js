@@ -7,7 +7,7 @@ import {
   fortificationFrame, isFortificationType, isGatePassable,
 } from './fortifications.js';
 import { STATION_YARD, TRACK_BED_WIDTH, TRACK_LENGTH } from './railway-geometry.js';
-import { englishCastleCourtRadius, getBuildingPresentation, getHogwartsBuildingGroundProfile } from './gfx/buildings.js';
+import { castleCourtRadius, getBuildingPresentation, getHogwartsBuildingGroundProfile } from './gfx/buildings.js';
 
 const COLLISION_EPSILON = 0.05;
 
@@ -195,7 +195,7 @@ function placementFrame(building, padding = 0, besideRailway = false) {
     // The castle facade faces the camera. Its wide side can face the track
     // at any map bearing, including after the player rotates the view.
     const profile = building.nation === 'hogwarts' && getHogwartsBuildingGroundProfile(building);
-    const courtRadius = profile ? profile.width / 2 + 11 : englishCastleCourtRadius(building);
+    const courtRadius = profile ? profile.width / 2 + 11 : castleCourtRadius(building);
     const radius = Math.max(frame.halfLength, courtRadius + padding);
     return { ...frame, radius, halfLength: radius, halfThickness: radius };
   }
