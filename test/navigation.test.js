@@ -301,6 +301,7 @@ for (const [name, angle, direction, open] of [
     const guns = Array.from({ length: 18 }, (_, i) => spawnUnit(world, 0, 'gun',
       ...point(-105 + (i % 6) * 24, direction * (-45 - 24 * Math.floor(i / 6)))));
     assert.ok(issuePrimaryUnitCommand(world, guns, ...point(0, direction * 220), 'line'));
+    const slots = guns.map(gun => ({ x: gun.orderX, y: gun.orderY }));
     const crossed = new Set();
     for (let tick = 0; tick < 2400; tick++) {
       step(world, 1 / 30);
@@ -315,6 +316,9 @@ for (const [name, angle, direction, open] of [
     }
     assert.equal(crossed.size, guns.length);
     assert.ok(guns.every(gun => direction * across(gun) > 140));
-    assert.ok(guns.every(gun => gun.state === 'idle'));
+    for (const [index, gun] of guns.entries()) {
+      assert.equal(gun.state, 'idle');
+      assert.ok(Math.hypot(gun.x - slots[index].x, gun.y - slots[index].y) < 6);
+    }
   });
 }
