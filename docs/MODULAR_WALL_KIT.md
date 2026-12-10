@@ -73,7 +73,7 @@ The Canvas renderer projects stone materials onto the curtain faces and inclined
 
 | Game asset | Surface | Source |
 | --- | --- | --- |
-| `curtain-fieldstone.webp` | English curtain and gate piers | Original generated limestone artwork |
+| `curtain-limestone.webp` | English curtain and gate piers | Coursed limestone sampled from the gate watchtower façade |
 | `curtain-ashlar.webp` | Ottoman curtain and gate piers | [Castle Wall Variation](https://polyhaven.com/a/castle_wall_varriation) |
 | `rampart-flagstones.webp` | Wall walk, coping and stair treads | [Stone Floor](https://polyhaven.com/a/stone_floor) |
 | `gatehouse-watchtower.webp` | Octagonal gatehouse towers | Original artwork with the village center’s service-door detail |
