@@ -1,19 +1,14 @@
 import { BUILDING_TYPES, WORLD } from './config.js';
+import { STATION_TRACK_OFFSETS, TRACK_LENGTH } from './railway-geometry.js';
+import { structuresOverlap } from './obstacles.js';
 
 export const STATION_CONSTRUCTOR_TYPE = 'hogwarts_station_constructor';
 export const STATION_TYPE = 'hogwarts_station';
 export const TRACK_TYPE = 'hogwarts_track';
 
-export const TRACK_LENGTH = 96;
+export { TRACK_LENGTH };
 export const TRACK_SNAP_DISTANCE = 34;
 export const TRAIN_SPEED = 46;
-
-const STATION_TRACK_OFFSETS = Object.freeze([
-  Object.freeze({ x: -120, y: 44 }),
-  Object.freeze({ x: -24, y: 44 }),
-  Object.freeze({ x: 72, y: 44 }),
-  Object.freeze({ x: 168, y: 44 }),
-]);
 
 // Buffers and bogie pivots are measured from each model's footprint anchor.
 export const ROLLING_STOCK = Object.freeze({
@@ -127,6 +122,10 @@ function buildingFootprintClear(world, side, candidate) {
       )).length;
       if (shared === 2) return false;
       if (shared === 1) continue;
+    }
+    if (building.type !== TRACK_TYPE) {
+      if (structuresOverlap(candidate, building, 14)) return false;
+      continue;
     }
     const combined = (def.radius || 0) + (building.radius || 0);
     if (Math.hypot(candidate.x - building.x, candidate.y - building.y) < combined * 0.54) return false;

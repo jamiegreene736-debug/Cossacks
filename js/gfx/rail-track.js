@@ -1,7 +1,6 @@
-import { TRACK_LENGTH } from '../railways.js';
+import { TRACK_LENGTH, TRACK_BED_WIDTH as BED_WIDTH } from '../railway-geometry.js';
 
 const stamps = new Map();
-const BED_WIDTH = 38;
 const SCALE = 3;
 
 function bakeTrack(variant) {

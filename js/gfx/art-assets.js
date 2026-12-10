@@ -172,7 +172,7 @@ const ART_URLS = Object.freeze({
   dairyCattle: new URL('../../assets/units/dairy-cattle.webp', import.meta.url).href,
   englishDairyBarn: new URL('../../assets/buildings/english-dairy-yard.webp', import.meta.url).href,
   englishMarketplace: new URL('../../assets/buildings/english-marketplace.webp', import.meta.url).href,
-  englishBarracks: new URL('../../assets/buildings/english-barracks.webp', import.meta.url).href,
+  englishBarracks: new URL('../../assets/buildings/english-barracks.webp?v=regimental-hall', import.meta.url).href,
   englishStable: new URL('../../assets/buildings/english-stable.webp?v=royal-mews', import.meta.url).href,
   englishFoundry: new URL('../../assets/buildings/english-foundry.webp', import.meta.url).href,
   englishTower: new URL('../../assets/buildings/english-tower.webp', import.meta.url).href,
@@ -227,10 +227,10 @@ const ART_URLS = Object.freeze({
   englishConstruction: new URL('../../assets/buildings/english-construction.webp', import.meta.url).href,
   englishFortifications: new URL('../../assets/buildings/english-fortifications.webp', import.meta.url).href,
   fortificationMasonry: new URL('../../assets/buildings/fortification-masonry.webp', import.meta.url).href,
-  englishFortificationMasonry: new URL('../../assets/buildings/curtain-fieldstone.webp', import.meta.url).href,
+  englishFortificationMasonry: new URL('../../assets/buildings/curtain-limestone.webp', import.meta.url).href,
   ottomanFortificationMasonry: new URL('../../assets/buildings/curtain-ashlar.webp', import.meta.url).href,
   fortificationWalkway: new URL('../../assets/buildings/rampart-flagstones.webp', import.meta.url).href,
-  gatehouseDrumTower: new URL('../../assets/buildings/gatehouse-drum-tower.webp', import.meta.url).href,
+  gatehouseWatchtower: new URL('../../assets/buildings/gatehouse-watchtower.webp', import.meta.url).href,
   englishGateClosed: new URL('../../assets/buildings/english-gate-closed.png', import.meta.url).href,
   englishFortificationConstruction: new URL('../../assets/buildings/english-fortification-construction.webp', import.meta.url).href,
   ottomanConstruction: new URL('../../assets/buildings/ottoman-construction.webp', import.meta.url).href,
@@ -329,6 +329,7 @@ function completeTreeCrowns(image) {
 }
 
 const ART_BACKUP_URLS = Object.freeze({
+  englishBarracks: new URL('../../assets/buildings/english-barracks-small.png', import.meta.url).href,
   englishStable: new URL('../../assets/buildings/english-cavalry-stable-small.png', import.meta.url).href,
 });
 

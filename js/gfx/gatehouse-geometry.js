@@ -15,14 +15,18 @@ export function gateGrilleBottom(open) {
   return 0.65 + Math.min(1, open / 0.76) * (GATE_ARCH.spring + GATE_ARCH.rise + 0.6);
 }
 
-// The gatehouse art and its ground shadows use the same drum centres, roof
-// pitch and extra wall storey. Distances are game-world units.
+// Offsets above the gallery sill, on the exterior parapet.
+export const GATE_GALLERY = Object.freeze({
+  outset: 5, halfLength: 32, halfDepth: 7.4, ridgeHalfLength: 21.5, eave: 14.6, ridge: 24,
+});
+
+// Use one uniform scale from the cropped sprite so the stone courses, watch
+// windows and slate all keep their proportions on narrower replacement gates.
 export function gatehouseDrums(halfLength, depth, interiorSide) {
   return gateDrumFootprints(halfLength, depth, interiorSide).map(({ along, across, radius }) => {
-    const width = radius * 2;
-    const naturalHeight = width * 700 / 373;
-    const extraHeight = 23, eaves = 0.377, plinth = 0.80;
-    return { along, across, width, naturalHeight, extraHeight, height: naturalHeight + extraHeight,
-      footOffset: width * 0.14, roofHeight: naturalHeight * eaves, eaves, plinth };
+    // The corbelled watch chamber projects above the three-quarter-width plinth.
+    const width = radius * 2 / 0.75;
+    const height = width * 1022 / 435;
+    return { along, across, width, height, footOffset: radius * 0.24, roofHeight: height * 0.35, baseRadius: radius };
   });
 }

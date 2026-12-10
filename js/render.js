@@ -41,6 +41,7 @@ import { drawRailwayEntity } from './gfx/railways.js';
 import { drawStationGround } from './gfx/station-ground.js';
 import { drawGateThreshold } from './gfx/gatehouse-ground.js';
 import { drawMillTrack } from './gfx/mill-tracks.js';
+import { BuildingOutlines } from './gfx/occlusion-outlines.js';
 import { drawTrainGround, drawTrainVehicle } from './gfx/train.js';
 import {
   getVisibleSettlementLanterns, drawSettlementLantern, drawSettlementPaths, resetSettlementPathCache, settlementGroundRevision,
@@ -112,6 +113,7 @@ const livingMills = new Map();
 const sceneItems = [];
 const scenePool = [];
 const visibleSupports = new Map();
+const buildingOutlines = new BuildingOutlines();
 const raisedSelection = [null];
 let victoryRainbowKey = '';
 let victoryRainbowStartedAt = 0;
@@ -1091,7 +1093,12 @@ function buildNationSprites(nationKey, side = 0) {
 const sortBuf = [];
 const groundSelection = [];
 
-function drawAnimatedCharacterFrame(context, image, sprite, motion) {
+function drawPoseImage(context, image, x, y, w, h, outline) {
+  if (outline) buildingOutlines.sprite(context, image, x, y, w, h);
+  else context.drawImage(image, x, y, w, h);
+}
+
+function drawAnimatedCharacterFrame(context, image, sprite, motion, outline = false) {
   const left = -sprite.ax;
   const top = -sprite.ay;
   context.save();
@@ -1102,8 +1109,8 @@ function drawAnimatedCharacterFrame(context, image, sprite, motion) {
   // An authored pose already contains the complete articulated figure.
   // Slicing it at the neck also slices bayonets, pikes and raised tools.
   if (sprite.paintedPoses || !motion.articulateHead) {
-    context.drawImage(image, image.worldLeft ?? left, image.worldTop ?? top,
-      image.width / SCALE, image.height / SCALE);
+    drawPoseImage(context, image, image.worldLeft ?? left, image.worldTop ?? top,
+      image.width / SCALE, image.height / SCALE, outline);
     context.restore();
     return;
   }
@@ -1113,7 +1120,7 @@ function drawAnimatedCharacterFrame(context, image, sprite, motion) {
   context.beginPath();
   context.rect(left - 2, neckY - 1, sprite.w + 4, sprite.h - (neckY - top) + 3);
   context.clip();
-  context.drawImage(image, left, top, sprite.w, sprite.h);
+  drawPoseImage(context, image, left, top, sprite.w, sprite.h, outline);
   context.restore();
 
   context.save();
@@ -1123,7 +1130,7 @@ function drawAnimatedCharacterFrame(context, image, sprite, motion) {
   context.translate(motion.headShiftX, neckY + motion.headShiftY);
   context.rotate(motion.headRotation);
   context.translate(0, -neckY);
-  context.drawImage(image, left, top, sprite.w, sprite.h);
+  drawPoseImage(context, image, left, top, sprite.w, sprite.h, outline);
   context.restore();
   context.restore();
 }
@@ -1385,7 +1392,7 @@ function infantryFrameOnGround(pose) {
   return pose.withFooting;
 }
 
-function drawUnit(u, alpha, rotation, hoverKind, worldTime) {
+function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outline = false) {
   const unitType = u.unitType || u.type;
   const sp = sprites[u.side][unitType];
   const elevation = unitElevation(u, alpha);
@@ -1417,29 +1424,36 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime) {
   const visualFacing = flightDirection?.facing ?? (regiment
     ? regimentViewFacing(u, rotation, fallbackFacing, frame === MILITARY_FRAME.ATTACK) : fallbackFacing);
   const dir = visualFacing > 0 ? 0 : 1;
-  ctx.save();
-  ctx.translate(ix, iy);
-  ctx.rotate(-rotation);
-  if (u.wallElevation > 0 && !witchVisual) {
+  context.save();
+  context.translate(ix, iy);
+  context.rotate(-rotation);
+  if (!outline && u.wallElevation > 0 && !witchVisual) {
     // Boot contact stays on the paving throughout the climb and over the gate.
-    ctx.fillStyle = 'rgba(36,31,25,.24)';
-    ctx.beginPath(); ctx.ellipse(0.6, 0.4, 5.3, 1.7, 0, 0, Math.PI * 2); ctx.fill();
+    context.fillStyle = 'rgba(36,31,25,.24)';
+    context.beginPath(); context.ellipse(0.6, 0.4, 5.3, 1.7, 0, 0, Math.PI * 2); context.fill();
   }
-  if (witchVisual) drawWitchFlightAtmospherics(ctx, sp, witchVisual, flightDirection, u.id);
+  if (!outline && witchVisual) drawWitchFlightAtmospherics(context, sp, witchVisual, flightDirection, u.id);
   if (sp.fieldGunSheet) {
     const { image, sourceW, sourceH, sourceRow } = sp.fieldGunSheet;
-    ctx.scale(visualFacing > 0 ? 1 : -1, 1);
-    ctx.drawImage(image, frame * sourceW, sourceRow * sourceH, sourceW, sourceH,
-      -sp.ax, -sp.ay, sp.w, sp.h);
-    ctx.restore();
+    context.scale(visualFacing > 0 ? 1 : -1, 1);
+    if (outline) {
+      buildingOutlines.sprite(context, image, -sp.ax, -sp.ay, sp.w, sp.h,
+        frame * sourceW, sourceRow * sourceH, sourceW, sourceH);
+    } else {
+      context.drawImage(image, frame * sourceW, sourceRow * sourceH, sourceW, sourceH,
+        -sp.ax, -sp.ay, sp.w, sp.h);
+    }
+    context.restore();
     return;
   }
   const pose = sp.getPose(dir, frame);
-  drawAnimatedCharacterFrame(ctx, u.wallElevation > 0 ? pose : infantryFrameOnGround(pose), sp,
-    witchVisual?.motion || getCharacterMotion(u, visualFacing));
-  drawThrowingTorch(u, 0, 0, visualFacing);
-  drawStarWarsEnergyBlade(u, visualFacing);
-  ctx.restore();
+  drawAnimatedCharacterFrame(context, outline || u.wallElevation > 0 ? pose : infantryFrameOnGround(pose), sp,
+    witchVisual?.motion || getCharacterMotion(u, visualFacing), outline);
+  if (!outline) {
+    drawThrowingTorch(u, 0, 0, visualFacing);
+    drawStarWarsEnergyBlade(u, visualFacing);
+  }
+  context.restore();
 }
 
 function paintVillageGround(g, world, decalView, rotation) {
@@ -1639,7 +1653,13 @@ export function draw(
   drawSelection(ctx, groundSelection, alpha);
   sceneItems.sort((a, b) => a.depth - b.depth
     || (a.kind === 'unit') - (b.kind === 'unit') || a.footDepth - b.footDepth || (a.entity.id || 0) - (b.entity.id || 0));
-  for (const { kind, entity, support } of sceneItems) {
+  buildingOutlines.begin(ctx, dpr, (mask, { kind, entity, support }) => {
+    if (kind === 'unit') drawUnit(entity, alpha, rotation, hoverKind, world.time, mask, true);
+    else if (kind === 'trainCar') drawTrainVehicle(mask, entity, support, world.time, rotation, true);
+    else drawPrintedModel(mask, entity, world.time);
+  });
+  for (const item of sceneItems) {
+    const { kind, entity, support } = item;
     switch (kind) {
       case 'unit':
         if (entity.wallElevation && entity.selected) {
@@ -1647,19 +1667,36 @@ export function draw(
           drawSelection(ctx, raisedSelection, alpha);
         }
         drawUnit(entity, alpha, rotation, hoverKind, world.time);
+        {
+          const sprite = sprites[entity.side][entity.unitType || entity.type];
+          buildingOutlines.track(item, entity.px + (entity.x - entity.px) * alpha,
+            entity.py + (entity.y - entity.py) * alpha, unitElevation(entity, alpha),
+            sprite.w + 6, sprite.h + 20, 16);
+        }
         if (support?.type === 'wall_stairs') drawWallStairCover(entity, support, alpha);
         else if (support && isFortificationType(support.type)) drawRampartCover(entity, support, alpha);
         break;
       case 'building':
-        if (RAILWAY_BUILDING_TYPES.has(entity.type)) drawRailwayEntity(ctx, entity, world.time, rotation, true);
-        else drawBuilding(entity, world, entity.type === 'farm' ? livingMills.get(entity.millId) : null);
+        if (RAILWAY_BUILDING_TYPES.has(entity.type)) {
+          const paint = g => drawRailwayEntity(g, entity, world.time, rotation, true);
+          paint(ctx);
+          // The station rotates in plan while the roof stays upright.
+          const reach = entity.type === STATION_TYPE ? 255 : 60;
+          buildingOutlines.cover(ctx, entity.x - reach, entity.y - reach, reach * 2, reach * 2, paint);
+        } else drawBuilding(entity, world, entity.type === 'farm' ? livingMills.get(entity.millId) : null, buildingOutlines);
         break;
       case 'resource': drawResourceNode(entity); break;
       case 'terrainTree': drawTerrainTree(ctx, entity, rotation); break;
       case 'lantern': drawSettlementLantern(ctx, entity, world.time, rotation); break;
       case 'crop': drawFarmForeground(entity, support); break;
-      case 'trainCar': drawTrainVehicle(ctx, entity, support, world.time, rotation); break;
-      case 'model': drawPrintedModel(ctx, entity, world.time); break;
+      case 'trainCar':
+        drawTrainVehicle(ctx, entity, support, world.time, rotation);
+        buildingOutlines.track(item, entity.x, entity.y, 0, 72, 110, 60);
+        break;
+      case 'model':
+        drawPrintedModel(ctx, entity, world.time);
+        buildingOutlines.track(item, entity.x, entity.y, 0, 68, 68, 68);
+        break;
       case 'collapse': drawBuildingCollapse(entity, world.time); break;
     }
   }

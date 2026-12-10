@@ -192,7 +192,7 @@ export function drawTrainGround(ctx, poses, rotation) {
   ctx.restore();
 }
 
-export function drawTrainVehicle(ctx, pose, train, time, rotation) {
+export function drawTrainVehicle(ctx, pose, train, time, rotation, bodyOnly = false) {
   ctx.save();
   ctx.translate(pose.x, pose.y);
   ctx.rotate(-rotation);
@@ -200,10 +200,12 @@ export function drawTrainVehicle(ctx, pose, train, time, rotation) {
   const phase = (Number(train.distanceTravelled) || 0) / 9.4;
   if (pose.role === 'locomotive') {
     const speed = train.paused ? 0 : train.visualSpeed || 0;
-    drawLampLight(ctx, angle, time);
+    if (!bodyOnly) drawLampLight(ctx, angle, time);
     drawSteamLocomotive(ctx, angle, phase, speed, time);
-    drawSteamAtWheels(ctx, angle, phase, speed);
-    drawStackExhaust(ctx, train, pose, time, rotation);
+    if (!bodyOnly) {
+      drawSteamAtWheels(ctx, angle, phase, speed);
+      drawStackExhaust(ctx, train, pose, time, rotation);
+    }
   } else {
     drawTrainCarriage(ctx, pose.role, angle, phase, pose.index, time);
   }
