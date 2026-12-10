@@ -13,7 +13,7 @@ import { productionFront, rallyRecruit } from './production-rally.js';
 import { applyMoveOrder, homeGuardRallyPoint } from './formations.js';
 import {
   assignInfantryToWall, dismountWallUnits, fortificationAxis, fortificationFrame,
-  fortificationsOverlap, fortificationsShareEndpoint,
+  fitWallGap, fortificationsOverlap, fortificationsShareEndpoint, isWallSegmentType,
   isFortificationType, normalizeFortificationOrientation,
   nearestFriendlyFortificationEndpoint,
   pointInsideFortification,
@@ -165,6 +165,10 @@ export function createBuilding(side, type, x, y, complete = false, options = {})
   }
   if (def.fortification) {
     building.orientation = normalizeFortificationOrientation(options.orientation);
+    if (isWallSegmentType(type) && Number.isFinite(options.w) && options.w > 0 && options.w < def.w) {
+      building.w = options.w;
+      building.radius = Math.ceil(Math.hypot(building.w, building.h) / 2);
+    }
     if (type === 'gate') building.gateOpen = options.gateOpen !== false;
   }
   if (def.wallAttachment) {
@@ -509,7 +513,7 @@ function resolveFieldAttachment(world, side, x, y) {
   return slot;
 }
 
-export function validatePlacement(world, side, type, x, y, options = {}) {
+export function validatePlacement(world, side, type, x, y, options = {}, fittedWall = null) {
   const def = BUILDING_TYPES[type];
   if (!def || type === 'town_center') return { ok: false, message: 'That building cannot be placed.' };
   if (!canNationBuildBuilding(world.sides[side]?.nation, type)) {
@@ -526,13 +530,15 @@ export function validatePlacement(world, side, type, x, y, options = {}) {
   const stairAttachment = wallAttachment ? resolveWallStairAttachment(world, side, x, y) : null;
   const hostWall = type === 'gate' && options.snap !== false
     ? world.buildings.find(b => b.alive && b.complete && b.side === side && b.type === 'wall'
-      && pointInsideFortification(b, x, y))
+      && (b.w ?? BUILDING_TYPES.wall.w) >= BUILDING_TYPES.wall.w - 0.001 && pointInsideFortification(b, x, y))
     : null;
   const fittedGate = hostWall && {
     x: hostWall.x, y: hostWall.y, orientation: hostWall.orientation,
     snappedToId: hostWall.id, w: hostWall.w,
   };
-  const snapped = fittedGate || fieldAttachment || stairAttachment || (fortification && options.snap !== false
+  const gap = fittedWall || (isWallSegmentType(type) && options.snap !== false && options.fitGap !== false
+    ? fitWallGap(world, side, type, x, y) : null);
+  const snapped = gap || fittedGate || fieldAttachment || stairAttachment || (fortification && options.snap !== false
     ? snapFortificationPlacement(world, side, type, x, y, options.orientation)
     : { x, y, orientation: fortification ? normalizeFortificationOrientation(options.orientation) : null,
       snappedToId: null });
@@ -612,7 +618,7 @@ export function validatePlacement(world, side, type, x, y, options = {}) {
     return Math.min(best, Math.hypot(candidate.x - b.x, candidate.y - b.y));
   }, Infinity);
   if (nearestOwn > 900) return reject('Build within your settlement frontier.');
-  return { ok: true, message: '', ...placement };
+  return { ok: true, message: gap ? 'Fits between the two wall ends.' : '', ...placement };
 }
 
 // Older blueprints could unfold against an existing castle. Move the castle
@@ -736,10 +742,8 @@ function initialWallPathAngle(path, fallbackOrientation) {
 }
 
 function planCurvedWallRun(world, sideIndex, startX, startY, endX, endY,
-  orientation, pathPoints, maxAffordable) {
+  orientation, path, metrics, maxAffordable) {
   const def = BUILDING_TYPES.wall;
-  const path = wallPath(pathPoints, startX, startY, endX, endY);
-  const metrics = wallPathMetrics(path);
   const requestedCount = Math.max(1, Math.min(256, Math.floor(metrics.total / def.w) + 1));
   const limit = Math.min(requestedCount, maxAffordable);
   const firstAngle = initialWallPathAngle(path, orientation);
@@ -826,13 +830,28 @@ export function planWallRun(
   if (maxAffordable < 1) {
     return { ok: false, segments: [], message: `Need ${formatCost(def.cost)} for a wall section.` };
   }
+  const path = pathPoints && wallPath(pathPoints, startX, startY, endX, endY);
+  const metrics = path && wallPathMetrics(path);
+  const travel = metrics?.total ?? Math.hypot(endX - startX, endY - startY);
+  const tap = travel < 6;
+  const gap = !tap && travel <= def.w + 2 * BUILDING_TYPES.wall.h
+    ? fitWallGap(world, sideIndex, 'wall', (startX + endX) / 2, (startY + endY) / 2,
+      { startX, startY, endX, endY }) : null;
+  if (tap || gap) {
+    const placement = validatePlacement(world, sideIndex, 'wall', startX, startY, { orientation }, gap);
+    if (!placement.ok) return { ...placement, segments: [], requestedCount: 1 };
+    const { x, y, w, orientation: angle, snappedToId } = placement;
+    return { ok: true, type: 'wall', orientation: angle, requestedCount: 1,
+      segments: [{ type: 'wall', x, y, w, orientation: angle, valid: true, connectedToId: snappedToId }],
+      cost: { ...def.cost }, message: placement.message || `1 wall section · ${def.cost.stone} stone` };
+  }
   if (pathPoints) {
     return planCurvedWallRun(
-      world, sideIndex, startX, startY, endX, endY, orientation, pathPoints, maxAffordable,
+      world, sideIndex, startX, startY, endX, endY, orientation, path, metrics, maxAffordable,
     );
   }
 
-  const first = validatePlacement(world, sideIndex, 'wall', startX, startY, { orientation });
+  const first = validatePlacement(world, sideIndex, 'wall', startX, startY, { orientation, fitGap: false });
   if (!first.ok) return { ...first, segments: [], requestedCount: 0 };
   const axis = fortificationAxis(first.orientation);
   const projection = (endX - first.x) * axis.x + (endY - first.y) * axis.y;
@@ -847,7 +866,7 @@ export function planWallRun(
     const x = first.x + axis.x * def.w * index * direction;
     const y = first.y + axis.y * def.w * index * direction;
     const validation = validatePlacement(previewWorld, sideIndex, 'wall', x, y, {
-      orientation: first.orientation,
+      orientation: first.orientation, fitGap: false,
     });
     if (!validation.ok) {
       blockedMessage = validation.message;
@@ -899,7 +918,7 @@ export function placeWallRun(
   }
   const buildings = plan.segments.map(segment => createBuilding(
     sideIndex, 'wall', segment.x, segment.y, false, {
-      orientation: segment.orientation,
+      orientation: segment.orientation, w: segment.w,
       team: world.sides[sideIndex].team,
     },
   ));
@@ -932,7 +951,7 @@ export function placeBuilding(world, sideIndex, type, x, y, builders, options = 
     placement.y ?? y,
     false,
     {
-      orientation: placement.orientation,
+      orientation: placement.orientation, w: placement.w,
       gateOpen: placement.fittedWallId == null,
       rotation: placement.rotation,
       millId: placement.millId,
@@ -1284,7 +1303,7 @@ function applyRallyOrder(world, building, unit) {
 function wallStairConstructionPoint(world, target, worker) {
   if (target.type !== 'wall_stairs' || worker.job?.kind !== 'build') return null;
   const wall = world.buildings.find(building => building.id === target.wallId);
-  const frame = wall && fortificationFrame(wall.type, wall.x, wall.y, wall.orientation);
+  const frame = wall && fortificationFrame(wall.type, wall.x, wall.y, wall.orientation, 0, wall.w);
   if (!frame) return null;
 
   const relativeX = worker.x - frame.x;

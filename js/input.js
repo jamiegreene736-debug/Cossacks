@@ -12,7 +12,7 @@ import {
 } from './economy.js';
 import {
   assignInfantryToWall, canOccupyWall, dismountWallUnits, isGatePassable, pointInsideFortification,
-  isFortificationType, rotateFortificationOrientation,
+  fortificationEndpoints, isFortificationType, isWallSegmentType, rotateFortificationOrientation,
 } from './fortifications.js';
 import { pickRampartSurface } from './rampart-picking.js';
 import { formatPeaceTime, isPeaceTime } from './truce.js';
@@ -238,7 +238,10 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
     else if (key === 'r' && placement) {
       if (isFortificationType(placement.type)) {
         placement.orientation = rotateFortificationOrientation(placement.orientation);
-        if (wallDrag) updateWallDrag(mouseX || window.innerWidth / 2, mouseY || window.innerHeight / 2);
+        if (wallDrag) {
+          wallDrag.orientation = placement.orientation;
+          updateWallDrag(mouseX || window.innerWidth / 2, mouseY || window.innerHeight / 2);
+        }
         else updatePlacement(mouseX || window.innerWidth / 2, mouseY || window.innerHeight / 2);
         callbacks.onPlacement?.(placement);
       } else if (placementSupportsFreeRotation()) {
@@ -905,9 +908,20 @@ export function cancelPlacement() {
   updateResourceHover(mouseX, mouseY);
 }
 
+// At a raised parapet end the cursor is above the foundation. Convert that
+// visible socket back to ground coordinates for both hover and drag orders.
+function wallPlacementPoint(point) {
+  const surface = pickRampartSurface(getWorld(), point.x, point.y, camera.rotation, controlledSide);
+  if (!surface || !isFortificationType(surface.building.type)) return point;
+  const end = fortificationEndpoints(surface.building).find(p =>
+    Math.hypot(p.x - surface.x, p.y - surface.y) <= BUILDING_TYPES.wall.h / 2);
+  return end || point;
+}
+
 function updatePlacement(screenX, screenY) {
   if (!placement) return;
   let point = screenToWorld(screenX, screenY);
+  if (isWallSegmentType(placement.type)) point = wallPlacementPoint(point);
   if (placement.type === 'gate') {
     const wall = visibleWallAt(getWorld(), point.x, point.y, controlledSide);
     if (wall?.type === 'wall') point = { x: wall.x, y: wall.y };
@@ -936,8 +950,9 @@ function updatePlacement(screenX, screenY) {
 }
 
 function beginWallDrag(screenX, screenY) {
-  const point = screenToWorld(screenX, screenY);
+  const point = wallPlacementPoint(screenToWorld(screenX, screenY));
   wallDrag = {
+    orientation: placement.orientation,
     startX: point.x,
     startY: point.y,
     endX: point.x,
@@ -949,7 +964,7 @@ function beginWallDrag(screenX, screenY) {
 
 function updateWallDrag(screenX, screenY) {
   if (!placement || !wallDrag) return;
-  const point = screenToWorld(screenX, screenY);
+  const point = wallPlacementPoint(screenToWorld(screenX, screenY));
   wallDrag.endX = point.x;
   wallDrag.endY = point.y;
   const lastPoint = wallDrag.points.at(-1);
@@ -959,7 +974,7 @@ function updateWallDrag(screenX, screenY) {
     wallDrag.points[wallDrag.points.length - 1] = { x: point.x, y: point.y };
   }
   const plan = callbacks.onPlanWallRun?.(
-    wallDrag.startX, wallDrag.startY, point.x, point.y, placement.orientation, wallDrag.points,
+    wallDrag.startX, wallDrag.startY, point.x, point.y, wallDrag.orientation, wallDrag.points,
   ) || { ok: false, segments: [], message: 'Wall planning is unavailable.' };
   const last = plan.segments?.at(-1);
   placement.valid = plan.ok;
@@ -989,7 +1004,7 @@ function finishWallDrag(screenX, screenY) {
   const workers = getSelection().filter(entity => entity.type === 'villager');
   const result = callbacks.onPlaceWallRun?.(
     dragState.startX, dragState.startY, dragState.endX, dragState.endY,
-    workers, placement.orientation, dragState.points,
+    workers, dragState.orientation, dragState.points,
   );
   if (!result?.ok) {
     callbacks.onToast?.(result?.message || 'Wall construction failed.', 'danger');
@@ -1004,7 +1019,7 @@ function finishWallDrag(screenX, screenY) {
     startY: dragState.startY,
     endX: dragState.endX,
     endY: dragState.endY,
-    orientation: placement.orientation,
+    orientation: dragState.orientation,
     pathPoints: dragState.points,
   });
   selectAfterBuild = workers.length > 0;
