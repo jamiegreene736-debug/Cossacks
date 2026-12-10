@@ -5,7 +5,7 @@
 // stay immediate-mode because construction progress is continuous and
 // baking would quantise the one value the art exists to show.
 import { drawHogwartsShadow, registerHogwartsShadow, resetHogwartsShadows } from './hogwarts-shadows.js';
-import { GATE_ARCH, gateArchLip, gateGrilleBottom, gatehouseDrums } from './gatehouse-geometry.js';
+import { GATE_ARCH, GATE_GALLERY, gateArchLip, gateGrilleBottom, gatehouseDrums } from './gatehouse-geometry.js';
 import { BUILDING_TYPES, NATIONS } from '../config.js';
 import {
   fortificationAxis, fortificationInteriorSide,
@@ -4089,6 +4089,10 @@ export function getFortificationMasonryDetailProfile(type = 'wall', joinedEnds =
   });
 }
 
+// Two repeats per 88-unit curtain keep courses in scale with the gate jambs
+// and preserve the existing cache phase at module boundaries.
+const BD_CURTAIN_STONE_TILE = 44;
+
 function bdFortTexturedStoneFace(
   g,
   axis,
@@ -4117,7 +4121,7 @@ function bdFortTexturedStoneFace(
   const right = along + halfLength;
   // Continuous world-space UVs: adjacent modules sample a strip that abuts
   // exactly, so rubble cells never jump or repeat at the snap socket.
-  const texelsPerWorld = imgW / 88; // One material tile per full curtain module.
+  const texelsPerWorld = imgW / BD_CURTAIN_STONE_TILE;
   const sourceHeight = Math.min(
     imgH,
     Math.max(2, height * texelsPerWorld),
@@ -4641,7 +4645,7 @@ function bdCrownFaceMaterial(g, face, length, rise, seed, opacity) {
   if (!image || opacity < 0.04 || rise < 0.6) return;
   const w = image.naturalWidth || image.width, h = image.naturalHeight || image.height;
   const [bottomLeft, , topRight, topLeft] = face;
-  const dw = length * w / 88, dh = Math.min(h, rise * h / 88);
+  const dw = length * w / BD_CURTAIN_STONE_TILE, dh = Math.min(h, rise * w / BD_CURTAIN_STONE_TILE);
   const sx = (Math.imul(seed | 0, 29) >>> 0) % w;
   const sy = ((Math.imul(seed | 0, 41) >>> 0) % 8 + 0.15) / 9 * (h - dh);
   g.save();
@@ -4776,15 +4780,94 @@ function bdFortPavedWalk(g, axis, normal, left, right, thickness, deck, uv, inte
   // from the vertical fieldstone. Keep the exact soldier lanes clear.
   const wash = g.createLinearGradient(0, -halfWalk, 0, halfWalk);
   wash.addColorStop(0, 'rgba(53,50,40,.26)');
-  wash.addColorStop(0.21, 'rgba(223,223,203,.30)');
-  wash.addColorStop(0.5, 'rgba(230,229,211,.40)');
-  wash.addColorStop(0.79, 'rgba(220,218,197,.30)');
+  wash.addColorStop(0.21, 'rgba(214,201,177,.13)');
+  wash.addColorStop(0.5, 'rgba(224,213,190,.18)');
+  wash.addColorStop(0.79, 'rgba(214,201,177,.13)');
   wash.addColorStop(1, 'rgba(62,57,46,.27)');
   g.fillStyle = wash; g.fillRect(left, -halfWalk, right - left, 2 * halfWalk);
   const gutter = -interior * (halfWalk + 0.5);
   g.fillStyle = '#625e51'; g.fillRect(left, gutter - 0.52, right - left, 1.04);
   g.fillStyle = '#b1a990'; g.fillRect(left, gutter - interior * 0.92, right - left, 0.32);
   g.restore();
+}
+
+// A covered lookout occupies only the gate's outer parapet. Its open arcade
+// leaves daylight between the piers; each solid registers its own defender mask.
+function bdGateWatchGallery(g, axis, normal, edge, depth, sill, palette, cover, seed) {
+  const roof = GATE_GALLERY;
+  const center = edge * (depth + roof.outset);
+  const point = (x, y, z) => bdFortPoint(axis, normal, x, center + y, sill + z);
+  const course = (x, span, thickness, base, top, colour) => {
+    const rect = bdCrownRect(x - span, x + span, center - thickness, center + thickness);
+    bdCrownPrism(g, axis, normal, rect, rect, sill + base, sill + top, palette,
+      { top: colour, grain: 0.46, seed: seed + Math.round(x + top), cover });
+  };
+  course(0, 28.5, 7.5, -1.6, 0.4, palette.top);
+  course(0, 29, 7.8, 0.4, 2, palette.coping);
+  const piers = [-24, -12, 0, 12, 24];
+  if (axis.y < 0) piers.reverse();
+  for (const x of piers) {
+    course(x, 2.3, 3.4, 2, 3.5, palette.coping);
+    course(x, 1.6, 2.8, 3.5, 10, palette.top);
+    course(x, 2.45, 3.4, 10, 12, palette.coping);
+  }
+  course(0, 27, 3.8, 12, 14.6, palette.coping);
+
+  // Dress the lookout with the slate and embroidered standard of the village
+  // center. Both details are sampled from its already-loaded 899 x 970 art.
+  const town = getProductionArt('hogwartsTownCenter');
+  const facing = normal.y >= 0 ? 1 : -1;
+  if (town && palette === bdCrownStone.english && Math.abs(normal.y) > 0.12) {
+    const bracket = point(0, facing * 4.1, 13.5);
+    const banner = [[-5,0],[5,0],[4.7,18],[2.4,15.4],[0,19.5],[-2.3,15.4],[-4.7,18]];
+    g.save();
+    g.transform(axis.x, axis.y, 0, 1, bracket.x, bracket.y);
+    g.beginPath();
+    for (const [i, [x, y]] of banner.entries()) {
+      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.closePath(); g.clip();
+    g.drawImage(town, 365, 577, 60, 132, -5, 0, 10, 19.5);
+    g.restore();
+    if (cover) bdCrownMaskPlane(g, banner.map(([x,y]) => ({
+      x: bracket.x + x * axis.x, y: bracket.y + x * axis.y + y,
+    })));
+  }
+
+  const eaves = bdCrownRect(-roof.halfLength, roof.halfLength, -roof.halfDepth, roof.halfDepth);
+  const planes = eaves.map(([x, y], i) => {
+    const [nextX, nextY] = eaves[(i + 1) % eaves.length];
+    return {
+      a: point(x, y, roof.eave), b: point(nextX, nextY, roof.eave),
+      c: point(Math.sign(nextX) * roof.ridgeHalfLength, 0, roof.ridge),
+      d: point(Math.sign(x) * roof.ridgeHalfLength, 0, roof.ridge),
+      light: (x + nextX) * axis.x / (2 * roof.halfLength)
+        + (y + nextY) * normal.x / (2 * roof.halfDepth),
+    };
+  }).sort((left, right) => left.a.y + left.b.y - right.a.y - right.b.y);
+  for (const { a, b, c, d, light } of planes) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    if (dx * (d.y - a.y) - dy * (d.x - a.x) <= 0) continue;
+    const face = [a, b, c, d];
+    bdCrownPlane(g, face, bdMix('#313a45', '#667078', 0.52 - light * 0.28), 0, seed);
+    if (town) {
+      g.save(); g.beginPath(); bdCrownTrace(g, face); g.clip();
+      const riseX = (c.x + d.x - a.x - b.x) * 0.5;
+      const riseY = (c.y + d.y - a.y - b.y) * 0.5;
+      g.transform(dx, dy, -riseX, -riseY, a.x + riseX, a.y + riseY);
+      g.globalAlpha *= 0.82;
+      // Four bays of shingles on a long face, one on each hip.
+      const repeats = Math.abs(dx * axis.x + dy * axis.y) > 30 ? 4 : 1;
+      for (let tile = 0; tile < repeats; tile++) {
+        g.drawImage(town, 640, 501, 74, 42, tile / repeats, 0, 1 / repeats, 1);
+      }
+      g.restore();
+    }
+    bdCrownLine(g, a, d, '#868273', 0.62);
+    if (cover) bdCrownMaskPlane(g, face);
+  }
+  bdCrownLine(g, point(-roof.ridgeHalfLength, 0, roof.ridge),
+    point(roof.ridgeHalfLength, 0, roof.ridge), '#a79472', 0.9);
 }
 
 function bdFortWallCrown(g, axis, normal, halfLength, halfThickness, elevation, completion,
@@ -4863,6 +4946,10 @@ function bdFortWallCrown(g, axis, normal, halfLength, halfThickness, elevation, 
         toScreen(rightEdge, acrossOut, deck), toScreen(leftEdge, acrossOut, deck)]);
     }
     if (!outer || built < 0.82) return;
+    if (options?.gallery) {
+      bdGateWatchGallery(g, axis, normal, edge, halfThickness, deck + height, palette, mask, seed);
+      return;
+    }
     const centers = merlonCenters(leftEdge, rightEdge);
     if (axis.y < 0) centers.reverse();
     bdFortCrenels(g, axis, normal, centers, edge, halfThickness,
@@ -4970,18 +5057,19 @@ function bdGateDrums(axis, normal, halfLength, depth, interiorSide) {
   })).sort((a, b) => a.y - b.y);
 }
 
-// Half-widths traced at the roof, eaves, courses and battered foot of the
-// source. The same two cuts as the sprite fit keep the occlusion in register.
+// Silhouette of the cropped watchtower, from finial through the projecting
+// window bay to the foot. Values are fractions of the rendered sprite.
 const BD_GATE_DRUM_OUTLINE = [
-  [0.007, 0.005], [0.055, 0.018], [0.088, 0.063], [0.25, 0.344],
-  [0.312, 0.458], [0.327, 0.456], [0.377, 0.406], [0.405, 0.389],
-  [0.550, 0.394], [0.566, 0.409], [0.61, 0.391], [0.75, 0.399],
-  [0.80, 0.429], [0.90, 0.492], [0.94, 0.471], [0.975, 0.363],
-  [0.992, 0.177], [0.998, 0.075],
+  [0.056, 0.022], [0.106, 0.045], [0.189, 0.339], [0.294, 0.452],
+  [0.311, 0.455], [0.327, 0.439], [0.346, 0.428], [0.367, 0.428],
+  [0.476, 0.440], [0.498, 0.423], [0.530, 0.354], [0.570, 0.299],
+  [0.594, 0.293], [0.709, 0.308], [0.725, 0.300], [0.749, 0.303],
+  [0.855, 0.330], [0.938, 0.367], [0.947, 0.355], [0.974, 0.284],
+  [0.992, 0.211],
 ];
 
 function bdDrawGateDrum(g, drum, image, completion = 1) {
-  const { width, naturalHeight, height } = drum;
+  const { width, height } = drum;
   const foot = drum.y + drum.footOffset;
   const top = foot - height;
   const left = drum.x - width / 2;
@@ -4991,17 +5079,7 @@ function bdDrawGateDrum(g, drum, image, completion = 1) {
     g.clip();
   }
   if (image) {
-    // Retain the cone pitch and battered plinth while fitting the two window
-    // storeys to the raised gateway. Cuts follow horizontal limestone bands.
-    const sourceW = image.naturalWidth, sourceH = image.naturalHeight;
-    const eaves = Math.round(sourceH * drum.eaves), plinth = Math.round(sourceH * drum.plinth);
-    const roofH = naturalHeight * eaves / sourceH;
-    const baseH = naturalHeight * (sourceH - plinth) / sourceH;
-    g.drawImage(image, 0, 0, sourceW, eaves, left, top, width, roofH + 0.12);
-    g.drawImage(image, 0, eaves, sourceW, plinth - eaves, left, top + roofH,
-      width, height - roofH - baseH + 0.12);
-    g.drawImage(image, 0, plinth, sourceW, sourceH - plinth,
-      left, foot - baseH, width, baseH);
+    g.drawImage(image, left, top, width, height);
   } else {
     // The roof and drum remain legible while a browser is still decoding art.
     const roofH = drum.roofHeight, eave = top + roofH;
@@ -5028,7 +5106,7 @@ function bdDrawGateDrum(g, drum, image, completion = 1) {
   if (completion === 1) {
     const edge = sign => BD_GATE_DRUM_OUTLINE.map(([t, radius]) => ({
       x: drum.x + sign * radius * width,
-      y: top + t * naturalHeight + drum.extraHeight * bdClamp((t - drum.eaves) / (drum.plinth - drum.eaves), 0, 1),
+      y: top + t * height,
     }));
     bdRegisterGateTowerCover(g, drum, width / 2, [...edge(-1), ...edge(1).reverse()]);
   }
@@ -5709,7 +5787,7 @@ function bdPaintFortification(
       face + facing * 0.3, 27, 7, facing);
   }
   const drums = bdGateDrums(axis, normal, halfLength, halfThickness, interiorSide);
-  const drumArt = getProductionArt('gatehouseDrumTower');
+  const drumArt = getProductionArt('gatehouseWatchtower');
   const drumProgress = construction ? bdClamp((p - 0.10) / 0.89, 0, 1) : 1;
   for (const drum of drums) {
     if (drum.y < 0 && drumProgress > 0) bdDrawGateDrum(g, drum, drumArt, drumProgress);
@@ -5748,7 +5826,7 @@ function bdPaintFortification(
   }
   if (!construction || p > 0.90) {
     bdFortWallCrown(g, axis, normal, 32, halfThickness, towerHeight, 1,
-      side, seed ^ 0x7a51, interiorSide, worldUvAlong + wingLength, { lite: construction });
+      side, seed ^ 0x7a51, interiorSide, worldUvAlong + wingLength, { lite: construction, gallery: true });
   }
   paintWing(-far);
   for (const drum of drums) {
@@ -5793,7 +5871,7 @@ function bdBoxFor(type, def) {
   // footprint box clipped diagonal curtains into staggered "card deck" ends.
   if (isFortificationType(type) || type === 'wall_stairs') {
     const reach = Math.hypot(def.w * 0.5, def.h * 0.5) + WALL_KIT_SEAM_OVERLAP + 40;
-    const top = Math.max(topExtra, type === 'gate' ? 158 : 96);
+    const top = Math.max(topExtra, type === 'gate' ? 176 : 96);
     const bot = Math.max(64, def.h * 0.5 + 52);
     return [-reach, -top, reach * 2, top + bot];
   }
@@ -7325,7 +7403,9 @@ function bdFortificationSprite(
   // Quantize world UV so the cache stays bounded while neighbouring modules
   // that share an endpoint still sample continuous rubble texture.
   const uvBin = Math.round(((worldUvAlong % 88) + 88) % 88 / 2);
-  const artState = type === 'gate' && !getProductionArt('gatehouseDrumTower') ? 'fallback' : 'ready';
+  const artState = type === 'gate'
+    ? [Boolean(getProductionArt('gatehouseWatchtower')), Boolean(getProductionArt('hogwartsTownCenter'))].join('/')
+    : 'wall';
   const openings = (topology?.stairOpenings || []).map(gap =>
     gap.side + ':' + gap.along + ':' + gap.halfWidth).join(',');
   const turns = (topology?.turnsByEnd || []).map(list => list.map(n => Math.round(n * 1000)).join(',')).join('/');
