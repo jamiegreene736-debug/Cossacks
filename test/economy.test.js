@@ -244,6 +244,49 @@ test('builders automatically continue nearby unfinished structures but ignore di
   assert.equal(distantHouse.complete, false);
 });
 
+test('placing a second house interrupts the first, then the villager returns and finishes nearby work', () => {
+  const world = makeWorld();
+  world.resources = [];
+  const worker = spawnUnit(world, 0, 'villager', 1040, 1500);
+  const placeHouse = x => {
+    const result = placeBuilding(world, 0, 'house', x, 1500, [worker]);
+    assert.ok(result.ok, result.message);
+    return result.building;
+  };
+  const first = placeHouse(1000);
+  const initialProgress = first.progress;
+  advance(world, 2);
+  assert.ok(first.progress > initialProgress && !first.complete);
+  const interruptedAt = first.progress;
+  const second = placeHouse(first.x + AUTO_BUILD_SEARCH_RADIUS + 160);
+  const nearby = createBuilding(0, 'house', first.x, first.y + 180, false);
+  const closerToSecond = createBuilding(0, 'house', second.x, second.y + 180, false);
+  world.buildings.push(nearby, closerToSecond);
+  for (let tick = 0; tick < 1800 && !second.complete; tick++) step(world, 1 / 30);
+  assert.ok(second.complete);
+  assert.equal(first.progress, interruptedAt);
+  step(world, 1 / 30);
+  assert.equal(worker.job.targetId, first.id);
+  for (let tick = 0; tick < 2400 && !nearby.complete; tick++) step(world, 1 / 30);
+  assert.ok(first.complete);
+  assert.ok(nearby.complete);
+  assert.equal(closerToSecond.progress, initialProgress);
+});
+
+test('reissuing build orders keeps one entry per site and skips sites finished by another builder', () => {
+  const world = makeWorld();
+  const sites = [1000, 1800, 2600].map(x => createBuilding(0, 'house', x, 1600, false));
+  const [first, second, third] = sites;
+  world.buildings.push(...sites);
+  const worker = spawnUnit(world, 0, 'villager', first.x + 40, first.y);
+  for (const site of [first, second, third, second, second]) assignBuilders(world, [worker], site);
+  assert.deepEqual(worker.job.queue, [third.id, first.id]);
+  third.complete = true;
+  damage(world, second, second.maxHp + 1, null);
+  assert.equal(worker.job.targetId, first.id);
+  assert.deepEqual(worker.job.queue, []);
+});
+
 test('an explicit wall-run build queue takes priority over opportunistic nearby work', () => {
   const world = makeWorld();
   const first = createBuilding(0, 'wall', 1000, 1500, false, { orientation: 'horizontal' });
