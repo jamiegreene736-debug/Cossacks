@@ -94,6 +94,8 @@ Follow `wallKitExtensionRules().howToAddPiece`:
 
 ## Visual QA
 
+[View the closed gate from outside and the open gate from the village](images/gatehouse-faces.jpg).
+
 [Compare the previous and current walls at gameplay zoom](images/curtain-wall-comparison.jpg).
 
 `?debug=fortification-gallery` on localhost shows both factions with straight
