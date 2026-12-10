@@ -970,8 +970,6 @@ function updateWallDrag(screenX, screenY) {
   const lastPoint = wallDrag.points.at(-1);
   if (Math.hypot(point.x - lastPoint.x, point.y - lastPoint.y) >= 12) {
     wallDrag.points.push({ x: point.x, y: point.y });
-  } else if (wallDrag.points.length > 1) {
-    wallDrag.points[wallDrag.points.length - 1] = { x: point.x, y: point.y };
   }
   const plan = callbacks.onPlanWallRun?.(
     wallDrag.startX, wallDrag.startY, point.x, point.y, wallDrag.orientation, wallDrag.points,
@@ -1131,10 +1129,12 @@ export function updateInput(dt) {
     else if (mouseY >= window.innerHeight - EDGE) vy += 1;
   }
   if (vx || vy) {
+    const beforeX = camera.x, beforeY = camera.y;
     const length = Math.hypot(vx, vy);
     const delta = screenPanToWorld(vx / length, vy / length);
     camera.x += delta.x * PAN_SPEED / camera.zoom * dt;
     camera.y += delta.y * PAN_SPEED / camera.zoom * dt;
     clampCamera();
+    if (wallDrag && (camera.x !== beforeX || camera.y !== beforeY)) updateWallDrag(mouseX, mouseY);
   }
 }
