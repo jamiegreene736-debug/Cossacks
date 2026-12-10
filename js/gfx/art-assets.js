@@ -220,6 +220,8 @@ const ART_URLS = Object.freeze({
   parkTropical: new URL('../../assets/buildings/park-tropical.webp', import.meta.url).href,
   parkOasis: new URL('../../assets/buildings/park-oasis.webp', import.meta.url).href,
   parkAlpine: new URL('../../assets/buildings/park-alpine.webp', import.meta.url).href,
+  hogwartsPlayground: new URL('../../assets/buildings/hogwarts-playground.webp', import.meta.url).href,
+  hogwartsPlaygroundChildren: new URL('../../assets/units/hogwarts-playground-children.webp', import.meta.url).href,
   worldPlayground: new URL('../../assets/buildings/world-playground.webp', import.meta.url).href,
   englishConstruction: new URL('../../assets/buildings/english-construction.webp', import.meta.url).href,
   englishFortifications: new URL('../../assets/buildings/english-fortifications.webp', import.meta.url).href,

@@ -449,6 +449,7 @@ test('fantasy architecture is backed by substantial high-detail production asset
     ['hogwarts', 'school', 'hogwartsGreatHall', 'hogwarts-great-hall.webp', 160_000],
     ['hogwarts', 'pool', 'hogwartsPool', 'hogwarts-pool.webp', 160_000],
     ['hogwarts', 'beach', 'hogwartsBeach', 'hogwarts-beach.webp', 160_000],
+    ['hogwarts', 'playground', 'hogwartsPlayground', 'hogwarts-playground.webp', 160_000],
     ['england', 'playground', 'worldPlayground', 'world-playground.webp', 600_000],
     ['nightmare_circus', 'town_center', 'circusTownCenter', 'circus-town-center.webp', 130_000],
     ['nightmare_circus', 'castle', 'circusCastle', 'circus-castle.webp', 130_000],
