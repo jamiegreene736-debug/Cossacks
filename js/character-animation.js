@@ -10,13 +10,13 @@ const STRIDE_LENGTH = Object.freeze({
   villager: 29,
   musk: 31,
   pike: 31,
-  cav: 48,
+  cav: 30,
   gun: 54,
 });
 
 function unitStrideLength(unit) {
-  if (unit.type === 'cav' || unit.unitType === 'starwars_skiff_rider'
-      || unit.unitType === 'broom_rider') return STRIDE_LENGTH.cav;
+  if ((unit.unitType || unit.type) === 'cav') return STRIDE_LENGTH.cav;
+  if (unit.unitType === 'starwars_skiff_rider' || unit.unitType === 'broom_rider') return 48;
   if (unit.type === 'gun' || unit.unitType === 'starwars_pulse_cannon') return STRIDE_LENGTH.gun;
   if (unit.type === 'villager') return STRIDE_LENGTH.villager;
   return STRIDE_LENGTH[unit.type] || 31;

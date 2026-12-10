@@ -32,7 +32,7 @@ import {
 } from './gfx/art-assets.js';
 import { canOccupyWall, fortificationCorners, isFortificationType } from './fortifications.js';
 import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
-import { artilleryPoseFrames, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
+import { artilleryPoseFrames, cavalryPoseFrames, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
 import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
 import { drawRegimentShadow } from './gfx/regiment-shadows.js';
@@ -675,6 +675,44 @@ function tintWitchRobe(g, type) {
   g.restore();
 }
 
+// Collar sockets traced on a 240 × 162 reference for each broom pose.
+const BROOM_COLLARS = [
+  [122, 35], [140, 37], [129, 35], [152, 53],
+  [136, 42], [105, 42], [123, 42], [132, 52],
+  [132, 48], [138, 45], [130, 49], [134, 50],
+];
+
+function paintRiderScarf(g, p, frame, flutter, rim) {
+  const column = frame % WITCH_BROOM_ART_SPEC.columns;
+  const row = Math.floor(frame / WITCH_BROOM_ART_SPEC.columns);
+  const [x, y] = BROOM_COLLARS[frame];
+  const flying = frame > 0 && frame < 8;
+  const reach = flying ? 31 : 13;
+  const drop = flying ? 2 + flutter * 2 : 22;
+  g.save();
+  g.translate(p.destX + (column * WITCH_BROOM_ART_SPEC.sourceW - p.sourceX) * p.scale,
+    p.destY + (row * WITCH_BROOM_ART_SPEC.sourceH - p.sourceY) * p.scale);
+  g.scale(p.scale * WITCH_BROOM_ART_SPEC.sourceW / 240, p.scale * WITCH_BROOM_ART_SPEC.sourceH / 162);
+  g.translate(x, y);
+  g.beginPath();
+  g.moveTo(2, 1);
+  g.bezierCurveTo(-8, -3, -reach * 0.7, drop + 4, -reach, drop - 2);
+  g.lineTo(-reach + 2, drop + 3);
+  g.lineTo(-reach, drop + 6);
+  g.bezierCurveTo(-reach * 0.6, drop + 8, -5, 2, 1, 5);
+  g.closePath();
+  g.fillStyle = rim;
+  g.fill();
+  g.strokeStyle = '#dab76a';
+  g.lineWidth = 0.9;
+  g.stroke();
+  g.fillStyle = '#ffe2a0';
+  g.beginPath();
+  g.arc(1, 2, 1.8, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+}
+
 // Flex the trailing cape and broom twigs in two baked travel keyframes.
 // The rider's hips, hands, face and leading shaft stay on their authored pivot.
 function paintWitchFlutter(g, image, pose, anchor, phase) {
@@ -800,6 +838,7 @@ export function getFactionCharacterFrameSources(unitType, worker = Boolean(UNIT_
   // Artillery uses a two-frame runtime contract. Its second runtime frame must
   // address the authored firing column rather than the locomotion column.
   if (unitType === 'starwars_pulse_cannon') return [0, 2];
+  if (unitType === 'starwars_skiff_rider') return [0, 1, 1, 1, 1, 1, 1, 2];
   return [0, 1, 0, 3, 1, 0, 3, 2];
 }
 
@@ -927,7 +966,9 @@ function buildNationSprites(nationKey, side = 0) {
     // x=30.19 and x=39.54, so the old 23/27-wide boxes clipped the horse's
     // head and the gun's far crewman outright. Anchor is exactly w/2 so the
     // mirrored facing lines up.
-    cav: { w: 33, h: 29, ax: 16.5, ay: 23.4, frames: artilleryPoseFrames(),
+    cav: { w: 33, h: 29, ax: 16.5, ay: 23.4, frames: cavalryPoseFrames(),
+      painter: (g, pose, leg) => drawCavalry(g, nat, pose, leg, side) },
+    gun: { w: 41, h: 29, ax: 20.5, ay: 23.4, frames: artilleryPoseFrames(),
       painter: (g, pose, phase) => drawCannon(g, nat, pose, side, phase) },
   };
   const defs = {
@@ -1001,8 +1042,7 @@ function buildNationSprites(nationKey, side = 0) {
           const p = poseBounds;
           paintInfantryPack(g, kit);
           if (type === 'cav') {
-            drawCavalryPainting(g, production.image, p, row, resolvedSourceFrame,
-              production.key === 'cavalryWalk', SIDE_RIM[side] || SIDE_RIM[0]);
+            drawCavalryPainting(g, production.image, p, row, SIDE_RIM[side] || SIDE_RIM[0]);
           } else if (pose === 'flutter') {
             paintWitchFlutter(g, production.image, p, def.ax, leg);
           } else {
@@ -1046,7 +1086,13 @@ function buildNationSprites(nationKey, side = 0) {
         def.painter(g, pose, leg, action);
         if (sourceKind === 'combat') paintFallbackWorkerMusket(g, action, def.w, def.h);
       }
-      if (sourceKind === 'witch-flight') tintWitchRobe(g, type);
+      if (sourceKind === 'witch-flight') {
+        tintWitchRobe(g, type);
+        if (type === 'broom_rider' && poseBounds) {
+          paintRiderScarf(g, poseBounds, row * WITCH_BROOM_ART_SPEC.columns + resolvedSourceFrame,
+            pose === 'flutter' ? leg : 0, SIDE_RIM[side] || SIDE_RIM[0]);
+        }
+      }
       const reflected = mirror(c);
       frames[0][frameIndex] = c;
       frames[1][frameIndex] = reflected;
@@ -1421,8 +1467,8 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const fallbackFacing = (Math.abs(motionX) > 0.03
     ? Math.sign(motionX) : (facingValue >= 0) !== rearView ? 1 : -1);
   const regiment = unitType === 'musk' || unitType === 'pike' || unitType === 'cav';
-  const visualFacing = flightDirection?.facing ?? (regiment
-    ? regimentViewFacing(u, rotation, fallbackFacing, frame === MILITARY_FRAME.ATTACK) : fallbackFacing);
+  const visualFacing = flightDirection?.facing ?? (regiment || unitType === 'starwars_skiff_rider'
+    ? regimentViewFacing(u, rotation, fallbackFacing, !u.moving && frame !== MILITARY_FRAME.READY) : fallbackFacing);
   const dir = visualFacing > 0 ? 0 : 1;
   context.save();
   context.translate(ix, iy);
@@ -1633,7 +1679,7 @@ export function draw(
       const facing = unit.moving && Number.isFinite(unit.visualFacing) ? unit.visualFacing : unit.facing;
       // Facing in world space keeps the shadow fixed when the player turns the camera.
       const frame = getMilitaryFrame(unit);
-      const worldFacing = regimentViewFacing(unit, 0, facing >= 0 ? 1 : -1, frame === MILITARY_FRAME.ATTACK);
+      const worldFacing = regimentViewFacing(unit, 0, facing >= 0 ? 1 : -1, !unit.moving && frame !== MILITARY_FRAME.READY);
       const pose = regiment.getPose(worldFacing > 0 ? 0 : 1, frame);
       drawRegimentShadow(ctx, pose, regiment, x, y, SCALE);
     }

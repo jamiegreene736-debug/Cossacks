@@ -2,6 +2,8 @@
 // clusters, terrain accents and military units use pre-rendered sources; every
 // consumer still bakes them into its own one-blit runtime cache.
 
+import { CAVALRY_STRIDE_FRAMES } from '../military-animation.js';
+
 const MILITARY_ART_ROWS = Object.freeze({ england: 0, ottoman: 1 });
 const VILLAGER_COMBAT_ART_SPEC = Object.freeze({
   key: 'villagerMuskets', file: 'villager-muskets.webp', columns: 4, rows: 2,
@@ -78,8 +80,8 @@ const WALK_ART_SPECS = Object.freeze({
     sourceW: 256, sourceH: 512,
   }),
   cav: Object.freeze({
-    key: 'cavalryWalk', file: 'cavalry-walk.webp', columns: 6, rows: 2,
-    sourceW: 256, sourceH: 512,
+    key: 'cavalryWalk', file: 'cavalry-walk.webp', columns: CAVALRY_STRIDE_FRAMES, rows: 2,
+    sourceW: 336, sourceH: 320,
   }),
 });
 
@@ -95,10 +97,6 @@ const MILITARY_FRAME_X_BOUNDS = Object.freeze({
   pike: Object.freeze({
     england: Object.freeze([[115, 272], [348, 611], [699, 966], [1079, 1503]]),
     ottoman: Object.freeze([[115, 280], [350, 606], [692, 992], [1073, 1514]]),
-  }),
-  cav: Object.freeze({
-    england: Object.freeze([[43, 355], [379, 769], [768, 1077], [1074, 1522]]),
-    ottoman: Object.freeze([[34, 353], [358, 767], [770, 1093], [1080, 1517]]),
   }),
 });
 
@@ -119,9 +117,8 @@ const MILITARY_ART_SPECS = Object.freeze({
   }),
   cav: Object.freeze({
     key: 'cavalry', file: 'cavalry.webp', columns: 4, rows: 2,
-    sourceW: 384, sourceH: 512, w: 60, h: 52, ax: 30, ay: 46.5,
+    sourceW: 336, sourceH: 320, w: 60, h: 52, ax: 30, ay: 46.5,
     baseRadiusX: 25, baseRadiusY: 3.6,
-    frameXBounds: MILITARY_FRAME_X_BOUNDS.cav,
     walk: WALK_ART_SPECS.cav,
   }),
   gun: Object.freeze({

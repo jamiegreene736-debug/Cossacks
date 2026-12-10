@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import { artilleryPoseFrames } from '../js/military-animation.js';
+import { artilleryPoseFrames, CAVALRY_STRIDE_FRAMES } from '../js/military-animation.js';
 import { BUILDING_TYPES, NATIONS } from '../js/config.js';
 import {
   getProductionFrameSlice, MILITARY_ART_ROWS, MILITARY_ART_SPECS,
@@ -109,11 +109,11 @@ test('military art assets are checked-in WebP files with substantial source deta
   }
 });
 
-test('foot and mounted troops have lossless six-pose walk sheets', async () => {
+test('foot and mounted troops have complete lossless walk sheets', async () => {
   for (const [type, spec] of Object.entries(MILITARY_ART_SPECS)) {
     if (type === 'gun') continue;
     const walk = spec.walk;
-    assert.equal(walk.columns, 6, `${type} needs a complete six-pose cycle`);
+    assert.equal(walk.columns, type === 'cav' ? CAVALRY_STRIDE_FRAMES : 6);
     assert.equal(walk.rows, CLASSIC_NATIONS.length);
 
     const data = await readFile(new URL(`../assets/units/${walk.file}`, import.meta.url));
@@ -257,7 +257,7 @@ test('registered historical poses keep the complete painting in frame at its nat
   }
 });
 
-test('the Ottoman march keeps boots and hooves registered from ready through the six strides', async () => {
+test('the Ottoman march keeps boots and hooves registered from ready through every stride', async () => {
   const { getRegisteredCharacterPose } = await import('../js/gfx/character-registration.js');
   for (const spec of [MILITARY_ART_SPECS.musk, MILITARY_ART_SPECS.cav]) {
     const ready = getRegisteredCharacterPose(spec.key, 1, 0, spec.ax, spec.ay);
@@ -276,7 +276,7 @@ test('mounted ranks are sized against infantry and keep that scale through a tro
     const foot = getRegisteredCharacterPose('musketeers', row, 0, 0, 0);
     const ratio = rider.destH / foot.destH;
     assert.ok(ratio > 1.36 && ratio < 1.53);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < CAVALRY_STRIDE_FRAMES; i++) {
       const moving = getRegisteredCharacterPose('cavalryWalk', row, i, 0, 0);
       assert.ok(Math.abs(moving.destH - rider.destH) < rider.destH * 0.06);
     }

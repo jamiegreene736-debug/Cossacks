@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  artilleryPoseFrames, ARTILLERY_STRIDE, getMilitaryFrame, getMilitaryVerticalOffset, MILITARY_FRAME, MILITARY_WALK_FRAME_COUNT,
+  cavalryPoseFrames, CAVALRY_ATTACK_FRAME, CAVALRY_STRIDE_FRAMES, artilleryPoseFrames, ARTILLERY_STRIDE, getMilitaryFrame, getMilitaryVerticalOffset, MILITARY_FRAME, MILITARY_WALK_FRAME_COUNT,
 } from '../js/military-animation.js';
 
 test('moving troops advance through all six secured-weapon walk poses by distance', () => {
@@ -28,12 +28,23 @@ test('formation offsets produce coordinated stride cohorts without changing spee
   assert.equal(getMilitaryFrame(unit), 5);
 });
 
-test('stopped troops return to ready and attack presentation', () => {
-  const unit = { type: 'cav', moving: false, fireT: 0, animT: 0 };
-  assert.equal(getMilitaryFrame(unit), MILITARY_FRAME.READY);
-
+test('horse cavalry cycles only through registered riding poses and has a separate saber attack', () => {
+  const unit = { type: 'cav', unitType: 'cav', moving: true, fireT: 0, gaitDistance: 0 };
+  const poses = cavalryPoseFrames();
+  for (let i = 0; i < CAVALRY_STRIDE_FRAMES; i++) {
+    unit.gaitDistance = 30 * (i + 0.1) / CAVALRY_STRIDE_FRAMES;
+    const [pose, , , column, sheet] = poses[getMilitaryFrame(unit)];
+    assert.equal(pose, 'ride');
+    assert.equal(sheet, 'walk');
+    assert.equal(column, i);
+  }
+  unit.gaitDistance += 30 / CAVALRY_STRIDE_FRAMES;
+  assert.equal(getMilitaryFrame(unit), 1);
+  unit.moving = false;
+  assert.equal(poses[getMilitaryFrame(unit)][0], 'idle');
   unit.fireT = 0.1;
-  assert.equal(getMilitaryFrame(unit), MILITARY_FRAME.ATTACK);
+  assert.equal(getMilitaryFrame(unit), CAVALRY_ATTACK_FRAME);
+  assert.deepEqual(poses[getMilitaryFrame(unit)], ['attack', 0, null, 3]);
 });
 
 test('a stationed musketeer levels his piece before the volley only for a target in reach', () => {
