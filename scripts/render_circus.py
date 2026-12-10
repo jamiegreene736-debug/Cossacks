@@ -1,4 +1,5 @@
 """Bake the Nightmare Circus paintings into registered walk and attack poses."""
+
 from math import cos, pi, sin
 from pathlib import Path
 
@@ -7,11 +8,12 @@ from PIL import Image, ImageDraw
 from scipy.ndimage import distance_transform_edt
 
 ROOT = Path(__file__).resolve().parents[1]
-MASTER = Image.open(ROOT / 'scripts/art/circus-performers.webp').convert('RGBA')
+MASTER = Image.open(ROOT / "scripts/art/circus-performers.webp").convert("RGBA")
 CELL = 256
 # Traces and pivots are in 256px pose space; render at double size before filtering.
 # For each arm: outline, shoulder socket, elbow. The hammer and dispenser move
 # with their owners' hands. The leftmost leg in each portrait is the near leg.
+# fmt: off
 RIGS = [
     dict(near=([(98,64),(111,71),(106,86),(96,99),(95,150),(75,158),(71,93)],(102,70),(87,99)),
          far=([(143,67),(158,74),(173,111),(182,156),(162,159),(160,126),(149,103)],(147,75),(156,102)), hip=132,seam=129, step=24,lift=10, rock=3),
@@ -36,14 +38,17 @@ ATTACK = [
     [(15,48,10,-3,3),(10,79,19,-6,6),(64,36,33,6,4),(70,22,27,7,5),(37,28,14,2,3),(14,17,4,0,1)],
     [(10,16,-17,-3,5),(17,26,-32,-5,8),(34,15,-53,4,10),(21,9,-64,-5,8),(13,10,-35,-3,5),(6,6,-13,-1,2)],
 ]
+# fmt: on
 S = 2
-SIZE = (S*CELL, S*CELL)
+SIZE = (S * CELL, S * CELL)
 RESAMPLE = Image.Resampling.BICUBIC
 
 
 def polygon(points):
-    image = Image.new('L', SIZE)
-    ImageDraw.Draw(image).polygon([(round(x*S),round(y*S)) for x,y in points],fill=255)
+    image = Image.new("L", SIZE)
+    ImageDraw.Draw(image).polygon(
+        [(round(x * S), round(y * S)) for x, y in points], fill=255
+    )
     return np.asarray(image) > 0
 
 
@@ -55,126 +60,176 @@ def layer(pixels, mask):
 
 def cut_rig(row):
     rig = RIGS[row]
-    x, y = (row % 3)*SIZE[0], (row//3)*SIZE[1]
-    source = MASTER.crop((x,y,x+SIZE[0],y+SIZE[1]))
+    x, y = (row % 3) * SIZE[0], (row // 3) * SIZE[1]
+    source = MASTER.crop((x, y, x + SIZE[0], y + SIZE[1]))
     pixels = np.array(source)
-    yy, xx = np.indices(pixels.shape[:2])/S
-    near, far = (polygon(rig[key][0]) for key in ('near','far'))
+    yy, xx = np.indices(pixels.shape[:2]) / S
+    near, far = (polygon(rig[key][0]) for key in ("near", "far"))
     arms = near | far
     # Patch the small area of garment behind the foreground arm, restricted to
     # the tunic and breeches. No painted background can enter the silhouette.
-    support = polygon([(rig['near'][1][0]+3,rig['near'][1][1]),
-                       (rig['far'][1][0]-2,rig['far'][1][1]),
-                       (150,130),(162,182),(139,190),(132,168),
-                       (116,191),(96,192),(101,155),(113,120)])
-    repair = arms & support & (pixels[:,:,3]>12)
-    nearest = distance_transform_edt(arms | (pixels[:,:,3]<180),return_distances=False,return_indices=True)
+    support = polygon(
+        [
+            (rig["near"][1][0] + 3, rig["near"][1][1]),
+            (rig["far"][1][0] - 2, rig["far"][1][1]),
+            (150, 130),
+            (162, 182),
+            (139, 190),
+            (132, 168),
+            (116, 191),
+            (96, 192),
+            (101, 155),
+            (113, 120),
+        ]
+    )
+    repair = arms & support & (pixels[:, :, 3] > 12)
+    nearest = distance_transform_edt(
+        arms | (pixels[:, :, 3] < 180), return_distances=False, return_indices=True
+    )
     cloth = pixels.copy()
     cloth[arms] = 0
-    cloth[repair] = pixels[tuple(nearest[:,repair])]
-    hip = rig['hip']
-    seam = rig['seam'] - np.clip((yy-hip)*0.10,0,9)
-    legs = [layer(cloth,(yy>=hip-5) & half) for half in [xx<seam,xx>=seam]]
-    return source,layer(cloth,yy<hip+7),legs,[layer(pixels,near),layer(pixels,far)]
+    cloth[repair] = pixels[tuple(nearest[:, repair])]
+    hip = rig["hip"]
+    seam = rig["seam"] - np.clip((yy - hip) * 0.10, 0, 9)
+    legs = [layer(cloth, (yy >= hip - 5) & half) for half in [xx < seam, xx >= seam]]
+    return (
+        source,
+        layer(cloth, yy < hip + 7),
+        legs,
+        [layer(pixels, near), layer(pixels, far)],
+    )
 
 
 def rotate(image, angle, point):
-    return image.rotate(angle,RESAMPLE,center=(point[0]*S,point[1]*S))
+    return image.rotate(angle, RESAMPLE, center=(point[0] * S, point[1] * S))
 
 
-def offset(image,dx,dy):
-    return image.transform(SIZE,Image.Transform.AFFINE,(1,0,-dx*S,0,1,-dy*S),RESAMPLE)
+def offset(image, dx, dy):
+    return image.transform(
+        SIZE, Image.Transform.AFFINE, (1, 0, -dx * S, 0, 1, -dy * S), RESAMPLE
+    )
 
 
 def bent_leg(image, hip, reach, lift, knee, body_y):
     # Inverse strip map through hip, knee, ankle and sole. The planted sole
     # travels back as the body advances; the returning knee clears the floor.
-    src = np.array([0,hip-5,hip+10,hip+35,215,229,256],dtype=float)*S
-    dst = src + S*np.array([body_y,body_y,body_y,body_y-lift*.4,-lift,-lift,-lift])
-    dx = [0,0,reach*.12,knee+reach*.38,reach*.86,reach,reach]
+    src = np.array([0, hip - 5, hip + 10, hip + 35, 215, 229, 256], dtype=float) * S
+    dst = src + S * np.array(
+        [body_y, body_y, body_y, body_y - lift * 0.4, -lift, -lift, -lift]
+    )
+    dx = [0, 0, reach * 0.12, knee + reach * 0.38, reach * 0.86, reach, reach]
     mesh = []
-    for top in range(0,SIZE[1],5):
-        bottom = min(SIZE[1],top+5)
-        a,b = np.interp([top,bottom],dst,src)
-        left,right = -S*np.interp([a,b],src,dx)
-        mesh.append(((0,top,SIZE[0],bottom),(left,a,right,b,SIZE[0]+right,b,SIZE[0]+left,a)))
-    return image.transform(SIZE,Image.Transform.MESH,mesh,RESAMPLE)
+    for top in range(0, SIZE[1], 5):
+        bottom = min(SIZE[1], top + 5)
+        a, b = np.interp([top, bottom], dst, src)
+        left, right = -S * np.interp([a, b], src, dx)
+        mesh.append(
+            (
+                (0, top, SIZE[0], bottom),
+                (left, a, right, b, SIZE[0] + right, b, SIZE[0] + left, a),
+            )
+        )
+    return image.transform(SIZE, Image.Transform.MESH, mesh, RESAMPLE)
 
 
 def paint_prop(image, row, combat, work):
     # Small hand props sit behind the glove and follow the elbow transform.
-    prop = Image.new('RGBA',SIZE)
+    prop = Image.new("RGBA", SIZE)
     d = ImageDraw.Draw(prop)
-    def shape(pts,fill):
-        d.polygon([(x*S,y*S) for x,y in pts],fill=fill)
+
+    def shape(pts, fill):
+        d.polygon([(x * S, y * S) for x, y in pts], fill=fill)
+
     if row == 2:
-        shape([(89,149),(94,147),(100,157),(102,172),(100,179),(96,162)],'#526269')
-        shape([(94,151),(98,156),(101,172),(99,169)],'#dbe5dd')
-        shape([(86,151),(95,146),(96,149),(88,154)],'#a08657')
+        shape(
+            [(89, 149), (94, 147), (100, 157), (102, 172), (100, 179), (96, 162)],
+            "#526269",
+        )
+        shape([(94, 151), (98, 156), (101, 172), (99, 169)], "#dbe5dd")
+        shape([(86, 151), (95, 146), (96, 149), (88, 154)], "#a08657")
     if row == 0 and combat:
-        shape([(85,142),(90,141),(94,149),(98,161),(94,163),(88,151),(83,149)],'#554431')
-        shape([(89,148),(94,146),(101,162),(97,164)],'#67737b')
-        shape([(94,147),(95,148),(101,161),(100,162)],'#d2c9a5')
+        shape(
+            [
+                (85, 142),
+                (90, 141),
+                (94, 149),
+                (98, 161),
+                (94, 163),
+                (88, 151),
+                (83, 149),
+            ],
+            "#554431",
+        )
+        shape([(89, 148), (94, 146), (101, 162), (97, 164)], "#67737b")
+        shape([(94, 147), (95, 148), (101, 161), (100, 162)], "#d2c9a5")
     if row == 0 and work:
-        shape([(84,143),(87,142),(93,163),(90,164)],'#956b3f')
-        shape([(86,160),(98,156),(101,162),(88,166)],'#868b88')
+        shape([(84, 143), (87, 142), (93, 163), (90, 164)], "#956b3f")
+        shape([(86, 160), (98, 156), (101, 162), (88, 166)], "#868b88")
     prop.alpha_composite(image)
     return prop
 
 
 def paint(row, parts, col):
-    original,torso,legs,arms = parts
+    original, torso, legs, arms = parts
     r = RIGS[row]
     step = 1 <= col <= 8
     attack = 9 <= col <= 14
     work = row == 0 and col >= 15
-    wave = cos(2*pi*(col-1)/8) if step else 0
-    swing = sin(2*pi*(col-1)/8) if step else 0
-    near_angle,elbow,far_angle,lean,drop = 0,0,0,0,0
+    wave = cos(2 * pi * (col - 1) / 8) if step else 0
+    swing = sin(2 * pi * (col - 1) / 8) if step else 0
+    near_angle, elbow, far_angle, lean, drop = 0, 0, 0, 0, 0
     if step:
-        near_angle,elbow,far_angle = -20*wave,8+6*swing,18*wave
-        lean,drop = r['rock']*.35*wave, -r['rock']*abs(swing)
+        near_angle, elbow, far_angle = -20 * wave, 8 + 6 * swing, 18 * wave
+        lean, drop = r["rock"] * 0.35 * wave, -r["rock"] * abs(swing)
     elif attack:
-        near_angle,elbow,far_angle,lean,drop = ATTACK[row][col-9]
+        near_angle, elbow, far_angle, lean, drop = ATTACK[row][col - 9]
     elif work:
-        near_angle,elbow,far_angle,lean,drop = [(39,66,-6,-3,3),(61,-3,16,7,7)][col-15]
+        near_angle, elbow, far_angle, lean, drop = [
+            (39, 66, -6, -3, 3),
+            (61, -3, 16, 7, 7),
+        ][col - 15]
     elif col >= 15:
-        near_angle,elbow,far_angle,lean,drop = [(2,2,-1,-.8,-1),(-2,1,1,.8,1)][col-15]
+        near_angle, elbow, far_angle, lean, drop = [
+            (2, 2, -1, -0.8, -1),
+            (-2, 1, 1, 0.8, 1),
+        ][col - 15]
     if col == 0 and row != 2:
-        return original.resize((CELL,CELL),Image.Resampling.LANCZOS)
-    upper = Image.new('RGBA',SIZE)
-    upper.alpha_composite(rotate(arms[1],far_angle,r['far'][1]))
+        return original.resize((CELL, CELL), Image.Resampling.LANCZOS)
+    upper = Image.new("RGBA", SIZE)
+    upper.alpha_composite(rotate(arms[1], far_angle, r["far"][1]))
     upper.alpha_composite(torso)
-    arm = paint_prop(arms[0],row,attack,work)
+    arm = paint_prop(arms[0], row, attack, work)
     # Overlap the forearm cuff across the elbow so it stays attached when bent.
-    elbow_y = r['near'][2][1]
-    fore = arm.crop((0,(elbow_y-3)*S,SIZE[0],SIZE[1]))
+    elbow_y = r["near"][2][1]
+    fore = arm.crop((0, (elbow_y - 3) * S, SIZE[0], SIZE[1]))
     sleeve = arm.copy()
-    sleeve.paste((0,0,0,0),(0,(elbow_y+4)*S,SIZE[0],SIZE[1]))
-    fore_layer = Image.new('RGBA',SIZE)
-    fore_layer.paste(fore,(0,(elbow_y-3)*S))
-    sleeve.alpha_composite(rotate(fore_layer,elbow,r['near'][2]))
-    upper.alpha_composite(rotate(sleeve,near_angle,r['near'][1]))
-    upper = offset(rotate(upper,-lean,(128,r['hip'])),0,drop)
-    out = Image.new('RGBA',SIZE)
-    for index in [1,0]:
+    sleeve.paste((0, 0, 0, 0), (0, (elbow_y + 4) * S, SIZE[0], SIZE[1]))
+    fore_layer = Image.new("RGBA", SIZE)
+    fore_layer.paste(fore, (0, (elbow_y - 3) * S))
+    sleeve.alpha_composite(rotate(fore_layer, elbow, r["near"][2]))
+    upper.alpha_composite(rotate(sleeve, near_angle, r["near"][1]))
+    upper = offset(rotate(upper, -lean, (128, r["hip"])), 0, drop)
+    out = Image.new("RGBA", SIZE)
+    for index in [1, 0]:
         sign = 1 if index == 0 else -1
-        reach = sign * ((14 + wave*r['step']) if step else -drop*.28)
-        lift = max(0,swing*sign)*r['lift'] if step else 0
-        knee = lift*.65 + drop*.55
-        out.alpha_composite(bent_leg(legs[index],r['hip'],reach,lift,knee,drop))
+        reach = sign * ((14 + wave * r["step"]) if step else -drop * 0.28)
+        lift = max(0, swing * sign) * r["lift"] if step else 0
+        knee = lift * 0.65 + drop * 0.55
+        out.alpha_composite(bent_leg(legs[index], r["hip"], reach, lift, knee, drop))
     out.alpha_composite(upper)
-    return out.resize((CELL,CELL),Image.Resampling.LANCZOS)
+    return out.resize((CELL, CELL), Image.Resampling.LANCZOS)
 
 
 def main():
-    sheet = Image.new('RGBA',(CELL*17,CELL*6))
+    sheet = Image.new("RGBA", (CELL * 17, CELL * 6))
     for row in range(6):
-        parts=cut_rig(row)
+        parts = cut_rig(row)
         for col in range(17):
-            sheet.alpha_composite(paint(row,parts,col),(col*CELL,row*CELL))
-    sheet.save(ROOT/'assets/units/nightmare-circus-performers.webp',lossless=True,method=4)
+            sheet.alpha_composite(paint(row, parts, col), (col * CELL, row * CELL))
+    sheet.save(
+        ROOT / "assets/units/nightmare-circus-performers.webp", lossless=True, method=4
+    )
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

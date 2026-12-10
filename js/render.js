@@ -1414,8 +1414,8 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const iy = u.py + (u.y - u.py) * alpha - Math.cos(rotation) * elevation;
   const witchVisual = isBroomWitch(u) ? getWitchFlightVisual(u, alpha) : null;
   const starWars = Object.hasOwn(FACTION_CHARACTER_ART_SPECS.starwars.unitRows, unitType);
-  let frame;
   const circus = Object.hasOwn(FACTION_CHARACTER_ART_SPECS.nightmare_circus.unitRows, unitType);
+  let frame;
   if (circus) {
     frame = getCircusFrame(u, worldTime, hoverKind === 'attack' && u.selected);
   } else if (sp.wizardStride) {
@@ -1443,8 +1443,10 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const fallbackFacing = (Math.abs(motionX) > 0.03
     ? Math.sign(motionX) : (facingValue >= 0) !== rearView ? 1 : -1);
   const regiment = unitType === 'musk' || unitType === 'pike' || unitType === 'cav';
+  const aiming = circus ? Number.isFinite(u.performanceWindup) || (frame >= 9 && frame <= 14)
+    : frame !== MILITARY_FRAME.READY;
   const visualFacing = flightDirection?.facing ?? (regiment || sp.wizardStride || starWars || circus
-    ? regimentViewFacing(u, rotation, fallbackFacing, !u.moving && frame !== MILITARY_FRAME.READY) : fallbackFacing);
+    ? regimentViewFacing(u, rotation, fallbackFacing, !u.moving && aiming) : fallbackFacing);
   const dir = visualFacing > 0 ? 0 : 1;
   context.save();
   context.translate(ix, iy);
@@ -1473,6 +1475,9 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   if (sp.wizardStride) {
     // The atlas contains the full weight transfer; its planted foot stays on the paving.
     drawPoseImage(context, image, -sp.ax, -sp.ay, sp.w, sp.h, outline);
+  } else if (circus && sp.paintedPoses) {
+    drawPoseImage(context, image, image.worldLeft, image.worldTop,
+      image.width / SCALE, image.height / SCALE, outline);
   } else {
     drawAnimatedCharacterFrame(context, image, sp,
       witchVisual?.motion || getCharacterMotion(u, visualFacing), outline);
