@@ -5,6 +5,7 @@ import { WORLD, NATIONS, UNIT_TYPES, BUILDING_TYPES } from './config.js';
 import { buildTerrain, drawTerrain, drawTree, buildMinimapTerrain, visitVisibleTerrainTrees, drawTerrainTree } from './gfx/terrain.js';
 import { characterBakeBox, getRegisteredCharacterPose } from './gfx/character-registration.js';
 import { infantryEquipment, includeInfantryEquipment, paintInfantryPack, paintInfantryWeapon } from './gfx/infantry-equipment.js';
+import { getWizardFrame, wizardSpriteDef } from './gfx/wizard-art.js';
 import { drawCavalryPainting } from './gfx/cavalry-art.js';
 import { drawSoldier, INF_W, INF_H, INF_AX, INF_AY } from './gfx/infantry.js';
 import {
@@ -34,6 +35,7 @@ import { canOccupyWall, fortificationCorners, isFortificationType } from './fort
 import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
 import { artilleryPoseFrames, cavalryPoseFrames, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
 import { CIRCUS_COLUMNS, getCircusFrame } from './circus-animation.js';
+import { STARWARS_COLUMNS, getStarWarsFrame } from './starwars-animation.js';
 import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
 import { drawRegimentShadow } from './gfx/regiment-shadows.js';
@@ -257,52 +259,6 @@ function drawThrowingTorch(unit, x, y, visualFacing = unit.facing) {
   ctx.quadraticCurveTo(headX - 5, headY + 3, headX - 4, headY); ctx.fill();
   ctx.fillStyle = '#FFE08A';
   ctx.beginPath(); ctx.ellipse(headX, headY, 2.1, 4.2, 0.3 * facing, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-}
-
-function drawStarWarsEnergyBlade(unit, visualFacing = unit.facing) {
-  if (unit.unitType !== 'starwars_blade_guard' || !(unit.fireT > 0)) return;
-  const facing = visualFacing >= 0 ? 1 : -1;
-  const attack = Math.max(0, Math.min(1, 1 - unit.fireT / 0.12));
-  const pivotX = facing * 2;
-  const pivotY = -23;
-  const startAngle = facing > 0 ? -2.35 : Math.PI + 2.35;
-  const endAngle = facing > 0 ? 0.32 : Math.PI - 0.32;
-  const currentAngle = startAngle + (endAngle - startAngle) * attack;
-  const bladeLength = 31;
-  const tipX = pivotX + Math.cos(currentAngle) * bladeLength;
-  const tipY = pivotY + Math.sin(currentAngle) * bladeLength;
-  const fade = 0.68 + Math.sin(attack * Math.PI) * 0.32;
-
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.lineCap = 'round';
-  ctx.globalAlpha = 0.17 * fade;
-  ctx.strokeStyle = '#278dff';
-  ctx.lineWidth = 9;
-  ctx.beginPath();
-  ctx.arc(pivotX, pivotY, bladeLength, startAngle, currentAngle, facing < 0);
-  ctx.stroke();
-  ctx.globalAlpha = 0.5 * fade;
-  ctx.strokeStyle = '#4ed8ff';
-  ctx.lineWidth = 3.8;
-  ctx.stroke();
-  ctx.globalAlpha = 0.92 * fade;
-  ctx.strokeStyle = '#f6ffff';
-  ctx.lineWidth = 1.25;
-  ctx.stroke();
-
-  ctx.globalAlpha = 0.34 * fade;
-  ctx.strokeStyle = '#2da8ff';
-  ctx.lineWidth = 8;
-  ctx.beginPath();
-  ctx.moveTo(pivotX, pivotY);
-  ctx.lineTo(tipX, tipY);
-  ctx.stroke();
-  ctx.globalAlpha = 0.98 * fade;
-  ctx.strokeStyle = '#f8ffff';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
   ctx.restore();
 }
 
@@ -751,6 +707,13 @@ function buildFactionCharacterDefs(nationKey, side, nat) {
       worker, broomWitch, frame, w, h, ax, ay,
       productionDestW, productionDestH,
     } = presentation;
+    if (unitType === 'wizard_worker' || unitType === 'wizard_duelist') {
+      const wizardImage = getProductionArt('hogwartsWizard');
+      if (wizardImage) {
+        defs[unitType] = wizardSpriteDef(wizardImage, frame, worker);
+        continue;
+      }
+    }
     const flightFrameStart = broomWitch && broomImage ? 0 : null;
     const frames = flightFrameStart === null
       ? getFactionCharacterFrameSources(unitType, worker).map(column => ['idle', 0, null, column])
@@ -830,6 +793,10 @@ export function getFactionCharacterFrameSources(unitType, worker = Boolean(UNIT_
   if (Object.hasOwn(FACTION_CHARACTER_ART_SPECS.nightmare_circus.unitRows, unitType)) {
     return Array.from({ length: CIRCUS_COLUMNS }, (_, i) => i);
   }
+  if (Object.hasOwn(FACTION_CHARACTER_ART_SPECS.starwars.unitRows, unitType)) {
+    const count = worker ? STARWARS_COLUMNS : 14;
+    return Array.from({ length: count }, (_, column) => column);
+  }
   if (worker) {
     return [
       0,
@@ -839,10 +806,6 @@ export function getFactionCharacterFrameSources(unitType, worker = Boolean(UNIT_
       1, 0, 3, 1, 1, 0, 3, 1,
     ];
   }
-  // Artillery uses a two-frame runtime contract. Its second runtime frame must
-  // address the authored firing column rather than the locomotion column.
-  if (unitType === 'starwars_pulse_cannon') return [0, 2];
-  if (unitType === 'starwars_skiff_rider') return [0, 1, 1, 1, 1, 1, 1, 2];
   return [0, 1, 0, 3, 1, 0, 3, 2];
 }
 
@@ -1038,7 +1001,7 @@ function buildNationSprites(nationKey, side = 0) {
       if (production) {
         const onGround = sourceKind !== 'witch-flight'
           || row === 2 || (row === 0 && resolvedSourceFrame === 0);
-        separateFooting = onGround && rampartInfantry && sourceKind !== 'witch-flight';
+        separateFooting = onGround && (rampartInfantry || def.wizardStride) && sourceKind !== 'witch-flight';
         if (onGround && !separateFooting && type !== 'cav') paintProductionFooting(g, def, side);
         g.imageSmoothingEnabled = true;
         g.imageSmoothingQuality = 'high';
@@ -1107,7 +1070,7 @@ function buildNationSprites(nationKey, side = 0) {
       }
       if (separateFooting) {
         const footing = { ax: def.ax - box.x, ay: def.ay - box.y, baseRadiusX: def.baseRadiusX,
-          baseRadiusY: def.baseRadiusY, military: true, shortMarker: type === 'musk' || type === 'pike', side };
+          baseRadiusY: def.baseRadiusY, military: def.military, shortMarker: type === 'musk' || type === 'pike', side };
         c.footing = footing;
         reflected.footing = { ...footing, ax: box.w - footing.ax };
       }
@@ -1116,6 +1079,7 @@ function buildNationSprites(nationKey, side = 0) {
     out[type] = {
       w: def.w, h: def.h, ax: def.ax, ay: def.ay,
       flightFrameStart: def.flightFrameStart,
+      wizardStride: def.wizardStride,
       paintedPoses: Boolean(def.production || def.flightProduction),
       getPose(direction, frameIndex) {
         const facing = frames[direction];
@@ -1449,16 +1413,21 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const ix = u.px + (u.x - u.px) * alpha - Math.sin(rotation) * elevation;
   const iy = u.py + (u.y - u.py) * alpha - Math.cos(rotation) * elevation;
   const witchVisual = isBroomWitch(u) ? getWitchFlightVisual(u, alpha) : null;
+  const starWars = Object.hasOwn(FACTION_CHARACTER_ART_SPECS.starwars.unitRows, unitType);
   let frame;
   const circus = Object.hasOwn(FACTION_CHARACTER_ART_SPECS.nightmare_circus.unitRows, unitType);
   if (circus) {
     frame = getCircusFrame(u, worldTime, hoverKind === 'attack' && u.selected);
+  } else if (sp.wizardStride) {
+    frame = getWizardFrame(u, sp.wizardStride, alpha);
   } else if (witchVisual && Number.isInteger(sp.flightFrameStart)) {
     const pose = getWitchFlightFrame(u);
     const clothPose = WITCH_CLOTH_POSES.indexOf(pose);
     const flutter = witchVisual.robeFlutter;
     frame = sp.flightFrameStart + (clothPose >= 0 && Math.abs(flutter) > 0.4
       ? WITCH_POSE_COUNT + 2 * clothPose + (flutter > 0 ? 1 : 0) : pose);
+  } else if (starWars) {
+    frame = getStarWarsFrame(u, worldTime, hoverKind === 'attack' && u.selected);
   } else if (unitType === 'woman_villager') {
     frame = getWomanVillagerFrame(u, hoverKind === 'attack' && u.selected);
   } else if (u.type === 'villager') {
@@ -1474,7 +1443,7 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const fallbackFacing = (Math.abs(motionX) > 0.03
     ? Math.sign(motionX) : (facingValue >= 0) !== rearView ? 1 : -1);
   const regiment = unitType === 'musk' || unitType === 'pike' || unitType === 'cav';
-  const visualFacing = flightDirection?.facing ?? (regiment || circus || unitType === 'starwars_skiff_rider'
+  const visualFacing = flightDirection?.facing ?? (regiment || sp.wizardStride || starWars || circus
     ? regimentViewFacing(u, rotation, fallbackFacing, !u.moving && frame !== MILITARY_FRAME.READY) : fallbackFacing);
   const dir = visualFacing > 0 ? 0 : 1;
   context.save();
@@ -1500,11 +1469,16 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
     return;
   }
   const pose = sp.getPose(dir, frame);
-  drawAnimatedCharacterFrame(context, outline || u.wallElevation > 0 ? pose : infantryFrameOnGround(pose), sp,
-    witchVisual?.motion || getCharacterMotion(u, visualFacing), outline);
+  const image = outline || u.wallElevation > 0 ? pose : infantryFrameOnGround(pose);
+  if (sp.wizardStride) {
+    // The atlas contains the full weight transfer; its planted foot stays on the paving.
+    drawPoseImage(context, image, -sp.ax, -sp.ay, sp.w, sp.h, outline);
+  } else {
+    drawAnimatedCharacterFrame(context, image, sp,
+      witchVisual?.motion || getCharacterMotion(u, visualFacing), outline);
+  }
   if (!outline) {
     drawThrowingTorch(u, 0, 0, visualFacing);
-    drawStarWarsEnergyBlade(u, visualFacing);
   }
   context.restore();
 }

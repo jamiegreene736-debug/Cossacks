@@ -193,7 +193,7 @@ test('each nation has detailed woman worker poses and a complete cannon sequence
 test('fantasy factions use dedicated complete character sheets instead of historical rows', async () => {
   const expectedRows = { hogwarts: 3, starwars: 6, nightmare_circus: 6 };
   for (const [nation, spec] of Object.entries(FACTION_CHARACTER_ART_SPECS)) {
-    assert.equal(spec.columns, nation === 'nightmare_circus' ? 17 : 4);
+    assert.equal(spec.columns, { hogwarts: 4, starwars: 22, nightmare_circus: 17 }[nation]);
     assert.equal(spec.rows, expectedRows[nation]);
     assert.ok(Object.keys(spec.unitRows).length >= 5);
     assert.ok(Object.values(spec.unitRows).every(row => row >= 0 && row < spec.rows));

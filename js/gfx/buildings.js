@@ -20,7 +20,7 @@ import { createResourceVisualLayout, getResourceVisualProfile } from '../resourc
 import { COUNTRY_TREE_ROOT_X, COUNTRY_TREE_ROOT_Y, getProductionArt } from './art-assets.js';
 import { drawDairyHerd } from './dairy-herd.js';
 import { drawFieldBand, drawFieldConstruction, drawFieldSoil, getFieldCropBands, resetFieldArt } from './fields.js';
-import { drawWallStairMasonry, wallStairCoverBounds } from './wall-stairs.js';
+import { drawWallStairMasonry, STAIR_RAIL_HEIGHT, wallStairCoverBounds } from './wall-stairs.js';
 
 let ctx = null;
 let camera = { zoom: 1 };
@@ -4890,8 +4890,6 @@ function bdGateWatchGallery(g, axis, normal, edge, depth, sill, palette, cover, 
 function bdGateWinchLanding(g, axis, normal, edge, depth, deck, palette, open) {
   const across = edge * (depth + 0.2);
   const pt = (x, d, z) => bdFortPoint(axis, normal, x, across + edge * d, deck + z);
-  const timber = bdRamp('#815b3b'), iron = bdRamp('#49493e');
-  const beam = (a, b, material, width) => bdBeam(g, material, a.x, a.y, b.x, b.y, width, { cap: 'round' });
   // A timber hoarding carries the spindle. The troop lane passes just
   // behind its projecting plank nosings, clear through both gate sockets.
   for (let i = 0; i < 3; i++) {
@@ -4913,30 +4911,106 @@ function bdGateWinchLanding(g, axis, normal, edge, depth, deck, palette, open) {
     if (art) g.drawImage(art, 145, 742, 151, 264, -7.8, -32.6, 15.6, 33);
     else { g.fillStyle = '#464135'; g.fillRect(-5.2, -25, 10.4, 25); }
     g.restore();
-    const base = pt(sign * 10, -4, .7), axle = pt(sign * 10, -2, 10.4);
-    beam(base, axle, timber, 2.8);
-    beam(pt(sign * 13, -1, 1), axle, timber, 1.9);
   }
-  const axle = x => pt(x, -2, 9.5);
-  beam(axle(-13), axle(14), iron, 2.1);
-  beam(axle(-8), axle(8), timber, 6.3);
-  for (let x = -7; x <= 7; x += 2) {
-    beam(pt(x, -2, 6.9), pt(x + .45, -2, 12.1), iron, .85);
+
+  // Two hemp falls wind onto separate halves of a single oak windlass.
+  // Angle zero is outboard. At PI the rope leaves the drum vertically
+  // on the village side and drops straight through its slot in the floor.
+  g.save();
+  const radius = 3.9, axleHeight = 9.7;
+  const ropeRadius = radius + .55;
+  const barrel = (x, angle, r = radius) =>
+    pt(x, -2 + r * Math.cos(angle), axleHeight + r * Math.sin(angle));
+  const axle = x => pt(x, -2, axleHeight);
+  const travel = gateGrilleBottom(open) - gateGrilleBottom(0);
+  const turning = travel / ropeRadius;
+  const groundDepth = normal.y * edge;
+  const facesViewer = angle => Math.cos(angle) * groundDepth + Math.sin(angle) > 0;
+  const wood = ['#7f5c3a', '#96704a', '#886440', '#755436'];
+  const stroke = (a, b, color, width) => bdCrownLine(g, a, b, color, width);
+  function cheek(sign) {
+    const x = sign * 12;
+    stroke(pt(x, -5.8, 1.3), pt(x, 1.4, 1.3), '#65503a', 3.3);
+    for (const d of [-5.3, 1]) {
+      stroke(pt(x, d, 1.7), axle(x), '#654a32', 2.8);
+      stroke(pt(x - .25, d, 1.9), pt(x - .25, -2, 9.4), '#a1845c', .65);
+    }
+    stroke(axle(x - .9), axle(x + .9), '#51483b', 3.8);
   }
-  for (const x of [-6, 6]) {
-    const start = pt(x, -4.6, 8.6), end = pt(x, -4.6, 1.1);
-    bdCrownLine(g, start, end, '#433f37', 1.2);
-    for (let z = 1.2 + (open * 8 % 2); z < 8.5; z += 2) {
-      bdCrownLine(g, pt(x - .24, -4.6, z), pt(x + .24, -4.6, z + .72), '#b1a48a', .65);
+  const near = axis.y >= 0 ? 1 : -1;
+  function handspikes() {
+    for (const offset of [0, Math.PI / 2]) {
+      // The crossed timber levers rotate with the barrel.
+      const a = turning + offset, x = 15;
+      stroke(barrel(x, a, 6.7), barrel(x, a + Math.PI, 6.7), '#604630', 1.85);
+      stroke(barrel(x, a, 6.4), barrel(x, a + Math.PI, 6.4), '#af8960', .7);
     }
   }
-  // A spoked handwheel turns in a vertical plane around the spindle.
-  const wheel = a => pt(12, -2 + 4.8 * Math.cos(a), 9.5 + 4.8 * Math.sin(a));
-  for (let i = 0; i < 16; i++) {
-    const a = i * BD_TAU / 16 + open * 2.1, b = a + BD_TAU / 16;
-    beam(wheel(a), wheel(b), timber, 1.25);
-    if (i % 4 === 0) beam(axle(12), wheel(a), iron, .85);
+  const turns = 3.1 + turning / BD_TAU;
+  const falls = [-1, 1].map(sign => {
+    const x = sign * (2.3 + turns * 1.52);
+    // The rope travels across a fixed slot as another turn spools on.
+    const slot = sign * 8.25;
+    const hole = [pt(slot - 2.5, -7.3, .77), pt(slot + 2.5, -7.3, .77),
+      pt(slot + 2.5, -4.6, .77), pt(slot - 2.5, -4.6, .77)];
+    bdCrownPlane(g, hole, '#493c30', 0, 0);
+    return { sign, x };
+  });
+  cheek(-near);
+  if (near < 0) handspikes();
+  stroke(axle(-14), axle(15), '#59473a', 2.4);
+  const segments = 16;
+  for (let i = 0; i < segments; i++) {
+    const a = i * BD_TAU / segments + turning, b = a + BD_TAU / segments;
+    if (!facesViewer((a + b) / 2)) continue;
+    bdCrownPlane(g, [barrel(-10, a), barrel(10, a), barrel(10, b), barrel(-10, b)],
+      wood[i % wood.length], 0, i);
   }
+  const cap = Array.from({ length: segments }, (_, i) => barrel(near * 10, i * BD_TAU / segments));
+  bdCrownPlane(g, cap, '#806347', 0, 0);
+  // Draw only the visible arc of each helical turn. The dark bed and
+  // sunlit crown give the laid rope a round silhouette even at play zoom.
+  for (const { sign, x } of falls) {
+    const sample = t => barrel(x - sign * t * 1.52, Math.PI + t * BD_TAU, ropeRadius);
+    for (const [colour, width] of [['#74583b', 1.87], ['#c09b66', 1.39], ['#dfbf86', .49]]) {
+      g.strokeStyle = colour; g.lineWidth = width; g.lineJoin = 'round'; g.lineCap = 'round';
+      g.beginPath();
+      let connected = false;
+      const n = Math.ceil(turns * 16);
+      for (let i = 0; i < n; i++) {
+        const t = i / 16, end = Math.min(turns, (i + 1) / 16);
+        if (!facesViewer(Math.PI + (t + end) * Math.PI)) { connected = false; continue; }
+        const p = sample(t), q = sample(end);
+        if (!connected) g.moveTo(p.x, p.y);
+        g.lineTo(q.x, q.y); connected = true;
+      }
+      g.stroke();
+    }
+    // Short diagonal ridges follow the tangent of the winding. Keep them
+    // broad on the lit shoulder and let them disappear under the drum.
+    for (let t = 0; t < turns; t += .085) {
+      const angle = Math.PI + t * BD_TAU;
+      if (!facesViewer(angle)) continue;
+      const a = sample(t), b = sample(t + .012);
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const length = Math.hypot(dx, dy);
+      if (length < .1) continue;
+      const nx = -dy / length * .46, ny = dx / length * .46;
+      stroke({ x: a.x - nx, y: a.y - ny }, { x: b.x + nx, y: b.y + ny },
+        Math.sin(angle) > .35 ? '#f1d9a7' : '#98764d', .38);
+    }
+    const d = -2 - ropeRadius;
+    const start = sample(0), end = pt(x, d, .9);
+    stroke(start, end, '#74583b', 1.72);
+    stroke(start, end, '#c5a16b', 1.19);
+    // The slant of the strands travels with the rope as the grille rises.
+    for (let z = 1.35 + (travel % 1.8); z < axleHeight - .65; z += 1.8) {
+      stroke(pt(x - .36, d, z), pt(x + .36, d, z + .61), '#e1c392', .39);
+    }
+  }
+  cheek(near);
+  if (near > 0) handspikes();
+  g.restore();
 }
 
 function bdFortWallCrown(g, axis, normal, halfLength, halfThickness, elevation, completion,
@@ -6091,6 +6165,9 @@ const BD_OTTOMAN_BUILDING_ART = Object.freeze({
   foundry: { key: 'ottomanFoundry' },
   tower: { key: 'ottomanTower' },
   castle: { key: 'ottomanCastle' },
+  school: { key: 'ottomanSchool' },
+  pool: { key: 'ottomanBath' },
+  beach: { key: 'ottomanLanding' },
 });
 
 const BD_HOGWARTS_BUILDING_ART = Object.freeze({
@@ -6122,7 +6199,14 @@ const BD_STARWARS_BUILDING_ART = Object.freeze({
   castle: { key: 'starwarsCastle' },
 });
 
+const OTTOMAN_CASTLE_BASE_V = 0.74;
+
 const BD_BUILDING_SOURCE_RECT_BY_NATION = Object.freeze({
+  ottoman: Object.freeze({
+    // Exclude the empty margin below the gate and on either side of the watchtower.
+    castle: [15, 42, 1338, 1011],
+    tower: [74, 33, 818, 1583],
+  }),
   hogwarts: Object.freeze({
     tower: [5, 8, 265, 450],
     mill: [9, 13, 368, 429],
@@ -6196,7 +6280,7 @@ export function getBuildingProductionArtSpec(nation, type, variant = 0) {
   if (type === 'playground') return { key: nation === 'hogwarts' ? 'hogwartsPlayground' : 'worldPlayground' };
   if (type === 'printer_shop') return { key: 'universalPrinterShop' };
   if (type === 'school' || type === 'pool' || type === 'beach') {
-    return BD_HOGWARTS_BUILDING_ART[type];
+    return nation === 'ottoman' ? BD_OTTOMAN_BUILDING_ART[type] : BD_HOGWARTS_BUILDING_ART[type];
   }
   return BD_BUILDING_ART_BY_NATION[nation]?.[type] || null;
 }
@@ -6358,6 +6442,16 @@ const BD_NATION_PRESENTATION_SCALE = Object.freeze({
   }),
 });
 
+// Width of each painted silhouette relative to the 256-world-unit Ottoman hall.
+const OTTOMAN_HALL_WIDTH = 256;
+const OTTOMAN_WIDTH_IN_HALLS = Object.freeze({
+  house: 0.49, lumber_camp: 0.61, mine: 0.55, mill: 0.52,
+  tower: 0.42, stable: 0.88, barracks: 0.84, foundry: 0.80,
+  town_center: 1, castle: 2.25,
+  school: 0.88, printer_shop: 0.73, pool: 0.70, beach: 0.90,
+  park: 0.92, playground: 0.82,
+});
+
 // Ground registration for the English fortress master. The side bastions
 // reach the canvas edges. Their contact lines span the bottom quarter.
 const ENGLISH_CASTLE_ART = Object.freeze({ width: 1327, height: 1185, baseV: 0.87 });
@@ -6372,7 +6466,8 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   // Sockets, stairs and defending troops all use these modules in world units.
   const visualScale = def.fortification || def.wallAttachment
     ? 1 : Math.max(1, (def.visualScale || 1) * nationScale);
-  const artWidth = def.w * profile.artWidthScale;
+  const hallRatio = nation === 'ottoman' && OTTOMAN_WIDTH_IN_HALLS[type];
+  const artWidth = hallRatio ? OTTOMAN_HALL_WIDTH * hallRatio / visualScale : def.w * profile.artWidthScale;
   const minimumHumanHeights = BD_NATION_MINIMUM_HUMAN_HEIGHTS[nation]?.[type]
     ?? BD_MINIMUM_HUMAN_HEIGHTS[type] ?? 0;
   const crop = nation === 'starwars' && BD_BUILDING_SOURCE_RECT_BY_NATION.starwars[type];
@@ -6383,7 +6478,8 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   const scaledArtWidth = Math.max(artWidth * visualScale, minimumDisplayHeight * aspect);
   // The facade faces the camera. A round, map-fixed footprint contains its
   // masonry at every bearing without changing simulation geometry on a turn.
-  const groundRadius = crop || englishCastle ? scaledArtWidth * 0.5 : 0;
+  const registeredCastle = englishCastle || (nation === 'ottoman' && type === 'castle');
+  const groundRadius = crop || registeredCastle ? scaledArtWidth * 0.5 : 0;
   const plazaProfile = {
     radiusW: nation === 'starwars' ? 0.585 : nation === 'hogwarts' ? 0.60 : 0.56,
     radiusH: nation === 'starwars' ? 0.36 : nation === 'hogwarts' ? 0.39 : 0.36,
@@ -6393,7 +6489,7 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   const apronRx = Math.max(
     def.w * profile.apronWidthScale,
     def.w * plazaProfile.footprintW,
-    scaledArtWidth * (englishCastle ? 0.63 : plazaProfile.radiusW),
+    scaledArtWidth * (registeredCastle ? 0.63 : plazaProfile.radiusW),
   );
   const apronRy = Math.max(
     def.h * profile.apronDepthScale,
@@ -6418,11 +6514,23 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   };
 }
 
+function bdBuildingGroundProfile(building, nation, presentation) {
+  if (nation === 'hogwarts') return getHogwartsBuildingGroundProfile(building);
+  if (nation !== 'ottoman' || building.type !== 'castle') return null;
+  const [, , width, height] = BD_BUILDING_SOURCE_RECT_BY_NATION.ottoman.castle;
+  const displayHeight = presentation.displayArtWidth * height / width;
+  return {
+    top: -displayHeight * OTTOMAN_CASTLE_BASE_V,
+    depth: 2 * displayHeight * (1 - OTTOMAN_CASTLE_BASE_V),
+  };
+}
+
 // A billboard can present its long side in any world direction. Reserve the
 // swept courtyard radius for scenery even before its masonry is complete.
-export function englishCastleCourtRadius(building, sides) {
-  if (building.type !== 'castle' || (building.nation || sides?.[building.side]?.nation) !== 'england') return 0;
-  return getBuildingPresentation('castle', BUILDING_TYPES.castle, 'england').apronRx;
+export function castleCourtRadius(building, sides) {
+  const nation = building.nation || sides?.[building.side]?.nation;
+  if (building.type !== 'castle' || (nation !== 'england' && nation !== 'ottoman')) return 0;
+  return getBuildingPresentation('castle', BUILDING_TYPES.castle, nation).apronRx;
 }
 
 function bdProductionSourceRect(nation, type, naturalWidth, naturalHeight) {
@@ -6669,9 +6777,10 @@ function bdDrawConstructionSheet(g, image, building, nation, alpha) {
 }
 
 function bdConstructionSheetTop(building, nation, artWidth) {
-  const profile = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(building);
+  const presentation = getBuildingPresentation(building.type, undefined, nation);
+  const profile = bdBuildingGroundProfile(building, nation, presentation);
   const ground = profile
-    ? profile.depth * 0.5 / getBuildingPresentation(building.type, undefined, nation).visualScale
+    ? profile.depth * 0.5 / presentation.visualScale
     : building.h * 0.46 + 15;
   return ground - artWidth * 0.89;
 }
@@ -6985,6 +7094,7 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const imageH = visible.unscaledHeight;
   const registration = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(type, artKey);
   const baseV = registration?.baseV || (artKey === 'englishCastle' && ENGLISH_CASTLE_ART.baseV)
+    || (artKey === 'ottomanCastle' && OTTOMAN_CASTLE_BASE_V)
     || (nation === 'starwars' && STARWARS_BASE_V[type]);
   const bottom = baseV ? (1 - baseV) * imageH : def.h * 0.48 + 8;
   const left = -imageW / 2;
@@ -7612,7 +7722,7 @@ function bdWallStairSprite(building, damageStage, nation = 'england') {
   const variant = ((building.id % 3) + 3) % 3;
   const orientation = bdFortViewAngle(building.orientation);
   const sideSign = building.stairSide === -1 ? -1 : 1;
-  const key = `stairs-v6|${stairLandingLength(building)}|${nation}|${building.side}|${orientation}|${sideSign}|${variant}|${damageStage}`;
+  const key = `stairs-v7|${stairLandingLength(building)}|${nation}|${building.side}|${orientation}|${sideSign}|${variant}|${damageStage}`;
   let sprite = bdBuildingCache.get(key);
   if (sprite) return sprite;
   const def = BUILDING_TYPES.wall_stairs;
@@ -7649,7 +7759,7 @@ function bdWallStairSprite(building, damageStage, nation = 'england') {
 // The complete flight shares its bitmap with every instance at this heading.
 // Bake the two rail silhouettes and the rear landing only when a soldier is on
 // the stairs. Copying these narrow layers preserves the open spaces between
-// the iron stanchions and the genuine silhouette of each stone newel.
+// the timber uprights and the diagonal knee braces.
 export function drawWallStairCover(unit, stair, alpha = 1) {
   if (!stair?.complete || stair.type !== 'wall_stairs') return;
   const nation = stair.nation || 'england';
@@ -7705,7 +7815,7 @@ export function drawWallStairCover(unit, stair, alpha = 1) {
     if (Math.min(depthA, depthB) < groundY && Math.abs(normal.y) > .001) {
       const d = (groundY - axis.y * railX) / normal.y;
       const screenX = axis.x * railX + normal.x * d;
-      const screenY = groundY - WALL_WALK_ELEVATION * bdClamp((d0 - d) / (run - landingInset), 0, 1) - 4.5;
+      const screenY = groundY - WALL_WALK_ELEVATION * bdClamp((d0 - d) / (run - landingInset), 0, 1) - STAIR_RAIL_HEIGHT / 2;
       ctx.beginPath();
       if (Math.abs(normal.x) > .15) {
         const right = normal.x * normal.y > 0;
@@ -8056,13 +8166,7 @@ function bdProductionResourceSprite(res, step, image, art) {
       g.scale(-1, 1);
       g.drawImage(image, 0, top, width, height);
     } else {
-      // Rebalance just the stone shaft around a human-height wicket. The
-    // watch chamber, slate roof and the footing keep their original anchors.
-    const w = image.naturalWidth || image.width, h = image.naturalHeight || image.height;
-    for (const [a, b] of [[0, 0.56], [0.56, 0.72], [0.72, 1]]) {
-      const start = heightFraction(a), end = heightFraction(b);
-      g.drawImage(image, 0, h * a, w, h * (b - a), left, top + height * start, width, height * (end - start));
-    }
+      g.drawImage(image, left, top, width, height);
     }
     g.restore();
 
@@ -8963,9 +9067,8 @@ function drawBuilding(building, world, fieldMill = null, outlines = null) {
   ctx.save();
   ctx.translate(building.x, building.y);
   const nation = building.nation || world.sides[building.side].nation;
-  const ground = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(building);
-
   const presentation = getBuildingPresentation(building.type, BUILDING_TYPES[building.type], nation);
+  const ground = bdBuildingGroundProfile(building, nation, presentation);
   if (building.selected) {
     ctx.strokeStyle = '#E8DCA8';
     ctx.lineWidth = 2 / camera.zoom;

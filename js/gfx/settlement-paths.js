@@ -7,7 +7,7 @@ import { fortificationAxis, gateGroundDrums } from '../fortifications.js';
 import { screenVectorToWorld } from '../camera.js';
 import { BUILDING_TYPES, WORLD } from '../config.js';
 import {
-  drawBuildingCourtyard, englishCastleCourtRadius, getBuildingPresentation, getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing,
+  drawBuildingCourtyard, castleCourtRadius, getBuildingPresentation, getHogwartsBuildingGroundProfile, getHogwartsBuildingFacing,
 } from './buildings.js';
 import {
   getHogwartsPavingSite, fitHogwartsLanding, cutsFoundation, routeSettlementLane, prepareLane, pointOnLane, drawHogwartsLane, drawHogwartsForecourt,
@@ -423,7 +423,7 @@ export function settlementGroundRevision(world, rotation) {
   clearTiles();
   const courts = [];
   for (const b of world.buildings) {
-    const radius = b.alive && englishCastleCourtRadius(b, world.sides);
+    const radius = b.alive && castleCourtRadius(b, world.sides);
     if (radius) courts.push({ x: b.x, y: b.y, radius });
   }
   clearCastleScenery(courts);

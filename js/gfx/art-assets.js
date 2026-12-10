@@ -3,6 +3,7 @@
 // consumer still bakes them into its own one-blit runtime cache.
 
 import { CIRCUS_COLUMNS } from '../circus-animation.js';
+import { STARWARS_COLUMNS } from '../starwars-animation.js';
 import { CAVALRY_STRIDE_FRAMES } from '../military-animation.js';
 
 const MILITARY_ART_ROWS = Object.freeze({ england: 0, ottoman: 1 });
@@ -48,8 +49,8 @@ const FACTION_CHARACTER_ART_SPECS = Object.freeze({
     }),
   }),
   starwars: Object.freeze({
-    key: 'starwarsCitizens', file: 'starwars-citizens.webp', columns: 4, rows: 6,
-    sourceW: 384, sourceH: 448,
+    key: 'starwarsCitizens', file: 'starwars-performers.webp', columns: STARWARS_COLUMNS, rows: 6,
+    sourceW: 256, sourceH: 256,
     unitRows: Object.freeze({
       starwars_mechanic: 0, starwars_robed_villager: 1,
       starwars_sentinel: 2, starwars_blade_guard: 3,
@@ -185,6 +186,9 @@ const ART_URLS = Object.freeze({
   ottomanStable: new URL('../../assets/buildings/ottoman-stable.webp', import.meta.url).href,
   ottomanFoundry: new URL('../../assets/buildings/ottoman-foundry.webp', import.meta.url).href,
   ottomanTower: new URL('../../assets/buildings/ottoman-tower.webp', import.meta.url).href,
+  ottomanSchool: new URL('../../assets/buildings/ottoman-school.webp', import.meta.url).href,
+  ottomanBath: new URL('../../assets/buildings/ottoman-bath.webp', import.meta.url).href,
+  ottomanLanding: new URL('../../assets/buildings/ottoman-landing.webp', import.meta.url).href,
   ottomanCastle: new URL('../../assets/buildings/ottoman-grand-artillery-castle.webp', import.meta.url).href,
   hogwartsTownCenter: new URL('../../assets/buildings/hogwarts-town-center.webp', import.meta.url).href,
   hogwartsHouse: new URL('../../assets/buildings/hogwarts-house.webp', import.meta.url).href,
@@ -263,9 +267,10 @@ const ART_URLS = Object.freeze({
   hogwartsLocomotive: new URL('../../assets/railway/hogwarts-locomotive.webp', import.meta.url).href,
   hogwartsPassengerCoach: new URL('../../assets/railway/passenger-coach.webp', import.meta.url).href,
   hogwartsCoalTender: new URL('../../assets/railway/coal-tender.webp', import.meta.url).href,
+  hogwartsWizard: new URL('../../assets/units/hogwarts-wizard.webp', import.meta.url).href,
   hogwartsMagic: new URL('../../assets/units/hogwarts-magic.webp', import.meta.url).href,
   witchBroomFlight: new URL('../../assets/units/witch-broom-flight.webp', import.meta.url).href,
-  starwarsCitizens: new URL('../../assets/units/starwars-citizens.webp', import.meta.url).href,
+  starwarsCitizens: new URL('../../assets/units/starwars-performers.webp', import.meta.url).href,
   nightmareClowns: new URL('../../assets/units/nightmare-circus-performers.webp', import.meta.url).href,
   musketeers: new URL('../../assets/units/musketeers.webp', import.meta.url).href,
   musketeersWalk: new URL('../../assets/units/musketeers-walk.webp', import.meta.url).href,

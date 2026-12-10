@@ -16,6 +16,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 
 from generate_high_detail_themed_architecture import generate_starwars_building
+from render_starwars_performers import bake as bake_performers
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,9 +24,6 @@ BUILDING_DIR = ROOT / "assets" / "buildings"
 UNIT_DIR = ROOT / "assets" / "units"
 
 BUILDING_SIZE = (720, 560)
-UNIT_CELL = (384, 448)
-UNIT_COLUMNS = 4
-UNIT_ROWS = 6
 
 
 def rgba(hex_color: str, alpha: int = 255) -> tuple[int, int, int, int]:
@@ -282,147 +280,6 @@ def draw_building(slug: str, seed: int) -> Image.Image:
   return image.filter(ImageFilter.UnsharpMask(radius=1.4, percent=72, threshold=3))
 
 
-def draw_limb(draw: ImageDraw.ImageDraw, xy, color, width=18) -> None:
-  draw.line(xy, fill=rgba("#111827"), width=width + 5, joint="curve")
-  draw.line(xy, fill=color, width=width, joint="curve")
-  draw.line(xy, fill=(255, 255, 255, 42), width=max(2, width // 4), joint="curve")
-
-
-def draw_character_cell(unit: str, frame: int, seed: int) -> Image.Image:
-  rng = random.Random(seed)
-  cell = Image.new("RGBA", UNIT_CELL, (0, 0, 0, 0))
-  draw = ImageDraw.Draw(cell, "RGBA")
-  cx, gy = UNIT_CELL[0] // 2, 386
-  lean = [-4, 4, 0, 6][frame]
-  step = [-10, 12, -4, 8][frame]
-  dark = rgba("#17202c")
-  cloth = rgba("#756b5e")
-  robe = rgba("#92826a")
-  metal = rgba("#9aa4aa")
-  blue = rgba("#63ddff")
-  amber = rgba("#efbf62")
-  violet = rgba("#7365d6")
-
-  draw.ellipse((cx - 58, gy - 10, cx + 64, gy + 15), fill=(20, 24, 35, 90))
-
-  if unit == "starwars_skiff_rider":
-    draw.polygon([(cx - 110, gy - 58), (cx + 82, gy - 80), (cx + 128, gy - 44), (cx - 54, gy - 16)],
-                 fill=rgba("#6b737d"), outline=dark)
-    draw.line((cx - 88, gy - 47, cx + 105, gy - 72), fill=rgba("#e7e0c8", 120), width=4)
-    for dx in [-60, 12, 82]:
-      draw_glow(draw, cx + dx, gy - 40, 16, 6, rgba("#67e8ff", 130))
-    gy -= 34
-
-  if unit == "starwars_pulse_cannon":
-    draw.rounded_rectangle((cx - 98, gy - 88, cx + 96, gy - 38), radius=20,
-                           fill=rgba("#68727e"), outline=dark, width=4)
-    draw.rounded_rectangle((cx - 40, gy - 115, cx + 112, gy - 80), radius=16,
-                           fill=rgba("#8c969e"), outline=dark, width=4)
-    draw.line((cx + 70, gy - 98, cx + 142, gy - 126), fill=dark, width=17)
-    draw.line((cx + 70, gy - 100, cx + 142, gy - 128), fill=rgba("#c4ccd0"), width=9)
-    draw_glow(draw, cx + 134, gy - 126, 18, 12, rgba("#7d8cff", 180 if frame == 2 else 110))
-    for dx in [-68, 58]:
-      draw.ellipse((cx + dx - 30, gy - 48, cx + dx + 30, gy - 6), fill=rgba("#333a45"), outline=dark, width=4)
-      draw.ellipse((cx + dx - 14, gy - 38, cx + dx + 14, gy - 16), fill=rgba("#8f98a0"))
-    add_surface_texture(cell, seed + 77, 6, 420)
-    return cell
-
-  leg_a = (cx - 18 + lean, gy - 112, cx - 28 - step, gy - 18)
-  leg_b = (cx + 16 + lean, gy - 111, cx + 28 + step, gy - 20)
-  draw_limb(draw, leg_a, rgba("#4e5560"), 16)
-  draw_limb(draw, leg_b, rgba("#636b72"), 16)
-  draw.ellipse((leg_a[2] - 18, gy - 24, leg_a[2] + 14, gy - 10), fill=dark)
-  draw.ellipse((leg_b[2] - 12, gy - 25, leg_b[2] + 20, gy - 10), fill=dark)
-
-  if unit in {"starwars_robed_villager", "starwars_blade_guard"}:
-    draw.polygon([(cx - 50 + lean, gy - 250), (cx + 44 + lean, gy - 250),
-                  (cx + 62 + lean, gy - 82), (cx + 24 + step, gy - 30),
-                  (cx - 56 - step, gy - 32), (cx - 68 + lean, gy - 88)],
-                 fill=robe, outline=dark)
-    for i in range(7):
-      x = cx - 42 + i * 15 + lean
-      draw.line((x, gy - 228, x + rng.randint(-8, 8), gy - 48), fill=rgba("#352a20", 90), width=2)
-  else:
-    draw.rounded_rectangle((cx - 42 + lean, gy - 248, cx + 42 + lean, gy - 108), radius=24,
-                           fill=cloth if unit == "starwars_mechanic" else rgba("#5e6570"),
-                           outline=dark, width=4)
-    draw.polygon([(cx - 38 + lean, gy - 230), (cx + 42 + lean, gy - 235),
-                  (cx + 34 + lean, gy - 178), (cx - 46 + lean, gy - 170)],
-                 fill=rgba("#d6c49c", 180), outline=rgba("#2e3440", 120))
-
-  belt_y = gy - 142
-  draw.line((cx - 50 + lean, belt_y, cx + 52 + lean, belt_y - 4), fill=dark, width=10)
-  draw.line((cx - 46 + lean, belt_y - 2, cx + 48 + lean, belt_y - 6), fill=amber, width=3)
-  for i in range(6):
-    draw.rounded_rectangle((cx - 34 + i * 13 + lean, belt_y - 9, cx - 27 + i * 13 + lean, belt_y + 4),
-                           radius=2, fill=jitter(metal, 8, rng), outline=rgba("#202633"))
-
-  if unit in {"starwars_sentinel", "starwars_mechanic", "starwars_skiff_rider"}:
-    head_box = (cx - 31 + lean, gy - 306, cx + 31 + lean, gy - 246)
-    draw.rounded_rectangle(head_box, radius=20, fill=metal, outline=dark, width=4)
-    draw.polygon([(cx - 31 + lean, gy - 279), (cx + 31 + lean, gy - 283),
-                  (cx + 24 + lean, gy - 264), (cx - 25 + lean, gy - 260)],
-                 fill=rgba("#263444"), outline=dark)
-    draw_glow(draw, cx + lean, gy - 271, 22, 5, rgba("#70e9ff", 150))
-  else:
-    draw.ellipse((cx - 27 + lean, gy - 304, cx + 29 + lean, gy - 248),
-                 fill=rgba("#d7ad8c"), outline=dark, width=3)
-    hood = [(cx - 42 + lean, gy - 282), (cx - 16 + lean, gy - 322), (cx + 38 + lean, gy - 292),
-            (cx + 31 + lean, gy - 246), (cx - 34 + lean, gy - 248)]
-    draw.polygon(hood, fill=rgba("#6a5a49"), outline=dark)
-    draw.ellipse((cx - 20 + lean, gy - 292, cx + 18 + lean, gy - 256), fill=rgba("#d7ad8c"))
-
-  left_hand = (cx - 62 + lean, gy - 160 + step * 0.3)
-  right_hand = (cx + 72 + lean, gy - 176 - step * 0.2)
-  draw_limb(draw, (cx - 34 + lean, gy - 216, left_hand[0], left_hand[1]), rgba("#5d626a"), 14)
-  draw_limb(draw, (cx + 34 + lean, gy - 214, right_hand[0], right_hand[1]), rgba("#717882"), 14)
-  draw.ellipse((left_hand[0] - 9, left_hand[1] - 8, left_hand[0] + 9, left_hand[1] + 8), fill=rgba("#d7ad8c"), outline=dark)
-  draw.ellipse((right_hand[0] - 9, right_hand[1] - 8, right_hand[0] + 9, right_hand[1] + 8), fill=rgba("#d7ad8c"), outline=dark)
-
-  if unit in {"starwars_sentinel", "starwars_mechanic", "starwars_robed_villager", "starwars_skiff_rider"}:
-    muzzle = (right_hand[0] + 66, right_hand[1] - 20)
-    draw.line((right_hand[0] - 8, right_hand[1] + 2, muzzle[0], muzzle[1]), fill=dark, width=11)
-    draw.line((right_hand[0] - 5, right_hand[1], muzzle[0], muzzle[1] - 1), fill=rgba("#87949d"), width=5)
-    if frame == 2 or unit == "starwars_sentinel":
-      draw_glow(draw, muzzle[0] + 5, muzzle[1] - 1, 13, 8, rgba("#66d9ff", 170))
-  if unit == "starwars_blade_guard":
-    blade_end = (right_hand[0] + 80, right_hand[1] - 76)
-    draw.line((right_hand[0], right_hand[1], blade_end[0], blade_end[1]), fill=rgba("#eefcff", 120), width=14)
-    draw.line((right_hand[0], right_hand[1], blade_end[0], blade_end[1]), fill=blue, width=7)
-    draw.line((right_hand[0], right_hand[1], blade_end[0], blade_end[1]), fill=rgba("#ffffff", 220), width=2)
-  if unit == "starwars_mechanic" and frame in {1, 3}:
-    draw.line((left_hand[0], left_hand[1], left_hand[0] - 42, left_hand[1] + 38), fill=dark, width=7)
-    draw.line((left_hand[0], left_hand[1], left_hand[0] - 42, left_hand[1] + 38), fill=metal, width=3)
-    draw.rectangle((left_hand[0] - 52, left_hand[1] + 34, left_hand[0] - 30, left_hand[1] + 48),
-                   fill=rgba("#aeb6b8"), outline=dark)
-
-  for _ in range(90):
-    x = rng.randint(92, 292)
-    y = rng.randint(70, 392)
-    if cell.getpixel((x, y))[3] <= 0:
-      continue
-    draw.point((x, y), fill=(255, 245, 210, rng.randint(25, 80)))
-  add_surface_texture(cell, seed + 707, 7, 460)
-  return cell
-
-
-def generate_units() -> Image.Image:
-  units = [
-    "starwars_mechanic",
-    "starwars_robed_villager",
-    "starwars_sentinel",
-    "starwars_blade_guard",
-    "starwars_skiff_rider",
-    "starwars_pulse_cannon",
-  ]
-  sheet = Image.new("RGBA", (UNIT_CELL[0] * UNIT_COLUMNS, UNIT_CELL[1] * UNIT_ROWS), (0, 0, 0, 0))
-  for row, unit in enumerate(units):
-    for frame in range(UNIT_COLUMNS):
-      cell = draw_character_cell(unit, frame, 4100 + row * 97 + frame * 11)
-      sheet.alpha_composite(cell, (frame * UNIT_CELL[0], row * UNIT_CELL[1]))
-  return sheet.filter(ImageFilter.UnsharpMask(radius=1.1, percent=68, threshold=3))
-
-
 def main() -> None:
   BUILDING_DIR.mkdir(parents=True, exist_ok=True)
   UNIT_DIR.mkdir(parents=True, exist_ok=True)
@@ -433,7 +290,7 @@ def main() -> None:
   for index, slug in enumerate(slugs):
     image = generate_starwars_building(slug, 1700 + index * 137)
     image.save(BUILDING_DIR / f"starwars-{slug}.webp", "WEBP", lossless=True, method=6, exact=True)
-  generate_units().save(UNIT_DIR / "starwars-citizens.webp", "WEBP", lossless=True, method=6, exact=True)
+  bake_performers()
 
 
 if __name__ == "__main__":
