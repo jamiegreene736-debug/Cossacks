@@ -6296,7 +6296,8 @@ const BD_HOGWARTS_GROUND = Object.freeze({
   // The street lands at the centre of the gatehouse's lowest stair.
   castle:     [1448, 1086, 0.595, 0.995, 0.994, 414 / 1448, 1039 / 1086],
   school:     [1152, 635, 0.660, 0.989, 0.98, 0.130, 0.965],
-  pool:        [365, 430, 0.680, 0.967, 0.89, 0.743, 0.899],
+  // The path meets the lowest tread on the near-right side of the bathhouse.
+  pool:        [1414, 1134, 0.550, 0.993, 0.986, 0.748, 0.915],
   beach:       [403, 371, 0.620, 0.958, 0.86, 0.343, 0.766],
   park:        [507, 475, 0.468, 0.967, 0.94, 0.327, 0.937],
   parkEastAsian: [499, 468, 0.466, 0.966, 0.93, 0.413, 0.951],
