@@ -6091,6 +6091,9 @@ const BD_OTTOMAN_BUILDING_ART = Object.freeze({
   foundry: { key: 'ottomanFoundry' },
   tower: { key: 'ottomanTower' },
   castle: { key: 'ottomanCastle' },
+  school: { key: 'ottomanSchool' },
+  pool: { key: 'ottomanBath' },
+  beach: { key: 'ottomanLanding' },
 });
 
 const BD_HOGWARTS_BUILDING_ART = Object.freeze({
@@ -6122,7 +6125,14 @@ const BD_STARWARS_BUILDING_ART = Object.freeze({
   castle: { key: 'starwarsCastle' },
 });
 
+const OTTOMAN_CASTLE_BASE_V = 0.74;
+
 const BD_BUILDING_SOURCE_RECT_BY_NATION = Object.freeze({
+  ottoman: Object.freeze({
+    // Exclude the empty margin below the gate and on either side of the watchtower.
+    castle: [15, 42, 1338, 1011],
+    tower: [74, 33, 818, 1583],
+  }),
   hogwarts: Object.freeze({
     tower: [5, 8, 265, 450],
     mill: [9, 13, 368, 429],
@@ -6196,7 +6206,7 @@ export function getBuildingProductionArtSpec(nation, type, variant = 0) {
   if (type === 'playground') return { key: nation === 'hogwarts' ? 'hogwartsPlayground' : 'worldPlayground' };
   if (type === 'printer_shop') return { key: 'universalPrinterShop' };
   if (type === 'school' || type === 'pool' || type === 'beach') {
-    return BD_HOGWARTS_BUILDING_ART[type];
+    return nation === 'ottoman' ? BD_OTTOMAN_BUILDING_ART[type] : BD_HOGWARTS_BUILDING_ART[type];
   }
   return BD_BUILDING_ART_BY_NATION[nation]?.[type] || null;
 }
@@ -6358,6 +6368,16 @@ const BD_NATION_PRESENTATION_SCALE = Object.freeze({
   }),
 });
 
+// Width of each painted silhouette relative to the 256-world-unit Ottoman hall.
+const OTTOMAN_HALL_WIDTH = 256;
+const OTTOMAN_WIDTH_IN_HALLS = Object.freeze({
+  house: 0.49, lumber_camp: 0.61, mine: 0.55, mill: 0.52,
+  tower: 0.42, stable: 0.88, barracks: 0.84, foundry: 0.80,
+  town_center: 1, castle: 2.25,
+  school: 0.88, printer_shop: 0.73, pool: 0.70, beach: 0.90,
+  park: 0.92, playground: 0.82,
+});
+
 // Ground registration for the English fortress master. The side bastions
 // reach the canvas edges. Their contact lines span the bottom quarter.
 const ENGLISH_CASTLE_ART = Object.freeze({ width: 1327, height: 1185, baseV: 0.87 });
@@ -6372,7 +6392,8 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   // Sockets, stairs and defending troops all use these modules in world units.
   const visualScale = def.fortification || def.wallAttachment
     ? 1 : Math.max(1, (def.visualScale || 1) * nationScale);
-  const artWidth = def.w * profile.artWidthScale;
+  const hallRatio = nation === 'ottoman' && OTTOMAN_WIDTH_IN_HALLS[type];
+  const artWidth = hallRatio ? OTTOMAN_HALL_WIDTH * hallRatio / visualScale : def.w * profile.artWidthScale;
   const minimumHumanHeights = BD_NATION_MINIMUM_HUMAN_HEIGHTS[nation]?.[type]
     ?? BD_MINIMUM_HUMAN_HEIGHTS[type] ?? 0;
   const crop = nation === 'starwars' && BD_BUILDING_SOURCE_RECT_BY_NATION.starwars[type];
@@ -6383,7 +6404,8 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   const scaledArtWidth = Math.max(artWidth * visualScale, minimumDisplayHeight * aspect);
   // The facade faces the camera. A round, map-fixed footprint contains its
   // masonry at every bearing without changing simulation geometry on a turn.
-  const groundRadius = crop || englishCastle ? scaledArtWidth * 0.5 : 0;
+  const registeredCastle = englishCastle || (nation === 'ottoman' && type === 'castle');
+  const groundRadius = crop || registeredCastle ? scaledArtWidth * 0.5 : 0;
   const plazaProfile = {
     radiusW: nation === 'starwars' ? 0.585 : nation === 'hogwarts' ? 0.60 : 0.56,
     radiusH: nation === 'starwars' ? 0.36 : nation === 'hogwarts' ? 0.39 : 0.36,
@@ -6393,7 +6415,7 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   const apronRx = Math.max(
     def.w * profile.apronWidthScale,
     def.w * plazaProfile.footprintW,
-    scaledArtWidth * (englishCastle ? 0.63 : plazaProfile.radiusW),
+    scaledArtWidth * (registeredCastle ? 0.63 : plazaProfile.radiusW),
   );
   const apronRy = Math.max(
     def.h * profile.apronDepthScale,
@@ -6418,11 +6440,23 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   };
 }
 
+function bdBuildingGroundProfile(building, nation, presentation) {
+  if (nation === 'hogwarts') return getHogwartsBuildingGroundProfile(building);
+  if (nation !== 'ottoman' || building.type !== 'castle') return null;
+  const [, , width, height] = BD_BUILDING_SOURCE_RECT_BY_NATION.ottoman.castle;
+  const displayHeight = presentation.displayArtWidth * height / width;
+  return {
+    top: -displayHeight * OTTOMAN_CASTLE_BASE_V,
+    depth: 2 * displayHeight * (1 - OTTOMAN_CASTLE_BASE_V),
+  };
+}
+
 // A billboard can present its long side in any world direction. Reserve the
 // swept courtyard radius for scenery even before its masonry is complete.
-export function englishCastleCourtRadius(building, sides) {
-  if (building.type !== 'castle' || (building.nation || sides?.[building.side]?.nation) !== 'england') return 0;
-  return getBuildingPresentation('castle', BUILDING_TYPES.castle, 'england').apronRx;
+export function castleCourtRadius(building, sides) {
+  const nation = building.nation || sides?.[building.side]?.nation;
+  if (building.type !== 'castle' || (nation !== 'england' && nation !== 'ottoman')) return 0;
+  return getBuildingPresentation('castle', BUILDING_TYPES.castle, nation).apronRx;
 }
 
 function bdProductionSourceRect(nation, type, naturalWidth, naturalHeight) {
@@ -6669,9 +6703,10 @@ function bdDrawConstructionSheet(g, image, building, nation, alpha) {
 }
 
 function bdConstructionSheetTop(building, nation, artWidth) {
-  const profile = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(building);
+  const presentation = getBuildingPresentation(building.type, undefined, nation);
+  const profile = bdBuildingGroundProfile(building, nation, presentation);
   const ground = profile
-    ? profile.depth * 0.5 / getBuildingPresentation(building.type, undefined, nation).visualScale
+    ? profile.depth * 0.5 / presentation.visualScale
     : building.h * 0.46 + 15;
   return ground - artWidth * 0.89;
 }
@@ -6985,6 +7020,7 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const imageH = visible.unscaledHeight;
   const registration = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(type, artKey);
   const baseV = registration?.baseV || (artKey === 'englishCastle' && ENGLISH_CASTLE_ART.baseV)
+    || (artKey === 'ottomanCastle' && OTTOMAN_CASTLE_BASE_V)
     || (nation === 'starwars' && STARWARS_BASE_V[type]);
   const bottom = baseV ? (1 - baseV) * imageH : def.h * 0.48 + 8;
   const left = -imageW / 2;
@@ -8957,9 +8993,8 @@ function drawBuilding(building, world, fieldMill = null, outlines = null) {
   ctx.save();
   ctx.translate(building.x, building.y);
   const nation = building.nation || world.sides[building.side].nation;
-  const ground = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(building);
-
   const presentation = getBuildingPresentation(building.type, BUILDING_TYPES[building.type], nation);
+  const ground = bdBuildingGroundProfile(building, nation, presentation);
   if (building.selected) {
     ctx.strokeStyle = '#E8DCA8';
     ctx.lineWidth = 2 / camera.zoom;
