@@ -33,7 +33,7 @@ function completeConstructor(world, constructor) {
 }
 
 function stationSite(townCenter) {
-  return { x: townCenter.x + 220, y: townCenter.y + 20 };
+  return { x: townCenter.x + 720, y: townCenter.y };
 }
 
 function forceCommanderThink(commander) {
@@ -67,6 +67,61 @@ test('villagers can place a station constructor that generates the full station,
   assert.equal(world.trains.length, 1);
   assert.equal(world.trains[0].stationId, station.id);
   assert.ok(tracks.some(track => track.id === world.trains[0].trackId));
+});
+
+test('rotated station sites and castles reserve room in either build order', () => {
+  const { world, builder } = makeRailWorld();
+  world.sides[0].nation = 'hogwarts';
+  world.resources = [];
+  const castle = createBuilding(0, 'castle', 2000, 2000, true, { nation: 'hogwarts' });
+  for (const rotation of [0, Math.PI / 4, Math.PI / 2, Math.PI]) {
+    const site = distance => ({
+      x: castle.x - Math.cos(rotation) * distance,
+      y: castle.y - Math.sin(rotation) * distance,
+    });
+    // At 400 the far tip of the starter track reaches into the castle clearance.
+    const close = site(400), clear = site(460);
+    world.buildings = [castle];
+    assert.equal(placeBuilding(world, 0, STATION_CONSTRUCTOR_TYPE, close.x, close.y, [builder], { rotation }).ok, false);
+    assert.equal(validatePlacement(world, 0, STATION_CONSTRUCTOR_TYPE, clear.x, clear.y, { rotation }).ok, true);
+    for (const type of [STATION_CONSTRUCTOR_TYPE, STATION_TYPE]) {
+      world.buildings = [createBuilding(0, type, close.x, close.y, type === STATION_TYPE, { rotation })];
+      assert.equal(validatePlacement(world, 0, 'castle', castle.x, castle.y).ok, false);
+    }
+  }
+});
+
+test('a track extension cannot cut across the edge of a castle', () => {
+  const { world } = makeRailWorld();
+  world.resources = [];
+  world.buildings = [
+    rail(1, 1000, 1000),
+    createBuilding(0, 'castle', 1250, 1100, true, { nation: 'hogwarts' }),
+  ];
+  assert.equal(validateTrackPlacement(world, 0, 1096, 1000).ok, false);
+  assert.equal(validateTrackPlacement(world, 0, 904, 1000).ok, true);
+});
+
+test('resuming a legacy overlap clears the castle while keeping its queue and railway intact', () => {
+  const { world, townCenter, builder } = makeRailWorld();
+  const site = stationSite(townCenter);
+  const placed = placeBuilding(world, 0, STATION_CONSTRUCTOR_TYPE, site.x, site.y, [builder]);
+  completeConstructor(world, placed.building);
+  const castle = createBuilding(0, 'castle', site.x + 300, site.y, true, { nation: 'england' });
+  castle.queue.push({ type: 'musk', progress: 0.4 });
+  world.buildings.push(castle);
+  const resume = w => restoreGameSnapshot(createGameSnapshot(w, new Commander(w, 1), {})).world;
+  const railway = w => w.buildings.filter(b => b.type === STATION_TYPE || b.type === TRACK_TYPE);
+  const restored = resume(world);
+  const repaired = restored.buildings.find(b => b.id === castle.id);
+  assert.notDeepEqual([repaired.x, repaired.y], [castle.x, castle.y]);
+  assert.equal(validatePlacement({ ...restored, buildings: restored.buildings.filter(b => b !== repaired) },
+    0, 'castle', repaired.x, repaired.y).ok, true);
+  assert.deepEqual(repaired.queue, castle.queue);
+  assert.deepEqual(railway(restored), railway(world));
+  assert.deepEqual(restored.trains, world.trains);
+  const again = resume(restored).buildings.find(b => b.id === castle.id);
+  assert.deepEqual([again.x, again.y], [repaired.x, repaired.y]);
 });
 
 test('rail placement snaps cleanly to starter track endpoints', () => {
@@ -301,8 +356,8 @@ test('railway AI commander state survives save and resume', () => {
     world,
     1,
     STATION_CONSTRUCTOR_TYPE,
-    enemyTownCenter.x - 220,
-    enemyTownCenter.y + 20,
+    enemyTownCenter.x - 720,
+    enemyTownCenter.y,
     [enemyBuilder],
     { rotation: Math.PI },
   );

@@ -1,14 +1,15 @@
 // Station footprints are painted on the terrain before the train, architecture
 // and people. All coordinates are relative to the same rails as the simulator.
 import { STATION_CONSTRUCTOR_TYPE } from '../railways.js';
+import { STATION_PLATFORM } from '../railway-geometry.js';
 import { getProductionArt } from './art-assets.js';
 
 export const STATION_STREET_ENTRANCE = Object.freeze({ x: -8, y: -73 });
 
-const LEFT = -180,
-  TOP = -87,
-  WIDTH = 373,
-  HEIGHT = 122,
+const LEFT = STATION_PLATFORM.left,
+  TOP = STATION_PLATFORM.back,
+  WIDTH = STATION_PLATFORM.right - LEFT,
+  HEIGHT = STATION_PLATFORM.front - TOP,
   SCALE = 3;
 const platform = [
   [-162, -55],
