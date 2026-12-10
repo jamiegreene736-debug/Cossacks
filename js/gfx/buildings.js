@@ -6224,6 +6224,9 @@ const BD_NATION_PRESENTATION_SCALE = Object.freeze({
   // Role-specific factors keep allied settlements readable beside normal-size
   // workers while preventing the castle and Town Center from swallowing the
   // battlefield.
+  // The English house doorways occupy about a quarter of the painted width.
+  // At this scale their openings are roughly 40 world units tall.
+  england: Object.freeze({ house: 1.42 }),
   hogwarts: Object.freeze({
     default: 0.90,
     town_center: 0.86,
@@ -6836,9 +6839,9 @@ function bdProductionYard(g, type, nation, width, bottom, seed) {
 // Flue centres measured in the source artwork. Smoke comes from the same roof
 // even when the rendering scale changes between building types.
 const BD_FLUES = {
-  englishHouse: [0.239, 0.010], englishCottage: [0.182, 0.052],
+  englishHouse: [0.833, 0.029], englishCottage: [0.182, 0.052],
   englishTownhouse: [0.300, 0.013], englishFoundry: [0.572, 0.017],
-  englishGabledHouse: [0.763, 0.012], englishAshlarHouse: [0.316, 0.014],
+  englishGabledHouse: [0.651, 0.031], englishAshlarHouse: [0.723, 0.030],
   ottomanHouse: [0.247, 0.047], ottomanFoundry: [0.548, 0.025],
   ottomanMerchantHouse: [0.773, 0.036],
 };
