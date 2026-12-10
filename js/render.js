@@ -33,6 +33,7 @@ import {
 import { canOccupyWall, fortificationCorners, isFortificationType } from './fortifications.js';
 import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
 import { artilleryPoseFrames, cavalryPoseFrames, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
+import { CIRCUS_COLUMNS, getCircusFrame } from './circus-animation.js';
 import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
 import { drawRegimentShadow } from './gfx/regiment-shadows.js';
@@ -771,7 +772,7 @@ function buildFactionCharacterDefs(nationKey, side, nat) {
       baseRadiusX: frame.baseRadiusX,
       baseRadiusY: frame.baseRadiusY,
       production: image ? {
-        image, sourceW: spec.sourceW, sourceH: spec.sourceH, sourceRow,
+        key: spec.key, image, sourceW: spec.sourceW, sourceH: spec.sourceH, sourceRow,
         destW: productionDestW,
         destH: productionDestH,
       } : null,
@@ -826,6 +827,9 @@ export function getFactionCharacterPresentation(unitType) {
 }
 
 export function getFactionCharacterFrameSources(unitType, worker = Boolean(UNIT_TYPES[unitType]?.worker)) {
+  if (Object.hasOwn(FACTION_CHARACTER_ART_SPECS.nightmare_circus.unitRows, unitType)) {
+    return Array.from({ length: CIRCUS_COLUMNS }, (_, i) => i);
+  }
   if (worker) {
     return [
       0,
@@ -1446,7 +1450,10 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const iy = u.py + (u.y - u.py) * alpha - Math.cos(rotation) * elevation;
   const witchVisual = isBroomWitch(u) ? getWitchFlightVisual(u, alpha) : null;
   let frame;
-  if (witchVisual && Number.isInteger(sp.flightFrameStart)) {
+  const circus = Object.hasOwn(FACTION_CHARACTER_ART_SPECS.nightmare_circus.unitRows, unitType);
+  if (circus) {
+    frame = getCircusFrame(u, worldTime, hoverKind === 'attack' && u.selected);
+  } else if (witchVisual && Number.isInteger(sp.flightFrameStart)) {
     const pose = getWitchFlightFrame(u);
     const clothPose = WITCH_CLOTH_POSES.indexOf(pose);
     const flutter = witchVisual.robeFlutter;
@@ -1467,7 +1474,7 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const fallbackFacing = (Math.abs(motionX) > 0.03
     ? Math.sign(motionX) : (facingValue >= 0) !== rearView ? 1 : -1);
   const regiment = unitType === 'musk' || unitType === 'pike' || unitType === 'cav';
-  const visualFacing = flightDirection?.facing ?? (regiment || unitType === 'starwars_skiff_rider'
+  const visualFacing = flightDirection?.facing ?? (regiment || circus || unitType === 'starwars_skiff_rider'
     ? regimentViewFacing(u, rotation, fallbackFacing, !u.moving && frame !== MILITARY_FRAME.READY) : fallbackFacing);
   const dir = visualFacing > 0 ? 0 : 1;
   context.save();
