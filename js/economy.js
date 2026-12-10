@@ -20,7 +20,7 @@ import {
   resolveWallStairAttachment, snapFortificationPlacement,
 } from './fortifications.js';
 import {
-  distanceToStructure, nearestPointOutsideStructure, structureBlocksGround, structureObstacleFrame,
+  distanceToPlacement, distanceToStructure, nearestPointOutsideStructure, structureBlocksGround, structureObstacleFrame,
   structureCorners, structuresOverlap,
 } from './obstacles.js';
 import { resolveWorkerAction } from './worker-animation.js';
@@ -30,7 +30,7 @@ import { isPeaceTime } from './truce.js';
 import { areHostileSides, sideFrontDirection } from './teams.js';
 import { isBroomWitch, isWitchGrounded } from './witch-flight.js';
 import {
-  STATION_CONSTRUCTOR_TYPE, TRACK_TYPE, completeGeneratedStations, validateTrackPlacement,
+  STATION_CONSTRUCTOR_TYPE, STATION_TYPE, TRACK_TYPE, completeGeneratedStations, validateTrackPlacement,
 } from './railways.js';
 
 let nextEntityId = 100000;
@@ -602,7 +602,7 @@ export function validatePlacement(world, side, type, x, y, options = {}) {
   const court = { x: candidate.x, y: candidate.y, radius: courtRadius };
   for (const r of world.resources) {
     if (!r.alive || r.amount <= 0) continue;
-    if (distanceToStructure(candidate, r.x, r.y) < r.radius + 10
+    if (distanceToPlacement(candidate, r.x, r.y) < r.radius + 10
       || (courtRadius && !clearsCastleCourt(court, r.x, r.y, r))) {
       return reject('Resource deposits must remain accessible.');
     }
@@ -613,6 +613,36 @@ export function validatePlacement(world, side, type, x, y, options = {}) {
   }, Infinity);
   if (nearestOwn > 900) return reject('Build within your settlement frontier.');
   return { ok: true, message: '', ...placement };
+}
+
+// Older blueprints could unfold against an existing castle. Move the castle
+// as one entity so player-built rail networks and trains keep all their links.
+export function repairStationCastleSpacing(world) {
+  const stations = world.buildings.filter(b => b.alive
+    && (b.type === STATION_TYPE || b.type === STATION_CONSTRUCTOR_TYPE));
+  for (const castle of world.buildings.filter(b => b.alive && b.type === 'castle')) {
+    const station = stations.find(s => structuresOverlap(castle, s, 14));
+    if (!station) continue;
+    const otherBuildings = world.buildings.filter(b => b !== castle);
+    const placementWorld = { ...world, buildings: otherBuildings };
+    const away = Math.atan2(castle.y - station.y, castle.x - station.x);
+    let moved = false;
+    for (let radius = 24; radius <= 900 && !moved; radius += 24) {
+      for (let i = 0; i < 32; i++) {
+        const angle = away + i * Math.PI / 16;
+        const x = castle.x + radius * Math.cos(angle);
+        const y = castle.y + radius * Math.sin(angle);
+        if (!validatePlacement(placementWorld, castle.side, 'castle', x, y, castle).ok) continue;
+        const site = { ...castle, x, y };
+        if (world.units.some(u => u.alive && distanceToStructure(site, u.x, u.y) < u.radius + 2)) continue;
+        castle.x = x;
+        castle.y = y;
+        world.navigationVersion = (world.navigationVersion || 0) + 1;
+        moved = true;
+        break;
+      }
+    }
+  }
 }
 
 function affordableCount(side, cost) {

@@ -6,7 +6,8 @@ import { BUILDING_TYPES } from './config.js';
 import {
   fortificationFrame, isFortificationType, isGatePassable,
 } from './fortifications.js';
-import { getBuildingPresentation } from './gfx/buildings.js';
+import { STATION_YARD, TRACK_BED_WIDTH, TRACK_LENGTH } from './railway-geometry.js';
+import { englishCastleCourtRadius, getBuildingPresentation, getHogwartsBuildingGroundProfile } from './gfx/buildings.js';
 
 const COLLISION_EPSILON = 0.05;
 
@@ -93,6 +94,10 @@ export function pointInsideStructure(building, x, y, clearance = 0) {
 
 export function distanceToStructure(building, x, y) {
   const frame = structureObstacleFrame(building);
+  return distanceToFrame(frame, x, y);
+}
+
+function distanceToFrame(frame, x, y) {
   if (!frame) return Infinity;
   if (frame.radius) return Math.max(0, Math.hypot(x - frame.x, y - frame.y) - frame.radius);
   const local = localPoint(frame, x, y);
@@ -165,12 +170,48 @@ function projectedRadius(frame, axis) {
     + frame.halfThickness * Math.abs(frame.normal.x * axis.x + frame.normal.y * axis.y);
 }
 
+function isRailwaySite(type) {
+  const def = BUILDING_TYPES[type];
+  return def?.stationConstructor || def?.station || def?.rail;
+}
+
+// Reserve the finished site while its blueprint is still small. Walking and
+// builder approach distances continue to use the current physical structure.
+function placementFrame(building, padding = 0, besideRailway = false) {
+  const frame = structureObstacleFrame(building, padding);
+  if (!frame) return null;
+  if (isRailwaySite(building.type)) {
+    if (BUILDING_TYPES[building.type].rail) {
+      return { ...frame, halfLength: TRACK_LENGTH / 2 + padding, halfThickness: TRACK_BED_WIDTH / 2 + padding };
+    }
+    const { left, right, back, front } = STATION_YARD;
+    const along = (left + right) / 2, across = (front + back) / 2;
+    return { ...frame,
+      x: building.x + frame.axis.x * along + frame.normal.x * across,
+      y: building.y + frame.axis.y * along + frame.normal.y * across,
+      halfLength: (right - left) / 2 + padding, halfThickness: (front - back) / 2 + padding };
+  }
+  if (besideRailway && building.type === 'castle') {
+    // The castle facade faces the camera. Its wide side can face the track
+    // at any map bearing, including after the player rotates the view.
+    const profile = building.nation === 'hogwarts' && getHogwartsBuildingGroundProfile(building);
+    const courtRadius = profile ? profile.width / 2 + 11 : englishCastleCourtRadius(building);
+    const radius = Math.max(frame.halfLength, courtRadius + padding);
+    return { ...frame, radius, halfLength: radius, halfThickness: radius };
+  }
+  return frame;
+}
+
+export function distanceToPlacement(building, x, y) {
+  return distanceToFrame(placementFrame(building), x, y);
+}
+
 export function structuresOverlap(first, second, clearance = 0) {
-  const left = structureObstacleFrame(first);
-  const right = structureObstacleFrame(second);
+  const left = placementFrame(first, 0, isRailwaySite(second?.type));
+  const right = placementFrame(second, 0, isRailwaySite(first?.type));
   if (!left || !right) return false;
-  if (left.radius) return distanceToStructure(second, left.x, left.y) < left.radius + clearance;
-  if (right.radius) return distanceToStructure(first, right.x, right.y) < right.radius + clearance;
+  if (left.radius) return distanceToFrame(right, left.x, left.y) < left.radius + clearance;
+  if (right.radius) return distanceToFrame(left, right.x, right.y) < right.radius + clearance;
   const dx = right.x - left.x;
   const dy = right.y - left.y;
   for (const axis of [left.axis, left.normal, right.axis, right.normal]) {
@@ -183,7 +224,7 @@ export function structuresOverlap(first, second, clearance = 0) {
 }
 
 export function structureCorners(building, padding = 0) {
-  const frame = structureObstacleFrame(building, padding);
+  const frame = placementFrame(building, padding);
   if (!frame) return [];
   const corners = [];
   for (const along of [-frame.halfLength, frame.halfLength]) {
