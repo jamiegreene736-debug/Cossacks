@@ -493,6 +493,10 @@ export function assignInfantryToWall(world, units, target, point = null, retry =
     if (position) occupied.set(wallAssignmentKey(assignment), { ...position, radius: unit.radius || 5 });
   }
   const slotsByRadius = new Map();
+  const slotsFor = radius => {
+    if (!slotsByRadius.has(radius)) slotsByRadius.set(radius, wallWalkSlots(segments, start, radius));
+    return slotsByRadius.get(radius);
+  };
   const eligible = units.filter(unit => unit.alive && unit.side === start.side && canOccupyWall(unit)
     && unit.state !== 'flee');
   let assigned = 0, queued = 0, unreachable = false;
@@ -505,9 +509,8 @@ export function assignInfantryToWall(world, units, target, point = null, retry =
     const previousKey = previous && wallAssignmentKey(previous);
     const aim = point && Number.isFinite(point.x) && Number.isFinite(point.y) ? point : unit;
     const radius = unit.radius || 5;
-    if (!slotsByRadius.has(radius)) slotsByRadius.set(radius, wallWalkSlots(segments, start, radius));
     let slot = null;
-    for (const candidate of slotsByRadius.get(radius)) {
+    for (const candidate of slotsFor(radius)) {
       if (!freeWallPosition(candidate, occupied, radius, previousKey)) continue;
       if (slot && slot.wallId !== candidate.wallId) break;
       if (!slot || Math.hypot(candidate.x - aim.x, candidate.y - aim.y)
@@ -542,7 +545,13 @@ export function assignInfantryToWall(world, units, target, point = null, retry =
     if (previousKey) occupied.delete(previousKey);
     const waiting = access.stair && !currentConnected && !ascendingHere
       ? waitingAt(world, access.stair.id, unit) : [];
-    const behindQueue = !retry && waiting.length && previous?.slotIndex == null;
+    // A gun gets the first vacancy large enough for its carriage. Until
+    // then, an infantryman can still occupy a narrow gap between posts.
+    const earlier = waiting.filter(other => !retry || other.wallOrder.ticket < previous.ticket);
+    const waitingSizes = new Set(earlier.map(other => other.radius || 5));
+    const behindQueue = slot && previous?.slotIndex == null && [...waitingSizes].some(size =>
+      slotsFor(size).some(post => freeWallPosition(post, occupied, size)));
+    if (retry && behindQueue) continue;
     let order;
     if (!slot || behindQueue) {
       const ticket = waiting.reduce((last, waiter) => Math.max(last, waiter.wallOrder.ticket), 0) + 1;
@@ -685,7 +694,7 @@ export function updateWallAssignment(world, unit, dt = Infinity) {
     if (world.time >= order.retryAt) {
       order.retryAt = world.time + 0.65;
       const waiting = waitingAt(world, stair.id, unit);
-      if (!waiting.some(other => other.wallOrder.ticket < order.ticket)) {
+      if (!waiting.some(other => other.wallOrder.ticket < order.ticket && other.radius === unit.radius)) {
         assignInfantryToWall(world, [unit], wall, { x: order.aimX, y: order.aimY }, true);
       }
       if (unit.wallOrder === order) {
