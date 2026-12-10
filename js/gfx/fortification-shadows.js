@@ -1,6 +1,6 @@
 // Ground-plane shadows for the whole visible curtain. Every silhouette in a
 // layer is filled together so adjoining sockets and bends never darken twice.
-import { GATE_ARCH, gatehouseDrums } from './gatehouse-geometry.js';
+import { GATE_ARCH, GATE_GALLERY, gatehouseDrums } from './gatehouse-geometry.js';
 import {
   fortificationFrame, GATE_WALK_ELEVATION, getGateOpenProgress,
   isWallSegmentType, WALL_STAIR_GEOMETRY, WALL_WALK_ELEVATION,
@@ -65,9 +65,10 @@ function drumShadow(path, frame, drum, rise, spread, lo, hi) {
   const tip = drum.height - drum.footOffset;
   for (let i = 0; i < 20; i++) {
     const a = i * Math.PI / 10;
-    const x = Math.cos(a) * (drum.width * 0.5 + spread);
+    const cosine = Math.cos(a);
+    const x = cosine * (drum.width * 0.45 + spread);
     const y = Math.sin(a) * (drum.footOffset + spread);
-    add(x, y, 0);
+    add(cosine * (drum.baseRadius + spread), y, 0);
     add(x, y, tip - drum.roofHeight);
   }
   add(0, 0, tip);
@@ -156,6 +157,16 @@ function buildPart(building, gateStep, interiorSide) {
       const edge = db + (db < 0 ? -1 : 1) * halfDepth * 0.79;
       const beam = 2.7 + spread;
       cast(path, frame, rectangle(da - aperture - 2, da + aperture + 2, edge - beam, edge + beam), 0);
+
+      // Project just the elevated lookout roof. Extruding it from the
+      // ground would fill the open gate with a solid rectangle of shadow.
+      const roof = GATE_GALLERY;
+      const height = (GATE_WALK_ELEVATION + 6.3 + roof.eave) * rise;
+      const roofAlong = height * (LIGHT_X * frame.axis.x + LIGHT_Y * frame.axis.y);
+      const roofAcross = -interiorSide * (thick + roof.outset)
+        + height * (LIGHT_X * frame.normal.x + LIGHT_Y * frame.normal.y);
+      cast(path, frame, rectangle(roofAlong - roof.halfLength, roofAlong + roof.halfLength,
+        roofAcross - roof.halfDepth, roofAcross + roof.halfDepth), 0);
     }
     return path;
   });
