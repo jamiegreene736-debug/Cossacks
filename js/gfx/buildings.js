@@ -6193,7 +6193,7 @@ export function getBuildingProductionArtSpec(nation, type, variant = 0) {
     return houses[variant % houses.length] || houses[0];
   }
   if (type === 'park') return BD_WORLD_PARK_ART[variant % BD_WORLD_PARK_ART.length];
-  if (type === 'playground') return { key: 'worldPlayground' };
+  if (type === 'playground') return { key: nation === 'hogwarts' ? 'hogwartsPlayground' : 'worldPlayground' };
   if (type === 'printer_shop') return { key: 'universalPrinterShop' };
   if (type === 'school' || type === 'pool' || type === 'beach') {
     return BD_HOGWARTS_BUILDING_ART[type];
@@ -6498,7 +6498,8 @@ const BD_HOGWARTS_GROUND = Object.freeze({
   parkTropical:  [507, 454, 0.449, 0.963, 0.93, 0.497, 0.959],
   parkOasis:     [507, 444, 0.446, 0.966, 0.94, 0.660, 0.938],
   parkAlpine:    [512, 461, 0.432, 0.965, 0.88, 0.710, 0.903],
-  playground:  [1136, 968, 0.489, 0.941, 0.90, 0.682, 0.874],
+  // The courtyard opens between the two limestone piers at the near right.
+  playground:  [1448, 1086, 0.475, 0.962, 0.985, 0.692, 0.928],
   printer_shop:[1200, 800, 0.647, 0.907, 0.74, 0.684, 0.865],
 });
 
@@ -7020,7 +7021,7 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   });
   if (nation === 'hogwarts') {
     sprite.groundShadow = registerHogwartsShadow(image, source, left, top, imageW, imageH, type);
-    if (type === 'playground') sprite.childrenOffsetY = bottom - (def.h * 0.48 + 8);
+    if (artKey === 'hogwartsPlayground') sprite.playCourt = { left, top, width: imageW };
   }
   if (artKey === 'englishDairyBarn') {
     sprite.dairyPen = { x: left, y: top, w: imageW, h: imageH };
@@ -7398,11 +7399,58 @@ function bdDrawWizardChild(g, child, side, worldTime) {
   bdWizardSpark(g, child, worldTime || 0);
 }
 
-function bdDrawWizardPlaygroundChildren(g, building, worldTime, offsetY = 0) {
+// Paths use a 200 by 150 drawing of the court so the children follow the
+// equipment through the same scale and facing changes as the painted sprite.
+const BD_PLAY_COURT_RESIDENTS = [
+  { frame: 0, seconds: 11, height: 16, path: [[57, 93], [79, 80], [97, 84], [87, 97], [68, 97]] },
+  { frame: 1, seconds: 10, height: 16, path: [[93, 98], [81, 91], [90, 86], [103, 89]] },
+  { frame: 2, seconds: 9, height: 14, path: [[84, 62], [93, 66], [102, 67], [113, 64], [102, 67], [93, 66]] },
+  // Down the brass slide, round the level entrance and back up the ramp.
+  { frame: 3, seconds: 18, height: 15, path: [[133, 65], [126, 82], [115, 95], [132, 100],
+    [151, 108], [175, 105], [183, 92], [178, 79], [162, 70], [143, 64]] },
+  { frame: 0, seconds: 4, height: 15, path: [[36, 92], [37, 92.5]] },
+  { frame: 1, seconds: 12, height: 15, path: [[62, 113], [74, 108], [89, 113], [73, 117]] },
+  { frame: 2, seconds: 8, height: 16, path: [[137, 98], [144, 93], [149, 97], [143, 102]] },
+  { frame: 3, seconds: 14, height: 14, path: [[56, 61], [65, 60], [67, 61]] },
+];
+
+function bdDrawPlayCourtResidents(g, court, sheet, time, id) {
+  g.save();
+  g.translate(court.left, court.top);
+  g.scale(court.width / 200, court.width / 200);
+  const residents = BD_PLAY_COURT_RESIDENTS.map((resident, index) => {
+    const phase = time / resident.seconds + id * 0.173 + index * 0.37;
+    return { ...resident, ...bdPlayPathPoint(resident.path, phase), phase };
+  }).sort((a, b) => a.y - b.y);
+  const sw = sheet.naturalWidth / 4;
+  const sh = sheet.naturalHeight;
+  for (const child of residents) {
+    const step = Math.sin(time * 6 + child.phase * BD_TAU);
+    const width = child.height * sw / sh;
+    g.save();
+    g.translate(child.x, child.y);
+    g.fillStyle = 'rgba(59,40,28,0.24)';
+    g.beginPath();
+    g.ellipse(0.5, 0, width * 0.28, width * 0.09, 0, 0, BD_TAU);
+    g.fill();
+    g.scale(child.facing, 1);
+    g.rotate(step * 0.024);
+    g.drawImage(sheet, child.frame * sw, 0, sw, sh,
+      -width / 2, -child.height - Math.abs(step) * 0.35, width, child.height);
+    g.restore();
+  }
+  g.restore();
+}
+
+function bdDrawWizardPlaygroundChildren(g, building, worldTime, court) {
   if (building.type !== 'playground' || !building.complete) return;
+  if (court) {
+    const sheet = getProductionArt('hogwartsPlaygroundChildren');
+    if (sheet) bdDrawPlayCourtResidents(g, court, sheet, worldTime, building.id);
+    return;
+  }
   const children = getWizardPlaygroundChildLayout(worldTime, building.id);
   g.save();
-  g.translate(0, offsetY);
   g.globalAlpha = 0.98;
   for (const child of children) bdDrawWizardChild(g, child, building.side, worldTime);
   g.restore();
@@ -8770,7 +8818,7 @@ function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMi
     bdDrawHearthSmoke(ctx, s.flue, worldTime || 0, building.id);
   }
 
-  bdDrawWizardPlaygroundChildren(ctx, building, worldTime || 0, s?.childrenOffsetY);
+  bdDrawWizardPlaygroundChildren(ctx, building, worldTime || 0, s?.playCourt);
 
   if (s?.flag) bdDrawWavingBritishFlag(ctx, worldTime || 0, s.flag);
 
