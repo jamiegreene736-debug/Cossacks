@@ -452,7 +452,7 @@ export function updateHud(world, selection) {
       ? `${entity.job.kind}:${entity.job.targetId || ''}:${entity.job.resourceType || ''}` : '';
     const wallState = entity.wallMount
       ? `mounted:${entity.wallMount.wallId}`
-      : entity.wallOrder ? `mounting:${entity.wallOrder.wallId}` : '';
+      : entity.wallOrder ? `${entity.wallOrder.ticket ? 'queued' : 'mounting'}:${entity.wallOrder.wallId}` : '';
     const rally = entity.entityKind === 'building'
       ? `${entity.rallyTargetId ?? ''}:${entity.rallyX ?? ''}:${entity.rallyY ?? ''}` : '';
     return `${entity.entityKind || 'unit'}:${entity.id}:${entity.queue?.length || 0}:${queueProgress}`
@@ -686,7 +686,9 @@ function renderSelection(world, selection) {
   info.textContent = Object.entries(byType).map(([type, count]) => `${count} ${UNIT_TYPES[type].label}`).join(' · ');
   detail.textContent = wallDefenders
     ? `${wallDefenders} defending the wall · click ground to descend or an enemy to focus fire.`
-    : 'Click ground to march; trained soldiers automatically engage nearby enemies and then resume their route. Right-click a wall with a completed staircase to post musketeers or polearm guards.';
+    : 'Click ground to march or click a wall walk with a completed staircase to send units up.';
+  const waiting = units.filter(unit => unit.wallOrder?.ticket).length;
+  if (waiting) detail.textContent = `${waiting} waiting at the stairs · ${wallDefenders} on the wall walk`;
   context.textContent = 'Formation and movement';
   formations.classList.remove('hidden');
 }
@@ -701,6 +703,7 @@ function rallyDescription(world, building) {
   if (!target) return 'Rally: ground waypoint';
   if (target.entityKind === 'resource') return `Rally: ${target.resourceType} · new villagers auto-gather`;
   const def = BUILDING_TYPES[target.type];
+  if (building.rallyOnWall) return 'Wall walk · recruits climb the stairs and queue when full';
   if (!target.complete) return `Rally: ${def.label} construction · new villagers auto-build`;
   if (target.type === 'farm' || def.workResources?.length) {
     return `Rally: ${def.label} · new villagers auto-work`;

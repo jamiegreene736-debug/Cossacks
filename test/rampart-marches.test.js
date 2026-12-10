@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { issuePrimaryUnitCommand } from '../js/input.js';
+import { issuePrimaryUnitCommand, setProductionBuildingPrimaryRallyAt } from '../js/input.js';
 import { pointBlocksGround } from '../js/navigation.js';
+import { UNIT_TYPES } from '../js/config.js';
+import { camera } from '../js/render.js';
+import { createGameSnapshot, restoreGameSnapshot } from '../js/savegame.js';
 import { Commander } from '../js/ai.js';
-import { assignBuilders, createBuilding } from '../js/economy.js';
+import { assignBuilders, createBuilding, queueUnit, stepEconomy } from '../js/economy.js';
 import { applyAttackOrder, applyMoveOrder, haltOrder } from '../js/formations.js';
 import {
   assignInfantryToWall, resolveWallStairAttachment, wallSlot, wallStairPoint,
@@ -221,4 +224,86 @@ test('a villager keeps their work order when the wall has no completed staircase
   assert.equal(result.assigned, 0);
   assert.match(result.message, /complete a Stone Staircase/);
   assert.equal(worker.job, job);
+});
+
+test('production clicks on the elevated walk rally mixed recruits via the stairs in every view', () => {
+  const { world, first, last, stair, raise } = fort();
+  world.units = [];
+  world.sides[0].popCap = 100;
+  const castle = raise('castle', first.x - 490, stair.y + stair.stairSide * 170);
+  const town = world.buildings.find(b => b.side === 0 && b.type === 'town_center');
+  town.x = castle.x;
+  town.y = castle.y + stair.stairSide * 420;
+  town.queue = [];
+  const slot = wallSlot(last, 3);
+  const angleBefore = camera.rotation;
+  try {
+    for (const angle of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+      camera.rotation = angle;
+      for (const building of [town, castle]) {
+        const hit = setProductionBuildingPrimaryRallyAt(world, [building],
+          slot.x - Math.sin(angle) * slot.elevation, slot.y - Math.cos(angle) * slot.elevation);
+        assert.equal(hit.target.id, last.id);
+        assert.ok(building.rallyOnWall);
+        assert.ok(Math.hypot(building.rallyX - slot.x, building.rallyY - slot.y) < 0.01);
+      }
+    }
+  } finally { camera.rotation = angleBefore; }
+  const recruits = [];
+  for (const type of ['gun', 'cav', 'pike', 'musk', 'villager']) {
+    assert.equal(queueUnit(world, type === 'villager' ? town : castle, type, 1, { free: true, trainTime: .01 }).queued, 1);
+    stepEconomy(world, .02);
+    const u = world.units.at(-1);
+    assert.equal(u.wallOrder.stairId, stair.id);
+    recruits.push(u);
+  }
+  const climbed = new Set();
+  for (let i = 0; i < 2800 && !recruits.every(u => u.wallMount); i++) {
+    step(world, 1 / 30);
+    for (const u of recruits) if (u.wallAscent) climbed.add(u.id);
+  }
+  assert.equal(climbed.size, recruits.length);
+  assert.ok(recruits.every(u => u.wallMount));
+  for (const [i, u] of recruits.entries()) {
+    assert.ok(recruits.slice(i + 1).every(v => Math.hypot(u.x - v.x, u.y - v.y) >= u.radius + v.radius + 1));
+  }
+});
+
+test('a full walk holds a spaced stair queue across saves and admits the first waiting unit', () => {
+  const { world, first, foot, gate, last } = fort();
+  world.buildings = world.buildings.filter(b => b !== gate && b !== last);
+  world.units = [];
+  const squad = Array.from({ length: 14 }, (_, i) =>
+    spawnUnit(world, 0, 'musk', foot.x + (i % 4) * 18, foot.y + (i + 1) * 15));
+  const result = assignInfantryToWall(world, squad, first);
+  assert.equal(result.assigned, 10);
+  assert.equal(result.queued, 4);
+  for (let i = 0; i < 1500; i++) step(world, 1 / 30);
+  const loaded = restoreGameSnapshot(createGameSnapshot(world, new Commander(world, 1))).world;
+  loaded.state = 'running';
+  const waiters = loaded.units.filter(u => u.wallOrder?.ticket);
+  const posted = loaded.units.filter(u => u.wallMount);
+  assert.equal(posted.length, 10);
+  assert.equal(waiters.length, 4);
+  for (const [i, u] of waiters.entries()) {
+    assert.ok(Math.hypot(u.x - u.wallOrder.x, u.y - u.wallOrder.y) < 7);
+    assert.ok(waiters.slice(i + 1).every(v => Math.hypot(u.x - v.x, u.y - v.y) > 20));
+  }
+  haltOrder([waiters[1]]);
+  posted[0].alive = false;
+  for (let i = 0; i < 900 && !waiters[0].wallMount; i++) step(loaded, 1 / 30);
+  assert.equal(waiters[0].wallMount?.wallId, first.id);
+  assert.equal(waiters[1].wallOrder, null);
+  assert.ok(waiters[2].wallOrder.ticket && waiters[3].wallOrder.ticket);
+});
+
+test('every faction unit can reach a wall slot through a staircase', () => {
+  const { world, first, stair, foot } = fort();
+  for (const type of Object.keys(UNIT_TYPES)) {
+    world.units = [];
+    const unit = spawnUnit(world, 0, type, foot.x, foot.y + stair.stairSide * 36);
+    assert.equal(assignInfantryToWall(world, [unit], first).assigned, 1, type);
+    for (let i = 0; i < 600 && !unit.wallMount; i++) step(world, 1 / 30);
+    assert.equal(unit.wallMount?.wallId, first.id, type);
+  }
 });

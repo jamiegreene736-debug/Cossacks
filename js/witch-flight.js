@@ -201,10 +201,10 @@ export function moveBroomWitch(unit, directionX, directionY, speed, distance, st
   const playful = Math.sin((unit.flightTime - course.startedAt) / WITCH_PLAYFUL_PERIOD * TAU + course.phase) * 0.055;
   // A navigation waypoint can run through a narrow gap between buildings.
   // Keep the visual bank and acceleration while steering along that tested leg.
-  const routedWork = unit.type === 'villager' && unit.job && unit.navigationPath?.length > 0;
-  const curveWeight = routedWork ? 0
+  const followRoute = unit.wallOrder || (unit.type === 'villager' && unit.job && unit.navigationPath?.length > 0);
+  const curveWeight = followRoute ? 0
     : course.sign * course.curvature * (0.22 + arrivalT * 0.78) * airborneT + playful * airborneT;
-  const avoidance = obstacleAvoidance(routedWork ? null : options.world, unit, initial.x, initial.y);
+  const avoidance = obstacleAvoidance(followRoute ? null : options.world, unit, initial.x, initial.y);
   const steered = normalize(
     initial.x - initial.y * curveWeight + avoidance.x * (0.85 + avoidance.strength),
     initial.y + initial.x * curveWeight + avoidance.y * (0.85 + avoidance.strength),
@@ -258,7 +258,7 @@ export function stepWitchFlight(unit, dt) {
   initializeWitchFlight(unit);
   unit.flightTime += dt;
 
-  const landing = unit.state === 'land' || unit.state === 'work' || Boolean(unit.wallMount);
+  const landing = unit.state === 'land' || unit.state === 'work' || Boolean(unit.wallMount || unit.wallTravel || unit.wallAscent);
   const casting = unit.fireT > 0;
   const braking = !unit.flightThrusted && Math.hypot(unit.flightVx, unit.flightVy) > 0.5;
   const speed = Math.hypot(unit.flightVx, unit.flightVy);

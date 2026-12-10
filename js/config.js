@@ -566,7 +566,7 @@ export const BUILDING_TYPES = {
   },
   wall_stairs: {
     label: 'Stone Staircase',
-    description: 'Villagers and foot soldiers can climb these steps to walk along connected walls and gates.',
+    description: 'All units can climb these steps and form ranks on connected walls and gates. When the walk fills, units wait at the foot of the stairs.',
     w: WALL_STAIR_GEOMETRY.width, h: WALL_STAIR_GEOMETRY.run, radius: 37, visualScale: 1.05, hp: 760, buildTime: 9,
     cost: { wood: 15, stone: 55 }, wallAttachment: true, hotkey: 'X',
     wallModule: 'ramp',

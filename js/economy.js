@@ -12,7 +12,7 @@ import { countryParkVariant } from './countries.js';
 import { productionFront, rallyRecruit } from './production-rally.js';
 import { applyMoveOrder, homeGuardRallyPoint } from './formations.js';
 import {
-  dismountWallUnits, fortificationAxis, fortificationFrame,
+  assignInfantryToWall, dismountWallUnits, fortificationAxis, fortificationFrame,
   fortificationsOverlap, fortificationsShareEndpoint,
   isFortificationType, normalizeFortificationOrientation,
   nearestFriendlyFortificationEndpoint,
@@ -1187,11 +1187,13 @@ function validRallyTarget(building, target) {
   return target.entityKind === 'building' && target.side === building.side;
 }
 
-export function setRallyPoint(building, x, y, target = null) {
+export function setRallyPoint(building, x, y, target = null, onWall = false) {
   if (!building?.alive || !BUILDING_TYPES[building.type]?.trains) return false;
   const durableTarget = validRallyTarget(building, target) ? target : null;
-  building.rallyX = durableTarget?.x ?? x;
-  building.rallyY = durableTarget?.y ?? y;
+  building.rallyOnWall = Boolean(onWall && durableTarget?.complete
+    && (isFortificationType(durableTarget.type) || durableTarget.type === 'wall_stairs'));
+  building.rallyX = building.rallyOnWall ? x : durableTarget?.x ?? x;
+  building.rallyY = building.rallyOnWall ? y : durableTarget?.y ?? y;
   building.rallyTargetId = durableTarget?.id ?? null;
   return true;
 }
@@ -1234,6 +1236,10 @@ function applyRallyOrder(world, building, unit) {
     return 'move';
   }
   const target = getRallyTarget(world, building);
+  if (building.rallyOnWall && target) {
+    const result = assignInfantryToWall(world, [unit], target, { x: building.rallyX, y: building.rallyY });
+    if (result.assigned || result.queued) return 'wall';
+  }
   if (unit.type === 'villager' && target) {
     if (target.entityKind === 'building' && !target.complete
       && assignBuilders(world, [unit], target)) return 'build';

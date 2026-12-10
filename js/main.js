@@ -766,7 +766,8 @@ function applyRemoteCommand(command) {
       const units = livingUnitsById(command.unitIds, command.side);
       const target = entityById(command.targetId);
       const point = Number.isFinite(command.x) && Number.isFinite(command.y) ? { x: command.x, y: command.y } : null;
-      return assignInfantryToWall(world, units, target, point).assigned > 0;
+      const result = assignInfantryToWall(world, units, target, point);
+      return Boolean(result.assigned || result.queued);
     }
     if (command.kind === 'attack') {
       const units = livingUnitsById(command.unitIds, command.side);
@@ -796,9 +797,10 @@ function applyRemoteCommand(command) {
       if (!buildings.length) return false;
       const resource = findResourceAt(world, command.x, command.y);
       const ownEntity = findEntityAt(world, command.x, command.y, command.side);
-      const target = resource || (ownEntity?.entityKind === 'building' ? ownEntity : null);
+      const target = 'targetId' in command ? entityById(command.targetId)
+        : resource || (ownEntity?.entityKind === 'building' ? ownEntity : null);
       let changed = false;
-      for (const building of buildings) changed = setRallyPoint(building, command.x, command.y, target) || changed;
+      for (const building of buildings) changed = setRallyPoint(building, command.x, command.y, target, command.onWall) || changed;
       return changed;
     }
     if (command.kind === 'place-building') {

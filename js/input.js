@@ -478,30 +478,29 @@ function issueOrder(screenX, screenY) {
   }
 }
 
-export function setBuildingRallyAt(world, selected, x, y) {
+export function setBuildingRallyAt(world, selected, x, y, requireTarget = false) {
   const buildings = selected.filter(entity => entity?.alive && entity.entityKind === 'building');
   if (!world || buildings.length === 0) return null;
   const side = buildings[0].side;
+  const surface = pickRampartSurface(world, x, y, camera.rotation, side);
   const resource = findResourceAt(world, x, y);
   const ownEntity = findEntityAt(world, x, y, side);
-  const target = resource?.entityKind === 'resource' || resource?.side === side
-    ? resource
-    : ownEntity?.entityKind === 'building' ? ownEntity : null;
+  const target = surface?.building || (resource?.entityKind === 'resource' || resource?.side === side
+    ? resource : ownEntity?.entityKind === 'building' ? ownEntity : null);
+  if (requireTarget && !target) return null;
+  const point = surface || { x, y };
   let changed = false;
-  for (const building of buildings) changed = setRallyPoint(building, x, y, target) || changed;
-  return changed ? { target } : null;
+  for (const building of buildings) {
+    changed = setRallyPoint(building, point.x, point.y, target, Boolean(surface)) || changed;
+  }
+  return changed ? { target, surface } : null;
 }
 
 export function setTownCenterPrimaryRallyAt(world, selected, x, y) {
   const buildings = selected.filter(entity => entity?.alive && entity.entityKind === 'building'
     && entity.type === 'town_center');
   if (!world || buildings.length === 0) return null;
-  const side = buildings[0].side;
-  const resource = findResourceAt(world, x, y);
-  const ownEntity = findEntityAt(world, x, y, side);
-  const target = resource || (ownEntity?.entityKind === 'building' ? ownEntity : null);
-  if (!target) return null;
-  const rally = setBuildingRallyAt(world, buildings, x, y);
+  const rally = setBuildingRallyAt(world, buildings, x, y, true);
   return rally ? { ...rally, buildings } : null;
 }
 
@@ -516,9 +515,9 @@ export function setProductionBuildingPrimaryRallyAt(world, selected, x, y) {
 
 function announceBuildingRally(world, selectedBuildings, point, rally) {
   const rallyTarget = rally.target;
-  const targetX = rallyTarget?.x ?? point.x;
-  const targetY = rallyTarget?.y ?? point.y;
-  world.flags.push({ x: targetX, y: targetY, life: 1.2, max: 1.2, rally: true });
+  const targetX = rally.surface?.x ?? rallyTarget?.x ?? point.x;
+  const targetY = rally.surface?.y ?? rallyTarget?.y ?? point.y;
+  world.flags.push({ x: targetX, y: targetY, elevation: rally.surface?.elevation || 0, life: 1.2, max: 1.2, rally: true });
   const townCenterSelected = selectedBuildings.some(building => building.type === 'town_center');
   if (townCenterSelected) primaryBuildingRallyArmed = false;
   const targetDef = rallyTarget?.entityKind === 'building' ? BUILDING_TYPES[rallyTarget.type] : null;
@@ -542,8 +541,8 @@ function announceBuildingRally(world, selectedBuildings, point, rally) {
     kind: 'rally',
     side: selectedBuildings[0]?.side,
     buildingIds: selectedBuildings.map(building => building.id),
-    x: point.x,
-    y: point.y,
+    targetId: rallyTarget?.id ?? null, onWall: Boolean(rally.surface),
+    x: rally.surface?.x ?? point.x, y: rally.surface?.y ?? point.y,
   });
 }
 
@@ -646,7 +645,7 @@ function orderRampart(world, units, building, point) {
   const infantry = units.filter(unit => unit.side === building.side && canOccupyWall(unit));
   if (!infantry.length) return false;
   const result = assignInfantryToWall(world, infantry, building, point);
-  if (result.assigned) {
+  if (result.assigned || result.queued) {
     const mark = point || { x: building.x, y: building.y, elevation: 0 };
     world.flags.push({ x: mark.x, y: mark.y, elevation: mark.elevation, life: 1.2, max: 1.2, rally: true });
     callbacks.onPlayerCommand?.({ kind: 'mount-wall', side: building.side,
@@ -654,7 +653,7 @@ function orderRampart(world, units, building, point) {
       ...(point && { x: point.x, y: point.y }) });
     callbacks.onOrder?.('move');
   }
-  callbacks.onToast?.(result.message, result.assigned ? 'good' : 'danger');
+  callbacks.onToast?.(result.message, result.assigned || result.queued ? 'good' : 'danger');
   return true;
 }
 
