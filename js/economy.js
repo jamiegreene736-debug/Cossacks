@@ -887,19 +887,6 @@ export function planWallRun(
   };
 }
 
-function assignBuildersToRun(builders, buildings) {
-  if (!buildings.length) return;
-  const ids = buildings.map(building => building.id);
-  for (const worker of builders) {
-    if (!worker.alive || worker.side !== buildings[0].side || worker.type !== 'villager') continue;
-    worker.job = { kind: 'build', targetId: ids[0], queue: ids.slice(1) };
-    worker.workAction = 'build';
-    worker.orderTarget = null;
-    worker.target = null;
-    clearVillagerPath(worker);
-  }
-}
-
 export function placeWallRun(
   world, sideIndex, startX, startY, endX, endY, builders, orientation = 'horizontal', pathPoints = null,
 ) {
@@ -918,7 +905,7 @@ export function placeWallRun(
   ));
   world.buildings.push(...buildings);
   world.navigationVersion = (world.navigationVersion || 0) + 1;
-  assignBuildersToRun(validBuilders, buildings);
+  assignBuilders(world, validBuilders, buildings[0], buildings.slice(1).map(segment => segment.id));
   return {
     ...plan,
     buildings,
@@ -1010,12 +997,20 @@ export function executeMarketTrade(
   };
 }
 
-export function assignBuilders(world, workers, building) {
+export function assignBuilders(world, workers, building, remainingSiteIds = []) {
   if (!building || !building.alive || building.complete) return false;
   let assigned = false;
   for (const worker of workers) {
     if (!worker.alive || worker.type !== 'villager' || worker.side !== building.side) continue;
+    // Finish the new order (including its wall segments), then resume interrupted orders.
+    const pending = new Set(remainingSiteIds);
+    if (worker.job?.kind === 'build') {
+      pending.add(worker.job.targetId);
+      for (const id of worker.job.queue || []) pending.add(id);
+    }
+    pending.delete(building.id);
     worker.job = { kind: 'build', targetId: building.id };
+    if (pending.size) worker.job.queue = [...pending];
     worker.workAction = 'build';
     worker.orderTarget = null;
     worker.target = null;
@@ -1628,9 +1623,10 @@ function advanceBuildQueue(world, worker, origin = null) {
   while (queue.length) {
     const targetId = queue.shift();
     const target = world.buildings.find(building => building.id === targetId);
-    if (!target?.alive || target.complete) continue;
+    if (!target?.alive || target.complete || target.side !== worker.side) continue;
     worker.job = { kind: 'build', targetId, queue };
     worker.workAction = 'build';
+    clearVillagerPath(worker);
     return true;
   }
   const nearby = nearbyUnfinishedConstruction(world, worker, origin);
@@ -2162,6 +2158,8 @@ export function onBuildingDestroyed(world, building) {
   }
   for (const worker of world.units) {
     if (worker.job?.targetId === building.id || removedFieldIds.has(worker.job?.targetId)) {
+      if (worker.job.kind === 'build' && worker.job.queue?.length
+        && advanceBuildQueue(world, worker, building)) continue;
       if (worker.job.autoGather && worker.job.phase === 'deliver') continue;
       if (worker.job.autoGather) {
         seekResourceWork(world, worker);
