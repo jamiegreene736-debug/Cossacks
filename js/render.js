@@ -5,6 +5,7 @@ import { WORLD, NATIONS, UNIT_TYPES, BUILDING_TYPES } from './config.js';
 import { buildTerrain, drawTerrain, drawTree, buildMinimapTerrain, visitVisibleTerrainTrees, drawTerrainTree } from './gfx/terrain.js';
 import { characterBakeBox, getRegisteredCharacterPose } from './gfx/character-registration.js';
 import { infantryEquipment, includeInfantryEquipment, paintInfantryPack, paintInfantryWeapon } from './gfx/infantry-equipment.js';
+import { getWizardFrame, wizardSpriteDef } from './gfx/wizard-art.js';
 import { drawCavalryPainting } from './gfx/cavalry-art.js';
 import { drawSoldier, INF_W, INF_H, INF_AX, INF_AY } from './gfx/infantry.js';
 import {
@@ -750,6 +751,13 @@ function buildFactionCharacterDefs(nationKey, side, nat) {
       worker, broomWitch, frame, w, h, ax, ay,
       productionDestW, productionDestH,
     } = presentation;
+    if (unitType === 'wizard_worker' || unitType === 'wizard_duelist') {
+      const wizardImage = getProductionArt('hogwartsWizard');
+      if (wizardImage) {
+        defs[unitType] = wizardSpriteDef(wizardImage, frame, worker);
+        continue;
+      }
+    }
     const flightFrameStart = broomWitch && broomImage ? 0 : null;
     const frames = flightFrameStart === null
       ? getFactionCharacterFrameSources(unitType, worker).map(column => ['idle', 0, null, column])
@@ -1034,7 +1042,7 @@ function buildNationSprites(nationKey, side = 0) {
       if (production) {
         const onGround = sourceKind !== 'witch-flight'
           || row === 2 || (row === 0 && resolvedSourceFrame === 0);
-        separateFooting = onGround && rampartInfantry && sourceKind !== 'witch-flight';
+        separateFooting = onGround && (rampartInfantry || def.wizardStride) && sourceKind !== 'witch-flight';
         if (onGround && !separateFooting && type !== 'cav') paintProductionFooting(g, def, side);
         g.imageSmoothingEnabled = true;
         g.imageSmoothingQuality = 'high';
@@ -1103,7 +1111,7 @@ function buildNationSprites(nationKey, side = 0) {
       }
       if (separateFooting) {
         const footing = { ax: def.ax - box.x, ay: def.ay - box.y, baseRadiusX: def.baseRadiusX,
-          baseRadiusY: def.baseRadiusY, military: true, shortMarker: type === 'musk' || type === 'pike', side };
+          baseRadiusY: def.baseRadiusY, military: def.military, shortMarker: type === 'musk' || type === 'pike', side };
         c.footing = footing;
         reflected.footing = { ...footing, ax: box.w - footing.ax };
       }
@@ -1112,6 +1120,7 @@ function buildNationSprites(nationKey, side = 0) {
     out[type] = {
       w: def.w, h: def.h, ax: def.ax, ay: def.ay,
       flightFrameStart: def.flightFrameStart,
+      wizardStride: def.wizardStride,
       paintedPoses: Boolean(def.production || def.flightProduction),
       getPose(direction, frameIndex) {
         const facing = frames[direction];
@@ -1446,7 +1455,9 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const iy = u.py + (u.y - u.py) * alpha - Math.cos(rotation) * elevation;
   const witchVisual = isBroomWitch(u) ? getWitchFlightVisual(u, alpha) : null;
   let frame;
-  if (witchVisual && Number.isInteger(sp.flightFrameStart)) {
+  if (sp.wizardStride) {
+    frame = getWizardFrame(u, sp.wizardStride, alpha);
+  } else if (witchVisual && Number.isInteger(sp.flightFrameStart)) {
     const pose = getWitchFlightFrame(u);
     const clothPose = WITCH_CLOTH_POSES.indexOf(pose);
     const flutter = witchVisual.robeFlutter;
@@ -1467,7 +1478,7 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const fallbackFacing = (Math.abs(motionX) > 0.03
     ? Math.sign(motionX) : (facingValue >= 0) !== rearView ? 1 : -1);
   const regiment = unitType === 'musk' || unitType === 'pike' || unitType === 'cav';
-  const visualFacing = flightDirection?.facing ?? (regiment || unitType === 'starwars_skiff_rider'
+  const visualFacing = flightDirection?.facing ?? (regiment || sp.wizardStride || unitType === 'starwars_skiff_rider'
     ? regimentViewFacing(u, rotation, fallbackFacing, !u.moving && frame !== MILITARY_FRAME.READY) : fallbackFacing);
   const dir = visualFacing > 0 ? 0 : 1;
   context.save();
@@ -1493,8 +1504,14 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
     return;
   }
   const pose = sp.getPose(dir, frame);
-  drawAnimatedCharacterFrame(context, outline || u.wallElevation > 0 ? pose : infantryFrameOnGround(pose), sp,
-    witchVisual?.motion || getCharacterMotion(u, visualFacing), outline);
+  const image = outline || u.wallElevation > 0 ? pose : infantryFrameOnGround(pose);
+  if (sp.wizardStride) {
+    // The atlas contains the full weight transfer; its planted foot stays on the paving.
+    drawPoseImage(context, image, -sp.ax, -sp.ay, sp.w, sp.h, outline);
+  } else {
+    drawAnimatedCharacterFrame(context, image, sp,
+      witchVisual?.motion || getCharacterMotion(u, visualFacing), outline);
+  }
   if (!outline) {
     drawThrowingTorch(u, 0, 0, visualFacing);
     drawStarWarsEnergyBlade(u, visualFacing);

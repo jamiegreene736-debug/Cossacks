@@ -8056,13 +8056,7 @@ function bdProductionResourceSprite(res, step, image, art) {
       g.scale(-1, 1);
       g.drawImage(image, 0, top, width, height);
     } else {
-      // Rebalance just the stone shaft around a human-height wicket. The
-    // watch chamber, slate roof and the footing keep their original anchors.
-    const w = image.naturalWidth || image.width, h = image.naturalHeight || image.height;
-    for (const [a, b] of [[0, 0.56], [0.56, 0.72], [0.72, 1]]) {
-      const start = heightFraction(a), end = heightFraction(b);
-      g.drawImage(image, 0, h * a, w, h * (b - a), left, top + height * start, width, height * (end - start));
-    }
+      g.drawImage(image, left, top, width, height);
     }
     g.restore();
 
