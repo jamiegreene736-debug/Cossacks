@@ -63,11 +63,11 @@ function groundShadow(g, axis, normal, width, run) {
 
 // Size each foreground stamp to its actual projected rail or abutment, instead
 // of reserving three full fortification-sized canvases per climbing direction.
-export function wallStairCoverBounds(axis, normal, layer) {
+export function wallStairCoverBounds(axis, normal, layer, landingInset = WALL_STAIR_GEOMETRY.landingInset) {
   const { width, run } = WALL_STAIR_GEOMETRY;
   const half = width / 2;
   const xs = layer === 'head' ? [-half, half] : [layer * (half - 5), layer * (half + 1)];
-  const ds = layer === 'head' ? [-run / 2, -run / 2 + WALL_STAIR_GEOMETRY.landingInset] : [-run / 2, run / 2];
+  const ds = layer === 'head' ? [-run / 2, -run / 2 + landingInset] : [-run / 2, run / 2];
   const points = xs.flatMap((x) =>
     ds.flatMap((d) =>
       [0, WALL_WALK_ELEVATION + 10].map((z) => [x * axis.x + d * normal.x, x * axis.y + d * normal.y - z]),
@@ -80,8 +80,8 @@ export function wallStairCoverBounds(axis, normal, layer) {
   return [left, top, right - left, bottom - top];
 }
 
-export function drawWallStairMasonry(g, axis, normal, nation, built, layer = null) {
-  const { width, run, steps, clearHalfWidth, landingInset } = WALL_STAIR_GEOMETRY;
+export function drawWallStairMasonry(g, axis, normal, nation, built, layer = null, landingInset = WALL_STAIR_GEOMETRY.landingInset) {
+  const { width, run, steps, clearHalfWidth } = WALL_STAIR_GEOMETRY;
   const half = width / 2;
   const foot = run / 2,
     upper = -run / 2;

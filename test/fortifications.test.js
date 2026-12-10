@@ -328,7 +328,8 @@ test('stone staircases snap to a completed wall and preserve their attachment', 
   const stairs = placeBuilding(world, 0, 'wall_stairs', 900, 1635, [worker]);
   assert.equal(stairs.ok, true);
   assert.equal(stairs.building.wallId, unfinished.id);
-  assert.equal(stairs.building.orientation, unfinished.orientation);
+  assert.equal(stairs.building.orientation, Math.PI / 2);
+  assert.equal(stairs.building.parallelStair, true);
   assert.equal(stairs.building.stairSide, 1);
   assert.equal(world.sides[0].resources.stone, 945);
   assert.equal(world.sides[0].resources.wood, 985);

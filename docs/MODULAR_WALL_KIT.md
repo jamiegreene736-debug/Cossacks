@@ -65,7 +65,7 @@ Completed modules draw from a stamp cache keyed by camera-relative orientation, 
   in two rows, 18 world units apart (4 slots on short modules, 10 on full modules and 8 on gates).
 - Outer parapet is visual only for blocking; units stay on the walk elevation
   (`WALL_WALK_ELEVATION` / gate elevation).
-- Each staircase has 12 treads along a 64-unit run. The 36-unit-wide stair seats its landing 8 units inside the curtain footprint and rises to the 40-unit firing walk.
+- New stairs run parallel to full-length walls. Their 12 treads rise to a level, 24-unit landing where troops turn through an opening onto the 40-unit-high walk. Short modules and previously built stairs keep their transverse flight and eight-unit landing.
 
 ## Materials / textures
 

@@ -9,6 +9,12 @@ export const WALL_STAIR_GEOMETRY = Object.freeze({
   width: 36, run: 64, steps: 12, landingInset: 8, clearHalfWidth: 14,
 });
 
+// A side-entry landing has space to turn onto the curtain. Old and short
+// transverse stairs retain their original footprint and eight-unit landing.
+export function stairLandingLength(stair) {
+  return stair?.parallelStair ? 24 : WALL_STAIR_GEOMETRY.landingInset;
+}
+
 export const GATE_PASSAGE_HALF_WIDTH = 16.5;
 
 // The towers flank the aperture outside the paved bridge. Their round bases

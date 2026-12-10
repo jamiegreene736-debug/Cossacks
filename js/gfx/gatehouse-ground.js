@@ -39,6 +39,31 @@ function bakeThreshold() {
   }
   g.closePath(); g.fill();
   g.save(); g.clip();
+  // Stagger hand-set cobbles through the entire vault. The irregular ends
+  // settle into the approach gravel, while the wheel tracks polish the crowns.
+  const stone = ['#aa987d', '#b3a187', '#a29077', '#b4a58e', '#958873'];
+  for (let row = -10; row <= 10; row++) {
+    const y = row * 4.55;
+    let x = -edge - (row % 2 === 0 ? 4.3 : 0);
+    while (x < edge + 2) {
+      const span = 5.5 + random() * 3.8;
+      const fade = Math.min(1, (reach - Math.abs(y)) / 11);
+      g.globalAlpha = Math.max(0, fade - random() * (1 - fade));
+      g.beginPath();
+      g.roundRect(x + .24, y + .23 + random() * .27, span - .58, 3.94, .85);
+      g.fillStyle = stone[Math.floor(random() * stone.length)]; g.fill();
+      g.strokeStyle = '#756b59'; g.lineWidth = .36; g.stroke();
+      g.fillStyle = 'rgba(232,214,177,.49)';
+      g.fillRect(x + 1.2, y + .65, span - 2.5, .34);
+      x += span;
+    }
+  }
+  g.globalAlpha = 1;
+  const vault = g.createLinearGradient(0, -reach, 0, reach);
+  for (const [at, shade] of [[0,0],[.18,0],[.29,.26],[.5,.5],[.71,.29],[.82,0],[1,0]]) {
+    vault.addColorStop(at, 'rgba(45,40,34,' + shade + ')');
+  }
+  g.fillStyle = vault; g.fillRect(-edge - 2, -reach, width, 2 * reach);
   for (let i = 0; i < 1700; i++) {
     const y = (random() * 2 - 1) * reach;
     const fade = Math.min(1, (reach - Math.abs(y)) / 13);
