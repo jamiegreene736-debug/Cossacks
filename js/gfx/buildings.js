@@ -8212,7 +8212,7 @@ function bdDrawFortificationFoundation(g, building, world) {
   }
 }
 
-function drawFoundation(building, nation, worldTime, world, fieldMill = null) {
+function drawFoundation(building, nation, worldTime, world, fieldMill = null, g = ctx) {
   const w = building.w, h = building.h;
   const p = Math.max(0, Math.min(1, building.progress));
   const hw = w * 0.44, hh = h * 0.40;
@@ -8229,7 +8229,6 @@ function drawFoundation(building, nation, worldTime, world, fieldMill = null) {
   const rr = bdRnd(base);                    // the earth pad and spoil only
   const rrFoot = bdRnd(base ^ 0x5bf03635);   // footing stones
   const rrPile = bdRnd(base ^ 0x165667b1);   // material pile
-  const g = ctx;
   if (building.type === 'wall_stairs') {
     bdPaintWallStairs(g, building, building.progress, true);
     return;
@@ -8493,7 +8492,14 @@ function bdDrawWavingBritishFlag(g, worldTime, socket) {
 
 const visibleRampartStamps = new WeakMap();
 
-function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMill = null) {
+function drawOccludingStamp(stamp, outlines) {
+  if (!stamp) return;
+  const { c, x, y, w, h } = stamp;
+  ctx.drawImage(c, x, y, w, h);
+  outlines?.cover(ctx, x, y, w, h, mask => mask.drawImage(c, x, y, w, h));
+}
+
+function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMill = null, outlines = null) {
   const def = BUILDING_TYPES[building.type];
   if (building.type === 'farm') { drawFarm(building, fieldMill); return; }
 
@@ -8501,7 +8507,7 @@ function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMi
   const damageStage = hpFraction < 0.30 ? 2 : hpFraction < 0.66 ? 1 : 0;
   if (building.type === 'wall_stairs') {
     const stairs = bdWallStairSprite(building, damageStage, nation);
-    if (stairs) ctx.drawImage(stairs.c, stairs.x, stairs.y, stairs.w, stairs.h);
+    drawOccludingStamp(stairs, outlines);
     return;
   }
   if (isFortificationType(building.type)) {
@@ -8523,8 +8529,7 @@ function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMi
       if (visibleRampartStamps.get(building)?.sprite !== fortification) {
         visibleRampartStamps.set(building, { sprite: fortification, interiorSide: renderProfile.interiorSide });
       }
-      ctx.drawImage(fortification.c, fortification.x, fortification.y,
-        fortification.w, fortification.h);
+      drawOccludingStamp(fortification, outlines);
     } else {
       // Keep a solid curtain if the full bake is still warming up / failed.
       // Never use the construction/lite path here — that sparse face + moss
@@ -8554,7 +8559,7 @@ function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMi
     : 0;
   const s = bdBuildingSprite(building.type, def, building.side, nation,
     (nat && nat.roof) || BMAT.SLATE, variant, damageStage, animFrame);
-  if (s) ctx.drawImage(s.c, s.x, s.y, s.w, s.h);
+  drawOccludingStamp(s, outlines);
 
   if (s?.dairyPen && building.alive) drawDairyHerd(ctx, s.dairyPen, building.id, worldTime);
 
@@ -8703,7 +8708,7 @@ function bdBarColour(table, frac) {
  * The per-building entry point. One blit for the piece, plus selection and
  * health, both in the reserved UI hue family.
  */
-function drawBuilding(building, world, fieldMill = null) {
+function drawBuilding(building, world, fieldMill = null, outlines = null) {
   ctx.save();
   ctx.translate(building.x, building.y);
   const nation = building.nation || world.sides[building.side].nation;
@@ -8763,8 +8768,20 @@ function drawBuilding(building, world, fieldMill = null) {
   const visualGroundY = bdVisualGroundY(building);
   ctx.save();
   bdApplyBuildingArtTransform(ctx, building, nation, presentation, camera.rotation);
-  if (building.complete) drawCompleteBuilding(building, nation, world.time, world, fieldMill);
-  else drawFoundation(building, nation, world.time, world, fieldMill);
+  if (building.complete) drawCompleteBuilding(building, nation, world.time, world, fieldMill, outlines);
+  else {
+    drawFoundation(building, nation, world.time, world, fieldMill);
+    if (outlines?.count) {
+      // Construction sheets and scaffolds cross-fade. Replay that same paint
+      // into the small overlap mask so gaps between the beams stay open.
+      const [x, y, w, h] = bdBoxFor(building.type, BUILDING_TYPES[building.type]);
+      const { artWidth, top } = bdConstructionSheetLayout(building, nation);
+      const left = Math.min(x, -artWidth / 2), upper = Math.min(y, top);
+      outlines.cover(ctx, left, upper, Math.max(x + w, artWidth / 2) - left,
+        Math.max(y + h, top + artWidth) - upper,
+        mask => drawFoundation(building, nation, world.time, world, fieldMill, mask));
+    }
+  }
   if (building.complete) bdDrawRepairOverlay(building, world.time, ground, visualScale);
   ctx.restore();
 
