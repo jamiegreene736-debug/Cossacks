@@ -6108,7 +6108,7 @@ const BD_MINIMUM_HUMAN_HEIGHTS = Object.freeze({
 
 const BD_NATION_MINIMUM_HUMAN_HEIGHTS = Object.freeze({
   // Keep the single-storey stable level with the barracks roofline.
-  england: Object.freeze({ castle: 8.3, stable: 3.1 }),
+  england: Object.freeze({ castle: 8.3, stable: 3.1, barracks: 2.9 }),
   starwars: Object.freeze({
     // The StarWars village uses broad cinematic silhouettes with very small
     // painted doors and vents. Give that faction a taller human yardstick so
