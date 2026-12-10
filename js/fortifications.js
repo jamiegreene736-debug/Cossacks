@@ -4,6 +4,7 @@
 // simulation and art from quietly disagreeing about where a wall exists.
 
 import { BUILDING_TYPES, WORLD, UNIT_TYPES } from './config.js';
+import { MILITARY_ART_SPECS } from './gfx/art-assets.js';
 import { clearUnitPath, findUnitPath, pointBlocksGround } from './navigation.js';
 
 import {
@@ -396,7 +397,9 @@ function wallAssignmentKey(assignment) {
 
 // Mounted units and artillery need room for the horse and gun carriage.
 function deckClearance(radius) {
-  return radius > 5 ? radius * 1.6 : radius;
+  if (radius >= UNIT_TYPES.gun.radius) return MILITARY_ART_SPECS.gun.baseRadiusX;
+  if (radius >= UNIT_TYPES.cav.radius) return MILITARY_ART_SPECS.cav.baseRadiusX;
+  return radius;
 }
 
 function freeWallPosition(candidate, occupied, radius, previousKey) {
@@ -458,12 +461,13 @@ function waitingSpot(world, unit, stair, others, ticket) {
     ? Math.max(index, (other.wallOrder.waitIndex ?? -1) + 1) : index, 0);
   for (let i = first; i < first + others.length + 96; i++) {
     const file = Math.floor(i / 8);
-    const along = (file % 2 ? 1 : -1) * Math.ceil(file / 2) * 32;
+    const along = (file % 2 ? 1 : -1) * Math.ceil(file / 2) * 80;
     const back = (i % 8 + 1) * 32 * side;
     const x = foot.x + axis.x * along - axis.y * back;
     const y = foot.y + axis.y * along + axis.x * back;
     if (pointBlocksGround(world, x, y, unit.radius + 2)
-      || others.some(other => Math.hypot(x - other.wallOrder.x, y - other.wallOrder.y) < 30)) continue;
+      || others.some(other => Math.hypot(x - other.wallOrder.x, y - other.wallOrder.y)
+        < Math.max(30, deckClearance(unit.radius) + deckClearance(other.radius) + 3))) continue;
     if (unit.wallOrder?.ticket === ticket && unit.wallOrder.x === x && unit.wallOrder.y === y
       && (Number.isFinite(unit.orderX) || Math.hypot(unit.x - x, unit.y - y) <= 6)) return { x, y, i };
     const path = findUnitPath(world, unit.x, unit.y, x, y, unit.radius + 2);
