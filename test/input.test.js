@@ -5,8 +5,8 @@ import { createWorld, spawnUnit, step } from '../js/sim.js';
 import { WORLD } from '../js/config.js';
 import { OPENING_PEACE_SECONDS } from '../js/truce.js';
 import {
-  assignVillagersToConstruction, assignVillagersToRepair, canPlayerSelectEntity,
-  findPlayerSelectableEntityAt, findSelectableUnitsOfType, getSelection,
+  assignVillagersToConstruction, assignVillagersToRepair, beginPlacement, canPlayerSelectEntity,
+  findPlayerSelectableEntityAt, findSelectableUnitsOfType, getMovePreview, getSelection,
   getVillagerAttackTargetAt, getVillagerRepairTargetAt, initInput, isOpenGroundMoveTarget,
   isSecondaryPointerEvent, issuePrimaryUnitCommand, issueVillagerAttack,
   issueVillagerGroundMove, selectEntitiesById, setBuildingRallyAt,
@@ -187,6 +187,62 @@ function findOpenPoint(world) {
   }
   throw new Error('Expected the generated battlefield to contain open ground.');
 }
+
+test('the first map click after a build order releases the builders and preserves their job', () => {
+  const previousWindow = globalThis.window, previousDocument = globalThis.document;
+  const oldCamera = { ...camera };
+  globalThis.window = new FakeElement('WINDOW');
+  globalThis.document = new FakeElement('DOCUMENT');
+  const canvas = new FakeElement('CANVAS');
+  const click = (point, button = 0) => {
+    canvas.dispatchEvent(mouseEvent('mousedown', button, point));
+    window.dispatchEvent(mouseEvent('mouseup', button, point));
+  };
+  try {
+    const world = makeWorld();
+    Object.assign(world, { buildings: [], resources: [], units: [] });
+    Object.assign(camera, { x: 1900, y: 1500, zoom: 1, rotation: 0 });
+    const site = { clientX: 200, clientY: 180 };
+    const ground = { clientX: 500, clientY: 350 };
+    const at = screenToWorld(site.clientX, site.clientY);
+    const worker = spawnUnit(world, 0, 'villager', at.x - 130, at.y);
+    const house = createBuilding(0, 'house', at.x, at.y, false);
+    world.buildings.push(house);
+    const commands = [];
+    const assign = workers => ({ ok: assignVillagersToConstruction(world, workers, house) });
+    initInput(canvas, new FakeElement('CANVAS'), () => world, {
+      onPlaceBuilding: (_type, _x, _y, workers) => assign(workers),
+      onPlanWallRun: () => ({ ok: true, segments: [] }),
+      onPlaceWallRun: (_x0, _y0, _x1, _y1, workers) => assign(workers),
+      onPlayerCommand: cmd => commands.push(cmd),
+    });
+    setControlledSide(0);
+    for (const order of ['house', 'wall', 'resume-left', 'resume-right']) {
+      selectEntitiesById(world, [worker.id]);
+      worker.job = null;
+      if (order === 'house' || order === 'wall') beginPlacement(order);
+      click(site, order === 'resume-right' ? 2 : 0);
+      assert.equal(worker.job?.targetId, house.id, order);
+      assert.deepEqual(getSelection(), [worker], order);
+      const count = commands.length;
+      window.dispatchEvent(mouseEvent('mousemove', 0, ground));
+      assert.equal(getMovePreview(), null, order);
+      click(ground);
+      assert.deepEqual(getSelection(), [], order);
+      assert.equal(worker.job?.targetId, house.id, order);
+      assert.equal(commands.length, count, order);
+    }
+    selectEntitiesById(world, [worker.id]);
+    click(ground);
+    assert.equal(commands.at(-1)?.kind, 'move');
+    assert.equal(worker.job, null);
+  } finally {
+    setControlledSide(0);
+    Object.assign(camera, oldCamera);
+    globalThis.window = previousWindow;
+    globalThis.document = previousDocument;
+  }
+});
 
 test('open-ground move targets exclude units, buildings, and resources', () => {
   const world = makeWorld();
