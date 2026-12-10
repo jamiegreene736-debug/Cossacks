@@ -307,3 +307,16 @@ test('every faction unit can reach a wall slot through a staircase', () => {
     assert.equal(unit.wallMount?.wallId, first.id, type);
   }
 });
+
+test('an infantry-sized gap stays usable while artillery waits for a wider post', () => {
+  const { world, first, foot, gate, last } = fort();
+  world.buildings = world.buildings.filter(b => b !== gate && b !== last);
+  world.units = [];
+  const squad = Array.from({ length: 9 }, (_, i) => spawnUnit(world, 0, 'musk', foot.x + i, foot.y));
+  assert.equal(assignInfantryToWall(world, squad, first).assigned, 9);
+  const gun = spawnUnit(world, 0, 'gun', foot.x, foot.y + 32);
+  assert.equal(assignInfantryToWall(world, [gun], first).queued, 1);
+  const guard = spawnUnit(world, 0, 'pike', foot.x, foot.y + 64);
+  assert.equal(assignInfantryToWall(world, [guard], first).assigned, 1);
+  assert.ok(gun.wallOrder.ticket);
+});
