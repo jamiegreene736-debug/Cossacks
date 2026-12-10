@@ -652,7 +652,7 @@ export function repairStationCastleSpacing(world) {
 }
 
 function affordableCount(side, cost) {
-  if (side?.unlimitedResources) return 256;
+  if (side?.unlimitedResources) return Infinity;
   let count = Infinity;
   for (const resourceType of RESOURCE_KEYS) {
     const price = cost[resourceType] || 0;
@@ -710,11 +710,9 @@ function wallPathMetrics(path) {
   return { lengths, total: lengths.at(-1) };
 }
 
-function pointAlongWallPath(path, metrics, distance) {
+function pointAlongWallPath(path, metrics, distance, index) {
   if (path.length === 1 || metrics.total < 0.001) return { ...path[0] };
   const target = Math.max(0, Math.min(metrics.total, distance));
-  let index = 1;
-  while (index < metrics.lengths.length - 1 && metrics.lengths[index] < target) index++;
   const segmentStart = metrics.lengths[index - 1];
   const segmentLength = Math.max(0.001, metrics.lengths[index] - segmentStart);
   const mix = (target - segmentStart) / segmentLength;
@@ -741,10 +739,10 @@ function initialWallPathAngle(path, fallbackOrientation) {
   return Math.atan2(axis.y, axis.x);
 }
 
-function planCurvedWallRun(world, sideIndex, startX, startY, endX, endY,
+function planCurvedWallRun(world, sideIndex, startX, startY,
   orientation, path, metrics, maxAffordable) {
   const def = BUILDING_TYPES.wall;
-  const requestedCount = Math.max(1, Math.min(256, Math.floor(metrics.total / def.w) + 1));
+  const requestedCount = Math.max(1, Math.floor(metrics.total / def.w) + 1);
   const limit = Math.min(requestedCount, maxAffordable);
   const firstAngle = initialWallPathAngle(path, orientation);
   const firstAxis = { x: Math.cos(firstAngle), y: Math.sin(firstAngle) };
@@ -760,8 +758,11 @@ function planCurvedWallRun(world, sideIndex, startX, startY, endX, endY,
   const segments = [];
   let blockedMessage = '';
 
+  let pathIndex = 1;
   for (let index = 0; index < limit; index++) {
-    const target = pointAlongWallPath(path, metrics, Math.min(metrics.total, (index + 0.5) * def.w));
+    const distance = Math.min(metrics.total, (index + 0.5) * def.w);
+    while (pathIndex < path.length - 1 && metrics.lengths[pathIndex] < distance) pathIndex++;
+    const target = pointAlongWallPath(path, metrics, distance, pathIndex);
     target.x += offsetX;
     target.y += offsetY;
     const dx = target.x - endpoint.x;
@@ -799,7 +800,7 @@ function planCurvedWallRun(world, sideIndex, startX, startY, endX, endY,
     return { ok: false, segments, requestedCount, message: blockedMessage || 'No wall section fits there.' };
   }
   const cost = { stone: segments.length * def.cost.stone };
-  const limitedByResources = requestedCount > maxAffordable;
+  const limitedByResources = segments.length === maxAffordable && requestedCount > maxAffordable;
   const limitedByObstacle = segments.length < limit;
   const suffix = limitedByResources
     ? ' · run shortened to available stone'
@@ -833,6 +834,9 @@ export function planWallRun(
   const path = pathPoints && wallPath(pathPoints, startX, startY, endX, endY);
   const metrics = path && wallPathMetrics(path);
   const travel = metrics?.total ?? Math.hypot(endX - startX, endY - startY);
+  if (!Number.isFinite(travel) || ![startX, startY, endX, endY].every(Number.isFinite)) {
+    return { ok: false, segments: [], message: 'Choose a wall path inside the map.' };
+  }
   const tap = travel < 6;
   const gap = !tap && travel <= def.w + 2 * BUILDING_TYPES.wall.h
     ? fitWallGap(world, sideIndex, 'wall', (startX + endX) / 2, (startY + endY) / 2,
@@ -847,7 +851,7 @@ export function planWallRun(
   }
   if (pathPoints) {
     return planCurvedWallRun(
-      world, sideIndex, startX, startY, endX, endY, orientation, path, metrics, maxAffordable,
+      world, sideIndex, startX, startY, orientation, path, metrics, maxAffordable,
     );
   }
 
@@ -856,7 +860,7 @@ export function planWallRun(
   const axis = fortificationAxis(first.orientation);
   const projection = (endX - first.x) * axis.x + (endY - first.y) * axis.y;
   const direction = projection < 0 ? -1 : 1;
-  const requestedCount = Math.max(1, Math.min(256, Math.floor(Math.abs(projection) / def.w) + 1));
+  const requestedCount = Math.max(1, Math.floor(Math.abs(projection) / def.w) + 1);
   const limit = Math.min(requestedCount, maxAffordable);
   const previewWorld = { ...world, buildings: world.buildings.slice() };
   const segments = [];
@@ -888,7 +892,7 @@ export function planWallRun(
     return { ok: false, segments, requestedCount, message: blockedMessage || 'No wall section fits there.' };
   }
   const cost = { stone: segments.length * def.cost.stone };
-  const limitedByResources = requestedCount > maxAffordable;
+  const limitedByResources = segments.length === maxAffordable && requestedCount > maxAffordable;
   const limitedByObstacle = segments.length < limit;
   const suffix = limitedByResources
     ? ' · run shortened to available stone'

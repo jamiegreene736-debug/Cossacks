@@ -673,6 +673,51 @@ test('grounded and airborne riders can be selected and targeted on their bodies 
   }
 });
 
+test('holding a wall drag at the screen edge extends the preview and orders the same route', async () => {
+  const previousWindow = globalThis.window, previousDocument = globalThis.document;
+  const previousCamera = { ...camera };
+  const window = new FakeElement('WINDOW'), document = new FakeElement('DOCUMENT');
+  const canvas = new FakeElement('CANVAS'), minimap = new FakeElement('CANVAS');
+  document.getElementById = id => id === 'minimap' ? minimap : null;
+  globalThis.window = window;
+  globalThis.document = document;
+  const input = await import('../js/input.js');
+  const world = createWorld({ playerNation: 'england', enemyNation: 'ottoman' });
+  world.resources = [];
+  world.sides[0].resources.stone = 1500;
+  let order;
+  try {
+    input.resetForBattle();
+    setControlledSide(0);
+    Object.assign(camera, { x: 800, y: 1000, zoom: 1, rotation: 0 });
+    const start = { clientX: 640, clientY: 400 };
+    const edge = { clientX: window.innerWidth - 1, clientY: 400 };
+    const ground = screenToWorld(start.clientX, start.clientY);
+    world.buildings = [createBuilding(0, 'town_center', ground.x, ground.y - 300, true)];
+    initInput(canvas, minimap, () => world, {
+      onValidatePlacement: (...args) => validatePlacement(world, 0, ...args),
+      onPlanWallRun: (...args) => planWallRun(world, 0, ...args),
+      onPlaceWallRun: (x, y, ex, ey, workers, orientation, points) =>
+        (order = planWallRun(world, 0, x, y, ex, ey, orientation, points)),
+    });
+    window.dispatchEvent(mouseEvent('mousemove', 0, start));
+    beginPlacement('wall');
+    canvas.dispatchEvent(mouseEvent('mousedown', 0, start));
+    window.dispatchEvent(mouseEvent('mousemove', 0, edge));
+    const initial = input.getPlacementPreview().segments.length;
+    for (let i = 0; i < 180; i++) input.updateInput(1 / 60);
+    const preview = input.getPlacementPreview().segments;
+    assert.ok(preview.length > initial + 20);
+    window.dispatchEvent(mouseEvent('mouseup', 0, edge));
+    assert.deepEqual(order.segments, preview);
+  } finally {
+    input.resetForBattle();
+    Object.assign(camera, previousCamera);
+    globalThis.window = previousWindow;
+    globalThis.document = previousDocument;
+  }
+});
+
 test('clicking the visible end of a raised wall joins the same foundation in every camera view', async () => {
   const previousWindow = globalThis.window, previousDocument = globalThis.document;
   const previousCamera = { ...camera };

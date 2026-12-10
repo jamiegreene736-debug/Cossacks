@@ -99,6 +99,41 @@ test('dragged wall runs place the longest affordable contiguous prefix', () => {
   assert.deepEqual(worker.job.queue, placed.buildings.slice(1).map(building => building.id));
 });
 
+test('one wall order can wind across the map for more than 256 connected sections', () => {
+  const path = [{ x: 650, y: 700 }];
+  for (let row = 0; row < 5; row++) {
+    const direction = row % 2 === 0 ? 1 : -1;
+    const x = direction === 1 ? 5950 : 650;
+    const y = 700 + 640 * row;
+    path.push({ x, y });
+    if (row === 4) break;
+    for (let turn = 1; turn <= 16; turn++) {
+      const angle = Math.PI * turn / 16;
+      path.push({ x: x + direction * 320 * Math.sin(angle), y: y + 320 * (1 - Math.cos(angle)) });
+    }
+  }
+  for (const unlimited of [false, true]) {
+    const world = makeWorld();
+    world.resources = [];
+    world.buildings = [createBuilding(0, 'town_center', 650, 300, true)];
+    const side = world.sides[0];
+    side.unlimitedResources = unlimited;
+    side.resources.stone = unlimited ? 0 : 10000;
+    const worker = builder();
+    const run = placeWallRun(world, 0, path[0].x, path[0].y, path.at(-1).x, path.at(-1).y,
+      [worker], 'horizontal', path);
+    assert.ok(run.requestedCount > 300);
+    assert.equal(run.buildings.length, run.requestedCount, run.message);
+    assert.equal(worker.job.queue.length, run.buildings.length - 1);
+    assert.equal(side.resources.stone, unlimited ? 0 : 10000 - run.buildings.length * 25);
+    for (let i = 1; i < run.buildings.length; i++) {
+      const ends = fortificationEndpoints(run.buildings[i - 1]);
+      assert.ok(fortificationEndpoints(run.buildings[i]).some(a =>
+        ends.some(b => Math.hypot(a.x - b.x, a.y - b.y) < 0.001)));
+    }
+  }
+});
+
 test('a freehand wall run starts on an existing endpoint and keeps every section connected', () => {
   const world = makeWorld();
   world.resources = [];
