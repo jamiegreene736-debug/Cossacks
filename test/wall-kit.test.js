@@ -7,7 +7,7 @@ import {
   fortificationAxis, fortificationEndpoints, fortificationsShareEndpoint, isWallSegmentType,
   gateGroundDrums, lineHitsFortificationMasonry, normalizeFortificationGeometry, pointInsideFortification,
   resolveUnitFortificationCollision, resolveWallStairAttachment,
-  wallSlot, wallSlotCount, wallStairPoint, WALL_WALK_ELEVATION, WALL_WALK_HALF_WIDTH,
+  stairLandingLength, stairOpening, wallSlot, wallSlotCount, wallStairPoint, WALL_WALK_ELEVATION, WALL_WALK_HALF_WIDTH,
 } from '../js/fortifications.js';
 import {
   WALL_KIT_PIECES, WALL_MODULE_LENGTH_2M, WALL_MODULE_LENGTH_4M,
@@ -182,22 +182,29 @@ test('both rows fit the paved walk and leave room for guards at a shared right-a
   }
 });
 
-test('a rotated stair seats its last eight units level with the firing walk', () => {
-  for (const orientation of [0, Math.PI / 4, Math.PI / 2, Math.PI]) {
-    const wall = createBuilding(0, 'wall', 1000, 1600, true, { orientation });
-    const axis = fortificationAxis(orientation);
-    const town = createBuilding(0, 'town_center', wall.x - axis.y * 260, wall.y + axis.x * 260, true);
-    const world = makeWorld([wall, town]);
-    const placement = resolveWallStairAttachment(world, 0, wall.x, wall.y);
-    const stair = createBuilding(0, 'wall_stairs', placement.x, placement.y, true, placement);
-    const foot = wallStairPoint(stair, wall, 0), lip = wallStairPoint(stair, wall, 0.875);
-    const top = wallStairPoint(stair, wall, 1), [socket] = wallKitSockets(stair);
-    assert.ok(Math.abs(Math.hypot(top.x - foot.x, top.y - foot.y) - 64) < 1e-8);
-    assert.ok(Math.abs(Math.hypot(top.x - lip.x, top.y - lip.y) - 8) < 1e-8);
-    assert.ok(Math.abs(Math.hypot(top.x - wall.x, top.y - wall.y) - 16) < 1e-8);
-    assert.equal(foot.elevation, 0);
-    assert.equal(lip.elevation, WALL_WALK_ELEVATION);
-    assert.deepEqual([socket.id, socket.x, socket.y, socket.elevation], ['host', top.x, top.y, top.elevation]);
+test('rotated stairs meet the open kerb on a level landing from either village side', () => {
+  for (const type of ['wall', 'wall_short']) for (const side of [-1, 1]) {
+    for (const orientation of [0, Math.PI / 4, Math.PI / 2, Math.PI]) {
+      const wall = createBuilding(0, type, 1000, 1600, true, { orientation });
+      const axis = fortificationAxis(orientation);
+      const town = createBuilding(0, 'town_center', wall.x - side * axis.y * 260, wall.y + side * axis.x * 260, true);
+      const world = makeWorld([wall, town]);
+      const fit = resolveWallStairAttachment(world, 0, wall.x, wall.y);
+      const stair = createBuilding(0, 'wall_stairs', fit.x, fit.y, true, fit);
+      const foot = wallStairPoint(stair, wall, 0), top = wallStairPoint(stair, wall, 1);
+      const lip = wallStairPoint(stair, wall, 1 - stairLandingLength(stair) / 64);
+      assert.ok(Math.abs(Math.hypot(top.x - foot.x, top.y - foot.y) - 64) < 1e-8);
+      const alongTravel = (top.x - foot.x) * axis.x + (top.y - foot.y) * axis.y;
+      assert.ok(Math.abs(Math.abs(alongTravel) - (type === 'wall' ? 64 : 0)) < 1e-8);
+      assert.equal(foot.elevation, 0);
+      assert.equal(lip.elevation, WALL_WALK_ELEVATION);
+      const [socket] = wallKitSockets(stair), gap = stairOpening(stair);
+      const dx = socket.x - wall.x, dy = socket.y - wall.y;
+      assert.ok(Math.abs(dx * axis.x + dy * axis.y - gap.along) < 1e-8);
+      assert.ok(Math.abs((-dx * axis.y + dy * axis.x) * side - 16) < 1e-8);
+      assert.equal(socket.elevation, WALL_WALK_ELEVATION);
+      assert.equal(gap.side, side);
+    }
   }
 });
 

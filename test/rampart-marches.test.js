@@ -127,7 +127,8 @@ test('a defender can fire on a close explicit target and descends for one beyond
 test('a squad reserves distinct physical positions on the two ranks of a sharp turn', () => {
   const { world, first, gate, last, foot, guard } = fort();
   world.buildings = world.buildings.filter(b => b !== gate && b !== last);
-  const angle = Math.PI * 5 / 6;
+  // Bend away from the flight. A wall folded back across its foot blocks ground access.
+  const angle = -Math.sign(foot.y - first.y) * Math.PI * 5 / 6;
   const bent = createBuilding(0, 'wall', first.x + 44 + Math.cos(angle) * 44,
     first.y + Math.sin(angle) * 44, true, { orientation: angle });
   world.buildings.push(bent);
@@ -164,7 +165,7 @@ test('two marching files occupy separate stair treads and separate lanes on the 
   const foot = wallStairPoint(stair, null, 0);
   const other = spawnUnit(world, 0, 'pike', foot.x + 14, foot.y);
   assert.equal(assignInfantryToWall(world, [guard, other], last).assigned, 2);
-  assert.ok(Math.abs(guard.orderX - other.orderX) >= 10);
+  assert.ok(Math.hypot(guard.orderX - other.orderX, guard.orderY - other.orderY) >= 10);
   const crossed = new Map();
   for (let tick = 0; tick < 520 && crossed.size < 2; tick++) {
     step(world, 1 / 30);

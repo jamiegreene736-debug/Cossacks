@@ -1,7 +1,7 @@
 // Resolve a pointer on an elevated surface back to its supporting world point.
 // The same projection works for flat paving, inclined gate wings and stairs.
 import { deckHeight, fortificationFrame, isFortificationType, wallStairPoint,
-  WALL_STAIR_GEOMETRY, WALL_WALK_HALF_WIDTH } from './fortifications.js';
+  stairLandingLength, WALL_STAIR_GEOMETRY, WALL_WALK_HALF_WIDTH } from './fortifications.js';
 
 export function pickRampartSurface(world, x, y, rotation = 0, side = null) {
   const sx = Math.sin(rotation), sy = Math.cos(rotation);
@@ -28,7 +28,7 @@ export function pickRampartSurface(world, x, y, rotation = 0, side = null) {
     const frame = fortificationFrame(b.type, b.x, b.y, b.orientation, 0, b.w);
     if (b.type === 'wall_stairs') {
       const foot = wallStairPoint(b, null, 0), top = wallStairPoint(b, null, 1);
-      const landing = wallStairPoint(b, null, 1 - WALL_STAIR_GEOMETRY.landingInset / WALL_STAIR_GEOMETRY.run);
+      const landing = wallStairPoint(b, null, 1 - stairLandingLength(b) / WALL_STAIR_GEOMETRY.run);
       testStrip(b, foot, landing, frame.axis, WALL_STAIR_GEOMETRY.clearHalfWidth);
       testStrip(b, landing, top, frame.axis, WALL_STAIR_GEOMETRY.clearHalfWidth);
       continue;

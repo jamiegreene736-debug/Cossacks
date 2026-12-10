@@ -11,7 +11,7 @@ import { WALL_BODY_WIDTH, WALL_WALK_HALF_WIDTH, WALL_WALK_ELEVATION, GATE_WALK_E
   WALL_STAIR_GEOMETRY } from './fortification-dimensions.js';
 import {
   fortificationAxis, fortificationEndpoints, fortificationFrame,
-  isFortificationType, isWallSegmentType, wallStairPoint,
+  isFortificationType, isWallSegmentType, wallStairExit,
 } from './fortifications.js';
 
 export { isWallSegmentType };
@@ -297,10 +297,12 @@ export function wallKitSockets(building) {
   const frame = fortificationFrame(building.type, building.x, building.y, building.orientation, 0, building.w);
   if (!frame) return [];
   if (building.type === 'wall_stairs') {
-    const top = wallStairPoint(building, null, 1);
+    const top = wallStairExit(building, null);
     const inward = building.stairSide === -1 ? 1 : -1;
+    const contactAxis = building.parallelStair ? frame.axis : frame.normal;
     return [{ id: 'host', index: 0, x: top.x, y: top.y, elevation: top.elevation,
-      outward: { x: frame.normal.x * inward, y: frame.normal.y * inward }, normal: frame.axis }];
+      outward: { x: contactAxis.x * inward, y: contactAxis.y * inward },
+      normal: building.parallelStair ? frame.normal : frame.axis }];
   }
   return [-1, 1].map((sign, index) => ({
     id: sign < 0 ? 'neg' : 'pos',

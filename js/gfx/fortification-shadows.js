@@ -3,7 +3,7 @@
 import { GATE_ARCH, GATE_GALLERY, gatehouseDrums } from './gatehouse-geometry.js';
 import {
   fortificationFrame, GATE_WALK_ELEVATION, getGateOpenProgress,
-  isWallSegmentType, WALL_STAIR_GEOMETRY, WALL_WALK_ELEVATION,
+  isWallSegmentType, stairLandingLength, WALL_STAIR_GEOMETRY, WALL_WALK_ELEVATION,
 } from '../fortifications.js';
 
 // The terrain lighting points from the northwest. These offsets are fixed in
@@ -100,8 +100,10 @@ function buildPart(building, gateStep, interiorSide) {
     if (type === 'wall_stairs') {
       const { steps, run } = WALL_STAIR_GEOMETRY;
       const side = building.stairSide || 1;
+      const flight = run - stairLandingLength(building);
       for (let i = 0; i < steps; i++) {
-        const a = side * run * (0.5 - i / steps), b = a - side * run / steps;
+        const a = side * (run / 2 - flight * i / steps);
+        const b = i === steps - 1 ? -side * run / 2 : a - side * flight / steps;
         cast(path, frame, rectangle(-length - spread, length + spread,
           Math.min(a, b) - spread, Math.max(a, b) + spread), WALL_WALK_ELEVATION * (i + 1) / steps * rise);
       }
@@ -112,14 +114,14 @@ function buildPart(building, gateStep, interiorSide) {
         WALL_WALK_ELEVATION * rise);
       // Taller merlons break the trailing silhouette without imprinting seams
       // at the joins between adjacent sections of wall.
-      const count = Math.max(1, Math.round(length * 2 / 13));
+      const count = Math.max(1, Math.round(length * 2 / 22));
       const pitch = length * 2 / count;
-      const outer = LIGHT_X * frame.normal.x + LIGHT_Y * frame.normal.y >= 0 ? 1 : -1;
+      const outer = -interiorSide;
       const edge = outer * (thick - 1);
       for (let i = 0; i < count; i++) {
         const a = -length + (i + 0.24) * pitch;
         cast(path, frame, rectangle(a, a + pitch * 0.48, edge - 2, edge + 2),
-          (WALL_WALK_ELEVATION + 5.5) * rise);
+          (WALL_WALK_ELEVATION + 26) * rise);
       }
       return path;
     }
@@ -182,7 +184,7 @@ export function drawFortificationGroundShadows(g, visibleBuildings, time, getInt
       || !Number.isFinite(b.x) || !Number.isFinite(b.y)) continue;
     const step = b.type === 'gate' ? Math.round(getGateOpenProgress(b, time) * GATE_STEPS) : 0;
     const interiorSide = b.type === 'wall_stairs' ? b.stairSide || 1
-      : b.type === 'gate' && getInteriorSide ? getInteriorSide(b) : 1;
+      : getInteriorSide ? getInteriorSide(b) : 1;
     let part = partCache.get(b);
     if (!part || part.x !== b.x || part.y !== b.y || part.w !== b.w
       || part.orientation !== b.orientation || part.type !== b.type || part.gateStep !== step

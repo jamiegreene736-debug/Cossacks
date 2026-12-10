@@ -175,6 +175,7 @@ export function createBuilding(side, type, x, y, complete = false, options = {})
     building.orientation = normalizeFortificationOrientation(options.orientation);
     building.wallId = Number.isFinite(options.wallId) ? options.wallId : null;
     building.stairSide = options.stairSide === -1 ? -1 : 1;
+    building.parallelStair = !!options.parallelStair;
     building.stairAlong = Number.isFinite(options.stairAlong) ? options.stairAlong : 0;
   }
   if (type === 'farm') {
@@ -559,6 +560,7 @@ export function validatePlacement(world, side, type, x, y, options = {}, fittedW
     millId: snapped.millId ?? null,
     fieldSlot: snapped.fieldSlot ?? null,
     wallId: snapped.wallId ?? null,
+    parallelStair: !!snapped.parallelStair,
     stairSide: snapped.stairSide ?? null,
     stairAlong: snapped.stairAlong ?? null,
   };
@@ -961,6 +963,7 @@ export function placeBuilding(world, sideIndex, type, x, y, builders, options = 
       millId: placement.millId,
       fieldSlot: placement.fieldSlot,
       wallId: placement.wallId,
+      parallelStair: placement.parallelStair,
       stairSide: placement.stairSide,
       stairAlong: placement.stairAlong,
       team: side.team,
@@ -1316,7 +1319,7 @@ function wallStairConstructionPoint(world, target, worker) {
   const stairSide = target.stairSide === -1 ? -1 : 1;
   const safeAcross = frame.halfThickness + worker.radius + 9;
   let along = target.stairAlong || 0;
-  let across = stairSide * (frame.halfThickness + target.h + 9);
+  let across = stairSide * (frame.halfThickness + (target.parallelStair ? target.w : target.h) + 9);
 
   // A staircase can be ordered from the far side of its host wall. Use a
   // wall-side masonry position there (the construction art includes a hoist),

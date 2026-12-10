@@ -8,10 +8,10 @@ import { MILITARY_ART_SPECS } from './gfx/art-assets.js';
 import { clearUnitPath, findUnitPath, pointBlocksGround } from './navigation.js';
 
 import {
-  WALL_WALK_ELEVATION, GATE_WALK_ELEVATION, WALL_LANE_OFFSET, WALL_WALK_HALF_WIDTH, WALL_STAIR_GEOMETRY, GATE_PASSAGE_HALF_WIDTH, gateDrumFootprints,
+  WALL_WALK_ELEVATION, GATE_WALK_ELEVATION, WALL_LANE_OFFSET, WALL_WALK_HALF_WIDTH, WALL_STAIR_GEOMETRY, stairLandingLength, GATE_PASSAGE_HALF_WIDTH, gateDrumFootprints,
 } from './fortification-dimensions.js';
 export {
-  WALL_WALK_ELEVATION, GATE_WALK_ELEVATION, WALL_WALK_HALF_WIDTH, WALL_LANE_OFFSET, WALL_STAIR_GEOMETRY,
+  WALL_WALK_ELEVATION, GATE_WALK_ELEVATION, WALL_WALK_HALF_WIDTH, WALL_LANE_OFFSET, WALL_STAIR_GEOMETRY, stairLandingLength,
 } from './fortification-dimensions.js';
 
 export const FORTIFICATION_ORIENTATIONS = Object.freeze(['horizontal', 'diagonal']);
@@ -130,16 +130,18 @@ function isCompletedWallWalkSegment(entity, side = null) {
 
 // The host coordinate is authoritative when reloading a staircase from a
 // narrower wall kit. World position and tread contacts are derived from it.
-function stairPlacement(host, along, side) {
+function stairPlacement(host, along, side, parallelStair) {
   const frame = fortificationFrame(host.type, host.x, host.y, host.orientation, 0, host.w);
   // Leave the two placement tolerances clear at a shared end socket.
-  const limit = Math.max(0, frame.halfLength - WALL_STAIR_GEOMETRY.width / 2 - 2);
+  const { width, run, landingInset } = WALL_STAIR_GEOMETRY;
+  const limit = Math.max(0, frame.halfLength - (parallelStair ? run : width) / 2 - 2);
   const stairAlong = clamp(along, -limit, limit);
-  const across = side * (frame.halfThickness + WALL_STAIR_GEOMETRY.run / 2 - WALL_STAIR_GEOMETRY.landingInset);
+  const across = side * (frame.halfThickness + (parallelStair ? width / 2 : run / 2 - landingInset));
   return {
     x: host.x + frame.axis.x * stairAlong + frame.normal.x * across,
     y: host.y + frame.axis.y * stairAlong + frame.normal.y * across,
-    orientation: host.orientation, wallId: host.id, stairSide: side, stairAlong, snappedToId: host.id,
+    orientation: parallelStair ? Math.atan2(frame.normal.y, frame.normal.x) : host.orientation,
+    parallelStair, wallId: host.id, stairSide: side, stairAlong, snappedToId: host.id,
   };
 }
 
@@ -157,7 +159,7 @@ export function normalizeFortificationGeometry(world) {
     b.radius = Math.ceil(Math.hypot(b.w || def.w, b.h) / 2);
     const host = b.type === 'wall_stairs' && byId.get(b.wallId);
     if (host && isWallSegmentType(host.type)) {
-      Object.assign(b, stairPlacement(host, b.stairAlong || 0, b.stairSide === -1 ? -1 : 1));
+      Object.assign(b, stairPlacement(host, b.stairAlong || 0, b.stairSide === -1 ? -1 : 1, !!b.parallelStair));
       movedStairs.set(b.id, b);
     }
   }
@@ -213,7 +215,8 @@ export function resolveWallStairAttachment(world, side, x, y) {
     const referenceAcross = (reference.x - frame.x) * frame.normal.x
       + (reference.y - frame.y) * frame.normal.y;
     const sideSign = referenceAcross < 0 ? -1 : 1;
-    const placement = stairPlacement(wall, local.along, sideSign);
+    const parallel = frame.halfLength * 2 >= WALL_STAIR_GEOMETRY.run + 4;
+    const placement = stairPlacement(wall, local.along, sideSign, parallel);
     const distance = Math.hypot(placement.x - x, placement.y - y);
     if (distance > bestDistance) continue;
 
@@ -319,7 +322,7 @@ function deckRoute(world, fromWall, fromPoint, toWall, destination, lane = 0) {
 }
 
 /** Lane contacts on the sloped flight, from the foot (0) to the wall landing (1).
- * Lateral is measured along the host wall axis. Its sign is independent of
+ * Lateral is measured across the flight. Its sign is independent of
  * which side of the wall faces the settlement. */
 export function wallStairPoint(stair, host, progress, lateral = 0) {
   const axis = fortificationAxis(stair.orientation);
@@ -330,9 +333,40 @@ export function wallStairPoint(stair, host, progress, lateral = 0) {
     x: stair.x + axis.x * along - axis.y * across,
     y: stair.y + axis.y * along + axis.x * across,
     elevation: WALL_WALK_ELEVATION * Math.min(1, t * WALL_STAIR_GEOMETRY.run
-      / (WALL_STAIR_GEOMETRY.run - WALL_STAIR_GEOMETRY.landingInset)),
+      / (WALL_STAIR_GEOMETRY.run - stairLandingLength(stair))),
     wallId: t === 1 ? host?.id ?? stair.wallId : stair.id,
   };
+}
+
+// Both routes cross the same gap in the kerb. A parallel flight turns on its
+// level landing before crossing onto the deck, in either direction of travel.
+export function stairOpening(stair) {
+  const side = stair.stairSide === -1 ? -1 : 1;
+  const { width, run } = WALL_STAIR_GEOMETRY;
+  const halfWidth = stair.parallelStair ? stairLandingLength(stair) / 2 : width / 2;
+  const along = (stair.stairAlong || 0) + (stair.parallelStair ? side * (run / 2 - halfWidth) : 0);
+  return { side, along, halfWidth };
+}
+
+function stairTurnProgress(stair, lane) {
+  if (!stair.parallelStair) return 1;
+  // Stagger the two turning points so the files stay apart through the turn.
+  const fromEnd = stairLandingLength(stair) / 2 + clamp(lane, -8, 8) * 0.72;
+  return 1 - fromEnd / WALL_STAIR_GEOMETRY.run;
+}
+
+function stairTurn(stair, host, lane) {
+  const progress = stairTurnProgress(stair, lane);
+  return wallStairPoint(stair, host, progress, lane);
+}
+
+export function wallStairExit(stair, host, lane = 0) {
+  const point = stairTurn(stair, host, lane);
+  if (!stair.parallelStair) return point;
+  const axis = fortificationAxis(stair.orientation);
+  const offset = -stair.stairSide * (WALL_STAIR_GEOMETRY.width / 2 + WALL_STAIR_GEOMETRY.landingInset) - lane;
+  return { x: point.x + axis.x * offset, y: point.y + axis.y * offset,
+    elevation: WALL_WALK_ELEVATION, wallId: host?.id ?? stair.wallId };
 }
 
 function stairFoot(stair) { return wallStairPoint(stair, null, 0); }
@@ -432,7 +466,7 @@ function groundAccess(world, unit, stairs, preferred, lane) {
   // with the same clearance and route planner used by a normal march.
   const candidates = stairs.map(stair => {
     const foot = wallStairPoint(stair, null, 0, lane);
-    const atStair = Math.hypot(unit.x - stair.x, unit.y - stair.y) <= 11;
+    const atStair = !stair.parallelStair && Math.hypot(unit.x - stair.x, unit.y - stair.y) <= 11;
     const approach = atStair ? { x: unit.x, y: unit.y } : foot;
     return { stair, approach, distance: Math.hypot(approach.x - unit.x, approach.y - unit.y) };
   });
@@ -726,7 +760,7 @@ export function updateWallAssignment(world, unit, dt = Infinity) {
   const approachX = unit.wallOrder.approachX ?? stair.x, approachY = unit.wallOrder.approachY ?? stair.y;
   if (!unit.wallAscent && Math.hypot(unit.x - approachX, unit.y - approachY) > 5.5) return 'approaching';
   const lane = unit.wallOrder.walkLane || 0;
-  const landing = wallStairPoint(stair, host, 1, lane);
+  const landing = stairTurn(stair, host, lane);
   if (!unit.wallAscent) {
     // Two infantry files can climb abreast. Heavy units have the width of
     // the flight to themselves so a faster horse cannot pass through a gun.
@@ -745,10 +779,13 @@ export function updateWallAssignment(world, unit, dt = Infinity) {
   const t = ascent.elapsed / duration;
   unit.x = ascent.footX + (landing.x - ascent.footX) * t;
   unit.y = ascent.footY + (landing.y - ascent.footY) * t;
-  unit.wallElevation = wallStairPoint(stair, host, t).elevation;
+  const turnFraction = stairTurnProgress(stair, lane);
+  unit.wallElevation = wallStairPoint(stair, host, t * turnFraction).elevation;
   unit.moving = true;
   if (t < 1) return 'ascending';
-  const points = deckRoute(world, host, landing, wall, slot, lane);
+  const exit = wallStairExit(stair, host, lane);
+  const points = deckRoute(world, host, exit, wall, slot, lane);
+  if (points && stair.parallelStair) points.unshift(exit);
   if (!points) {
     dismountWallUnit(world, unit);
     unit.orderX = unit.orderY = NaN;
@@ -794,11 +831,12 @@ function descentRoute(world, unit, destination) {
   for (const stair of stairs) {
     const host = world.buildings.find(b => b.id === stair.wallId && isCompletedWallWalkSegment(b, unit.side));
     if (!host) continue;
-    const landing = wallStairPoint(stair, host, 1, lane);
+    const landing = wallStairExit(stair, host, lane);
     const points = current ? deckRoute(world, current, unit, host, landing, lane) : [];
     if (!points) continue;
     const foot = wallStairPoint(stair, host, 0, lane);
-    const firstTread = 1 - WALL_STAIR_GEOMETRY.landingInset / WALL_STAIR_GEOMETRY.run;
+    const firstTread = 1 - stairLandingLength(stair) / WALL_STAIR_GEOMETRY.run;
+    if (current && stair.parallelStair) points.push({ ...stairTurn(stair, host, lane), wallId: stair.id });
     if (current || unit.wallElevation >= WALL_WALK_ELEVATION) {
       points.push({ ...wallStairPoint(stair, host, firstTread, lane), wallId: stair.id });
     }

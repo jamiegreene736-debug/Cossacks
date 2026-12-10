@@ -24,7 +24,7 @@ import {
   deleteCampaign, getCampaignSummary, loadCampaign, restoreGameSnapshot, saveCampaign,
 } from './savegame.js';
 import {
-  assignInfantryToWall, dismountWallUnits, fortificationAxis, fortificationInteriorSide, WALL_STAIR_GEOMETRY,
+  assignInfantryToWall, dismountWallUnits, fortificationAxis,
   resolveWallStairAttachment, toggleGate,
 } from './fortifications.js';
 import { snapWallKitPieceToSocket, wallKitSockets } from './wall-kit.js';
@@ -1289,24 +1289,8 @@ function setupLocalCurvedWallPreview(activeWorld) {
     { orientation: lastAngle, gateOpen: false },
   );
   const hostWall = walls[3];
-  const stairSide = fortificationInteriorSide(activeWorld, hostWall);
-  const hostAxis = fortificationAxis(hostWall.orientation);
-  const hostNormal = { x: -hostAxis.y, y: hostAxis.x };
-  const stairOffset = (hostWall.h + BUILDING_TYPES.wall_stairs.h) / 2 - WALL_STAIR_GEOMETRY.landingInset;
-  const stairs = createBuilding(
-    0,
-    'wall_stairs',
-    hostWall.x + hostNormal.x * stairSide * stairOffset,
-    hostWall.y + hostNormal.y * stairSide * stairOffset,
-    true,
-    {
-      orientation: hostWall.orientation,
-      wallId: hostWall.id,
-      stairSide,
-      stairAlong: 0,
-    },
-  );
-  activeWorld.buildings.push(...walls, gate, stairs);
+  activeWorld.buildings.push(...walls, gate);
+  addPreviewStairs(activeWorld, hostWall);
   for (let index = 0; index < 4; index++) {
     const defender = spawnUnit(activeWorld, 0, 'musk', hostWall.x, hostWall.y);
     assignInfantryToWall(activeWorld, [defender], hostWall);
