@@ -262,6 +262,7 @@ const ART_URLS = Object.freeze({
   hogwartsLocomotive: new URL('../../assets/railway/hogwarts-locomotive.webp', import.meta.url).href,
   hogwartsPassengerCoach: new URL('../../assets/railway/passenger-coach.webp', import.meta.url).href,
   hogwartsCoalTender: new URL('../../assets/railway/coal-tender.webp', import.meta.url).href,
+  hogwartsWizard: new URL('../../assets/units/hogwarts-wizard.webp', import.meta.url).href,
   hogwartsMagic: new URL('../../assets/units/hogwarts-magic.webp', import.meta.url).href,
   witchBroomFlight: new URL('../../assets/units/witch-broom-flight.webp', import.meta.url).href,
   starwarsCitizens: new URL('../../assets/units/starwars-citizens.webp', import.meta.url).href,
