@@ -9,7 +9,7 @@ import {
   assignMusketeersToWall, dismountWallUnit, dismountWallUnits, fortificationAxis,
   fortificationEndpoints, fortificationInteriorSide, getGateOpenProgress,
   GATE_PASSABLE_PROGRESS, isGatePassable,
-  lineIntersectsFortification, pointInsideFortification,
+  lineIntersectsFortification, pointInsideFortification, wallSlot, wallSlotCount,
   resolveUnitFortificationCollision, toggleGate, updateWallAssignment,
 } from '../js/fortifications.js';
 import { OPENING_PEACE_SECONDS } from '../js/truce.js';
@@ -134,6 +134,49 @@ test('a freehand wall run starts on an existing endpoint and keeps every section
   }
   assert.equal(plan.curved, true);
   assert.ok(new Set(plan.segments.map(segment => segment.orientation.toFixed(3))).size > 2);
+});
+
+test('a click or a drag bridges the offset gap between an angled wall and a straight wall', () => {
+  for (const gesture of ['click', 'drag', 'reverse drag']) {
+    const world = makeWorld();
+    const a = createBuilding(0, 'wall', 850, 1650, true, { orientation: -Math.PI / 6 });
+    const start = fortificationEndpoints(a)[1];
+    const end = { x: start.x + 19, y: start.y + 30 };
+    const b = createBuilding(0, 'wall', end.x + 44, end.y, true);
+    world.buildings.push(a, b);
+    world.resources = [];
+    const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+    const hover = validatePlacement(world, 0, 'wall', mid.x, mid.y);
+    assert.equal(hover.ok, true);
+    assert.ok(Math.abs(hover.w - Math.hypot(19, 30)) < 0.001);
+    const [from, to] = gesture === 'click' ? [mid, mid]
+      : gesture === 'drag' ? [start, end] : [end, start];
+    const args = [world, 0, from.x, from.y, to.x, to.y];
+    const plan = planWallRun(...args, 'horizontal', [from, to]);
+    assert.equal(plan.segments.length, 1);
+    assert.equal(plan.segments[0].w, hover.w);
+
+    world.resources.push({ x: mid.x, y: mid.y, radius: 15, alive: true, amount: 50 });
+    const stone = world.sides[0].resources.stone;
+    assert.equal(placeWallRun(...args, [builder()], 'horizontal', [from, to]).ok, false);
+    assert.equal(world.sides[0].resources.stone, stone);
+    world.resources = [];
+    const worker = spawnUnit(world, 0, 'villager', mid.x, mid.y + 80);
+    const result = placeWallRun(...args, [worker], 'horizontal', [from, to]);
+    assert.equal(result.ok, true);
+    assert.equal(world.sides[0].resources.stone, stone - plan.cost.stone);
+    const ends = fortificationEndpoints(result.building);
+    for (const point of [start, end]) {
+      assert.ok(ends.some(e => Math.hypot(e.x - point.x, e.y - point.y) < 0.001));
+    }
+    assert.equal(wallSlotCount(result.building), 2);
+    assert.equal(wallSlot(result.building, 0).along, 0);
+    assert.equal(validatePlacement(world, 0, 'wall', mid.x, mid.y).ok, false);
+    if (gesture === 'click') {
+      for (let tick = 0; tick < 1800 && !result.building.complete; tick++) step(world, 1 / 30);
+      assert.equal(result.building.complete, true);
+    }
+  }
 });
 
 test('a dragged wall stops before the first obstructed section', () => {

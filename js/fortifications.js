@@ -207,6 +207,7 @@ export function resolveWallStairAttachment(world, side, x, y) {
   for (const wall of world.buildings) {
     if (!isCompletedWallWalkSegment(wall, side) || !isWallSegmentType(wall.type)) continue;
     const frame = fortificationFrame(wall.type, wall.x, wall.y, wall.orientation, 0, wall.w);
+    if (frame.halfLength * 2 < stairDef.w) continue;
     const local = pointLocal(frame, x, y);
     const reference = interiorReferencePoint(world, side, wall);
     const referenceAcross = (reference.x - frame.x) * frame.normal.x
@@ -344,7 +345,10 @@ function wallWalkTarget(world, target) {
 }
 
 export function wallSlotCount(segment) {
-  return segment.type === 'gate' ? 8 : segment.type === 'wall_short' ? 4 : 10;
+  if (segment.type === 'gate') return 8;
+  const width = segment.w ?? BUILDING_TYPES[segment.type].w;
+  // The two lanes each need one standing position even on a narrow infill.
+  return 2 * Math.min(segment.type === 'wall_short' ? 2 : 5, 1 + Math.floor(Math.max(0, width - 32.5) / 11));
 }
 
 /** Original save indices retain their along-wall ordering in the near row. */
@@ -356,7 +360,7 @@ export function wallSlot(segment, slotIndex, radius = 5) {
   // The end clearance accommodates a second row turning around a right-angle
   // corner. The short filler still takes two 10-unit-wide foot soldiers abreast.
   const spread = Math.max(0, frame.halfLength - 16.25);
-  const along = spread * (2 * column / (columns - 1) - 1);
+  const along = columns === 1 ? 0 : spread * (2 * column / (columns - 1) - 1);
   const lane = Math.min(WALL_LANE_OFFSET, WALL_WALK_HALF_WIDTH - radius - 1);
   const across = slotIndex < columns ? -lane : lane;
   return {
@@ -930,16 +934,65 @@ export function fortificationsShareEndpoint(a, b, tolerance = 2.5) {
   return false;
 }
 
+// Fit the centerline between two exposed friendly sockets. A tap selects the
+// nearby gap; a drag must pick its two ends in either order.
+export function fitWallGap(world, side, type, x, y, stroke = null) {
+  const maxSpan = BUILDING_TYPES[type].w;
+  const reach = maxSpan / 2 + FORTIFICATION_SNAP_DISTANCE;
+  const ends = [];
+  for (const b of world.buildings) {
+    if (!b.alive || b.side !== side || !isFortificationType(b.type)) continue;
+    if (Math.hypot(b.x - x, b.y - y) > reach + (b.w || BUILDING_TYPES[b.type].w) / 2) continue;
+    for (const end of fortificationEndpoints(b)) {
+      if (Math.hypot(end.x - x, end.y - y) <= reach) ends.push({ ...end, b });
+    }
+  }
+  const open = ends.filter(a => !ends.some(b => a.b !== b.b && Math.hypot(a.x - b.x, a.y - b.y) <= 3.5));
+  let best = null, score = Infinity;
+  for (let i = 0; i < open.length; i++) {
+    for (let j = i + 1; j < open.length; j++) {
+      const a = open[i], b = open[j];
+      if (a.b === b.b) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, w = Math.hypot(dx, dy);
+      if (w <= 3.5 || w > maxSpan + 0.001) continue;
+      const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+      let distance = Math.hypot(cx - x, cy - y);
+      if (stroke) {
+        const mismatch = (start, end) => Math.max(
+          Math.hypot(stroke.startX - start.x, stroke.startY - start.y),
+          Math.hypot(stroke.endX - end.x, stroke.endY - end.y));
+        distance = Math.min(mismatch(a, b), mismatch(b, a));
+        if (distance > Math.min(FORTIFICATION_SNAP_DISTANCE, w / 2)) continue;
+      } else if (distance > FORTIFICATION_SNAP_DISTANCE) continue;
+      if (distance >= score) continue;
+      const fit = { type, x: cx, y: cy, w, orientation: Math.atan2(dy, dx), snappedToId: a.b.id };
+      if (!fortificationsShareEndpoint(fit, a.b) || !fortificationsShareEndpoint(fit, b.b)) continue;
+      score = distance;
+      best = fit;
+    }
+  }
+  return best;
+}
+
 export function snapFortificationPlacement(world, side, type, x, y, orientation) {
   const normalized = normalizeFortificationOrientation(orientation);
   const frame = fortificationFrame(type, x, y, normalized);
   if (!frame) return { x, y, orientation: normalized, snappedToId: null };
   let best = null;
   let bestDistance = FORTIFICATION_SNAP_DISTANCE;
+  let atEnd = null, endDistance = BUILDING_TYPES.wall.h / 2;
 
   for (const existing of world.buildings) {
     if (!existing.alive || existing.side !== side || !isFortificationType(existing.type)) continue;
     for (const endpoint of fortificationEndpoints(existing)) {
+      const pick = Math.hypot(endpoint.x - x, endpoint.y - y);
+      if (isWallSegmentType(type) && pick < endDistance) {
+        const outward = (endpoint.x - existing.x) * frame.axis.x + (endpoint.y - existing.y) * frame.axis.y;
+        const sign = outward < 0 ? -1 : 1;
+        atEnd = { x: endpoint.x + sign * frame.axis.x * frame.halfLength,
+          y: endpoint.y + sign * frame.axis.y * frame.halfLength, orientation: normalized, snappedToId: existing.id };
+        endDistance = pick;
+      }
       for (const sign of [-1, 1]) {
         const cx = endpoint.x - frame.axis.x * frame.halfLength * sign;
         const cy = endpoint.y - frame.axis.y * frame.halfLength * sign;
@@ -951,7 +1004,7 @@ export function snapFortificationPlacement(world, side, type, x, y, orientation)
       }
     }
   }
-  return best || { x, y, orientation: normalized, snappedToId: null };
+  return atEnd || best || { x, y, orientation: normalized, snappedToId: null };
 }
 
 function clipAxis(p, q, range) {

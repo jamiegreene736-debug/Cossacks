@@ -12,7 +12,7 @@ import {
   issueVillagerGroundMove, selectEntitiesById, setBuildingRallyAt,
   setControlledSide, setProductionBuildingPrimaryRallyAt, setTownCenterPrimaryRallyAt,
 } from '../js/input.js';
-import { createBuilding } from '../js/economy.js';
+import { createBuilding, planWallRun, validatePlacement } from '../js/economy.js';
 import { deckHeight, fortificationAxis, resolveWallStairAttachment, wallSlot, wallStairPoint } from '../js/fortifications.js';
 import { pickRampartSurface } from '../js/rampart-picking.js';
 import { camera, screenToWorld } from '../js/render.js';
@@ -670,6 +670,54 @@ test('grounded and airborne riders can be selected and targeted on their bodies 
     }
   } finally {
     camera.rotation = previous;
+  }
+});
+
+test('clicking the visible end of a raised wall joins the same foundation in every camera view', async () => {
+  const previousWindow = globalThis.window, previousDocument = globalThis.document;
+  const previousCamera = { ...camera };
+  const window = new FakeElement('WINDOW'), document = new FakeElement('DOCUMENT');
+  const canvas = new FakeElement('CANVAS'), minimap = new FakeElement('CANVAS');
+  document.getElementById = id => id === 'minimap' ? minimap : null;
+  globalThis.window = window;
+  globalThis.document = document;
+  const input = await import('../js/input.js');
+  const world = createWorld({ playerNation: 'england', enemyNation: 'ottoman' });
+  world.resources = [];
+  const click = { clientX: 200, clientY: 170 };
+  let ordered;
+  try {
+    setControlledSide(0);
+    initInput(canvas, minimap, () => world, {
+      onValidatePlacement: (...args) => validatePlacement(world, 0, ...args),
+      onPlanWallRun: (...args) => planWallRun(world, 0, ...args),
+      onPlaceWallRun: (x, y, ex, ey, workers, orientation, points) => {
+        ordered = { x, y, plan: planWallRun(world, 0, x, y, ex, ey, orientation, points) };
+        return ordered.plan;
+      },
+    });
+    for (let i = 0; i < 4; i++) {
+      Object.assign(camera, { x: 1200, y: 1600, zoom: 2, rotation: i * Math.PI / 2 });
+      const ground = screenToWorld(click.clientX, click.clientY);
+      const x = ground.x + Math.sin(camera.rotation) * 40;
+      const y = ground.y + Math.cos(camera.rotation) * 40;
+      const wall = createBuilding(0, 'wall', x - 44, y, true);
+      world.buildings = [wall, createBuilding(0, 'wall', x + 24 + 44, y + 20, true)];
+      input.beginPlacement('wall');
+      window.dispatchEvent(mouseEvent('mousemove', 0, click));
+      const hover = { ...input.getPlacementPreview() };
+      assert.equal(hover.valid, true);
+      canvas.dispatchEvent(mouseEvent('mousedown', 0, click));
+      window.dispatchEvent(mouseEvent('mouseup', 0, click));
+      assert.deepEqual([ordered.x, ordered.y], [x, y]);
+      const piece = ordered.plan.segments[0];
+      assert.deepEqual([piece.x, piece.y, piece.w], [hover.x, hover.y, Math.hypot(24, 20)]);
+    }
+  } finally {
+    input.cancelPlacement();
+    Object.assign(camera, previousCamera);
+    globalThis.window = previousWindow;
+    globalThis.document = previousDocument;
   }
 });
 
