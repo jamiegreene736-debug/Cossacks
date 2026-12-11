@@ -259,15 +259,16 @@ test('the Hogwarts castle uses its full cutout and meets the lane at its lowest 
   assert.equal(Math.round((registration.doorY - registration.top) * pixelsPerUnit), 1039);
 });
 
-test('Hogwarts mine source trimming removes detached cut-off fragments', () => {
-  const mine = getProductionBuildingVisibleSize('mine', 'hogwarts', 379, 487);
-
-  assert.deepEqual(mine.sourceRect, { x: 14, y: 20, width: 310, height: 402 });
-  assert.ok(mine.sourceRect.width < 326, 'right-side severed architecture should be cropped out');
-  assert.ok(mine.sourceRect.y + mine.sourceRect.height < 435, 'bottom severed fragment should be cropped out');
-  assert.ok(mine.width > 120, 'trimmed mine should keep a substantial village-scale footprint');
-  assert.ok(mine.height > mine.minimumDisplayHeight, 'trimmed mine should still read as a building');
-  assert.ok(mine.humanHeightRatio > 3, 'trimmed mine should still stand several people high');
+test('wizard workshops retain their full standalone canvases and registered entrances', () => {
+  for (const type of ['mill', 'lumber_camp', 'mine', 'stable', 'foundry', 'printer_shop']) {
+    const size = getProductionBuildingVisibleSize(type, 'hogwarts', 512, 512);
+    const ground = getHogwartsBuildingGroundProfile(type);
+    assert.deepEqual(size.sourceRect, { x: 0, y: 0, width: 512, height: 512 });
+    assert.ok(size.height >= size.minimumDisplayHeight);
+    assert.ok(ground.doorY > 0 && ground.doorY <= ground.depth / 2);
+    assert.ok(Math.abs(ground.doorX) <= ground.width / 2);
+    assert.equal(ground.top, -size.height * ground.baseV);
+  }
 });
 
 test('production construction art advances continuously through four authored stages', () => {

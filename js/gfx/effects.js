@@ -6,7 +6,8 @@ import { fortificationAxis, isWallSegmentType, WALL_WALK_ELEVATION } from '../fo
 import { rotatedViewHalfExtents } from '../camera.js';
 import { circusFirePoint, circusProfile } from './circus-buildings.js';
 import { ottomanFacing, ottomanFall, ottomanBuildLine } from './ottoman-village.js';
-import { facadeFacing, getOttomanFrame, bdFortViewAngle, englishCastleMuzzle, getBuildingPresentation, getHogwartsBuildingFacing, getFacadeFireColumns } from './buildings.js';
+import { facadeFacing, getOttomanFrame, bdFortViewAngle, englishCastleMuzzle, getBuildingPresentation, getHogwartsBuildingFacing, getFacadeDamageSprite } from './buildings.js';
+import { fireSites, drawVillageFire, bakeVillageFlames } from './hogwarts-damage.js';
 let camera = { x: 0, y: 0, zoom: 1 };
 let cw = 0, ch = 0;
 function setEffectsCamera(c) { camera = c; }
@@ -1238,6 +1239,16 @@ function buildParticleTextures() {
   vg.fillStyle = mask;
   vg.fillRect(0, 0, tex.width, tex.height);
   fxTex.circusFire = { tex: veil, cell, frames: fxTex.wallFire.frames };
+  fxTex.villageFire = bakeVillageFlames();
+  // Reuse the smoke erosion masks, with a charcoal tint for burning timber.
+  const smoke = fxTex.csmoke;
+  const soot = fxCanvas(smoke.tex.width, smoke.tex.height);
+  const ink = fxCtx(soot);
+  ink.drawImage(smoke.tex, 0, 0);
+  ink.globalCompositeOperation = 'source-atop';
+  ink.fillStyle = 'rgba(31,23,27,.79)';
+  ink.fillRect(0, 0, soot.width, soot.height);
+  fxTex.villageSmoke = { ...smoke, tex: soot };
 
   // ---- projectile ground shadow, indexed by arc height -------------------
   {
@@ -1903,8 +1914,21 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
     drawOttomanFire(ctx, world, building, frame, intensity, seed, level, visualScale);
     return;
   }
+  const sprite = getFacadeDamageSprite(building, nation);
+  const facade = sprite?.facade;
+  if (facade && fireSites[facade.artKey]) {
+    const scale = getBuildingPresentation(building.type, undefined, nation).visualScale;
+    const facing = getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation);
+    ctx.save();
+    ctx.translate(building.x, building.y);
+    ctx.rotate(-(camera.rotation || 0));
+    ctx.scale(scale * facing, scale);
+    drawVillageFire(ctx, facade, building, world.time, intensity, fxTex.villageFire, fxTex.villageSmoke);
+    ctx.restore();
+    return;
+  }
   const model = frontierProfile(building);
-  const columns = getFacadeFireColumns(building, nation);
+  const columns = sprite?.groundShadow?.columns;
   const scale = columns ? getBuildingPresentation(building.type, undefined, nation).visualScale : visualScale;
   const facing = model ? facadeFacing(building.rotation, camera.rotation)
     : columns ? getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation) : 1;
@@ -1955,7 +1979,7 @@ function drawBuildingFires(ctx, world) {
   const extent = rotatedViewHalfExtents(camera, cw, ch);
   const visible = b => {
     const nation = b.nation || world.sides?.[b.side]?.nation;
-    const pad = nation === 'ottoman' ? 440 : frontierProfile(b) ? frontierExtent(b) : 160;
+    const pad = nation === 'ottoman' || nation === 'hogwarts' ? 440 : frontierProfile(b) ? frontierExtent(b) : 160;
     const reach = circusProfile(b, nation)?.height || 0;
     return Math.abs(b.x - camera.x) <= extent.x + Math.max(b.w, reach) + pad
       && Math.abs(b.y - camera.y) <= extent.y + Math.max(b.h, reach) + pad;
@@ -1964,7 +1988,8 @@ function drawBuildingFires(ctx, world) {
     if (!building.alive || !building.ignited || !visible(building)) continue;
     if (!building.complete) {
       const nation = building.nation || world.sides?.[building.side]?.nation;
-      if (!frontierProfile(building) && !circusProfile(building, nation) && !(nation === 'ottoman' && getOttomanFrame(building))) continue;
+      if (!frontierProfile(building) && !circusProfile(building, nation) && !(nation === 'ottoman' && getOttomanFrame(building))
+        && !(nation === 'hogwarts' && getFacadeDamageSprite(building, nation)?.facade)) continue;
     }
     const health = Math.max(0, building.hp / Math.max(1, building.maxHp));
     const suppression = building.repairing ? Math.min(0.9, (building.repairProgress || 0) * 0.9) : 0;

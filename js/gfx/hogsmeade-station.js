@@ -2,7 +2,9 @@
 // use the station's rail-space projection so the platform stays on its tracks.
 import { getProductionArt } from './art-assets.js';
 
-export function drawStationHall(ctx, angle, project) {
+import { drawClockHands } from './hogwarts-village.js';
+
+export function drawStationHall(ctx, angle, project, worldTime = 0) {
   const art = getProductionArt('hogsmeadeMasonry');
   const platform = getProductionArt('hogsmeadePlatform');
   const cos = Math.cos(angle),
@@ -184,9 +186,8 @@ export function drawStationHall(ctx, angle, project) {
       ctx.rotate(Math.PI / 6);
       ctx.fillRect(-0.2, -5.05, 0.4, i % 3 === 2 ? 1.5 : 0.8);
     }
-    ctx.fillRect(-0.35, -3.65, 0.7, 3.95);
-    ctx.rotate(0.98);
-    ctx.fillRect(-0.4, -2.95, 0.8, 3.25);
+    ctx.scale(.39, .39);
+    drawClockHands(ctx, worldTime);
     ctx.restore();
     for (const sign of [-towardX, towardX]) {
       const x = cx + sign * (w + 1);
