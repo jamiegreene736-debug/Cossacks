@@ -12,6 +12,10 @@ export const FRONTIER = Object.freeze({
   stable:      { w: 940, h: 797, base: 0.7707, width: 267 },
   foundry:     { w: 870, h: 940, base: 0.7779, width: 238 },
   tower:       { w: 339, h: 940, base: 0.9070, width: 140 },
+  school:      { w: 1152, h: 635, base: .80, width: 317.48 },
+  printer_shop:{ w: 1200, h: 800, base: .76, width: 252.12 },
+  pool:        { w: 900, h: 722, base: .67, width: 200.84 },
+  beach:       { w: 900, h: 724, base: .65, width: 238.05 },
   castle:      { w: 1320, h: 1294, base: 0.7882, width: 548 },
 });
 
@@ -38,6 +42,9 @@ export const frontierFireSites = {
   starwarsStable: [[.26,.52],[.70,.58],[.34,.77],[.82,.34],[.45,.42],[.13,.63]],
   starwarsFoundry: [[.49,.74],[.22,.69],[.78,.49],[.47,.39],[.19,.40],[.64,.63]],
   starwarsTower: [[.41,.69],[.48,.43],[.66,.21],[.36,.22],[.55,.83]],
+  starwarsSchool: [[.48,.62],[.72,.52],[.26,.47],[.58,.56],[.40,.40],[.52,.26]],
+  starwarsPool: [[.38,.36],[.69,.36],[.30,.27],[.80,.31],[.52,.16]],
+  starwarsBeach: [[.37,.43],[.63,.35],[.77,.26],[.27,.47],[.56,.29]],
   starwarsCastle: [[.23,.67],[.48,.68],[.37,.52],[.68,.45],[.21,.39],[.46,.25],[.62,.22],[.82,.54],[.33,.31]],
 };
 
@@ -51,6 +58,10 @@ const windows = {
   starwarsStable: [[.31,.62],[.63,.63]],
   starwarsFoundry: [[.21,.72],[.49,.36]],
   starwarsTower: [[.42,.65],[.44,.42]],
+  starwarsSchool: [[.478,.51],[.26,.33],[.737,.32],[.37,.58],[.616,.58]],
+  starwarsPrinterShop: [[.24,.55],[.59,.52],[.36,.33],[.73,.34]],
+  starwarsPool: [[.196,.42],[.80,.42],[.34,.75],[.754,.65]],
+  starwarsBeach: [[.39,.45],[.74,.28],[.24,.58]],
   starwarsCastle: [[.46,.25],[.45,.52],[.27,.41],[.62,.21],[.42,.67]],
 };
 
@@ -222,6 +233,45 @@ export function drawFrontierLife(g, facade, id, time, zoom) {
       light(g, w * .49, h * .01, 6, Math.pow(Math.cos(t * 2.1), 10), '#ff4621');
       break;
     }
+    case 'starwarsSchool': {
+      const a = t * 1.5;
+      // A moving glint on the tilted brass meridian of the observatory.
+      light(g, w * (.517 + .105 * Math.cos(a)), h * (.138 + .049 * Math.sin(a) + .028 * Math.cos(a)), 8, .95);
+      light(g, w * .523, h * .146, 13, pulse);
+      break;
+    }
+    case 'starwarsPrinterShop': {
+      const y = h * (.662 + .087 * Math.sin(t * 2.3));
+      g.strokeStyle = '#bcfaff'; g.lineWidth = 1;
+      g.beginPath(); g.ellipse(.454 * w, y, .066 * w, .012 * h, 0, 0, TAU); g.stroke();
+      light(g, .454 * w + w * .064 * Math.cos(t * 6), y, 10, .95, cyan);
+      break;
+    }
+    case 'starwarsPool':
+    case 'starwarsBeach': {
+      const pool = artKey === 'starwarsPool';
+      const alpha = g.globalAlpha;
+      g.lineWidth = .9;
+      g.strokeStyle = '#efffff';
+      for (let i = 0; i < 5; i++) {
+        const age = (t * .6 + .2 * i) % 1;
+        g.globalAlpha = alpha * Math.sin(age * Math.PI) * .78;
+        const radius = w * (.03 + .24 * age);
+        g.beginPath();
+        g.ellipse(w * (pool ? .50 : .76), h * (pool ? .51 : .69) + radius * .55,
+          radius, radius * .30, -.18, .28, 2.74);
+        g.stroke();
+      }
+      if (pool) {
+        g.globalAlpha = alpha * pulse;
+        g.fillStyle = '#ddffff';
+        for (let i = 0; i < 9; i++) {
+          const f = (t * 2.6 + i * .317) % 1;
+          g.fillRect(.50 * w + f * Math.sin(i * 8) * 6, h * (.444 + .062 * f * f), 1, 2);
+        }
+      }
+      break;
+    }
     case 'starwarsCastle':
       pennant(g, .509 * w, .013 * h, .101 * w, t);
       pennant(g, .225 * w, .222 * h, .065 * w, t + 1.2);
@@ -236,7 +286,7 @@ export function drawFrontierLife(g, facade, id, time, zoom) {
   g.restore();
 }
 
-// A pair of hovering welders follows the exposed stone course. Sample actual
+// Hovering welders follow the exposed stone course. Sample actual
 // columns at this height so they converge on narrow roofs instead of welding air.
 export function drawWelders(g, sprite, progress, time, id) {
   const { left, top, w, h } = sprite.facade;

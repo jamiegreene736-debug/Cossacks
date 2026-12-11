@@ -6229,6 +6229,10 @@ const BD_STARWARS_BUILDING_ART = Object.freeze({
   foundry: { key: 'starwarsFoundry' },
   tower: { key: 'starwarsTower' },
   castle: { key: 'starwarsCastle' },
+  school: { key: 'starwarsSchool' },
+  pool: { key: 'starwarsPool' },
+  beach: { key: 'starwarsBeach' },
+  printer_shop: { key: 'starwarsPrinterShop' },
 });
 
 
@@ -6277,6 +6281,7 @@ function bdVisualVariant(building, nation) {
 
 export function getBuildingProductionArtSpec(nation, type, variant = 0) {
   if (nation === 'nightmare_circus' && CIRCUS_BUILDINGS[type]) return CIRCUS_BUILDINGS[type].art;
+  if (nation === 'starwars' && FRONTIER[type]) return BD_STARWARS_BUILDING_ART[type];
   if (type === 'house' && BD_HOUSE_ART[nation]) {
     const houses = BD_HOUSE_ART[nation];
     return houses[variant % houses.length] || houses[0];
@@ -7154,7 +7159,6 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
     || (nation === 'ottoman' && ottomanBase(type))
     || (nation === 'starwars' && FRONTIER[type]?.base);
   const frontier = nation === 'starwars' && FRONTIER[type];
-  const sites = frontierFireSites[artKey];
   const projected = british || circus || nation === 'hogwarts' || frontier;
   const bottom = baseV ? (1 - baseV) * imageH : def.h * 0.48 + 8;
   const left = -imageW / 2;
@@ -7171,7 +7175,7 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
 
   const frame = nation === 'ottoman' && baseV ? {left, top, w:imageW, h:imageH} : null;
   const facade = (registration || frontier) && { artKey, left, top, w: imageW, h: imageH,
-    sites: british ? britishSites[artKey] : sites };
+    sites: british ? britishSites[artKey] : frontierFireSites[artKey] };
   const sprite = bdBake(box, BD_SCALE, function (g) {
     if (british) {
       finishBritishArt(g, image, facade);

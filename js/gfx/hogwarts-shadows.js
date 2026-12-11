@@ -29,17 +29,7 @@ export function registerHogwartsShadow(image, source, left, top, width, height, 
   const columns = [];
   // For welding, the outer bounds alone would bridge gaps between towers.
   // Store solid samples once, reusing the alpha read for the shadow.
-  const courses = traceCourses ? [] : null;
-  if (courses) {
-    for (let y = 0; y < sample.height; y++) {
-      const row = [];
-      for (let x = 0; x < sample.width; x++) {
-        if (pixels[(y * sample.width + x) * 4 + 3] < 176) continue;
-        row.push((x + .5) / sample.width);
-      }
-      courses.push(row);
-    }
-  }
+  const courses = traceCourses ? Array.from({ length: sample.height }, () => []) : null;
   let maxFoot = 0;
   for (let x = 0; x < sample.width; x++) {
     let roof = sample.height, foot = -1;
@@ -50,6 +40,7 @@ export function registerHogwartsShadow(image, source, left, top, width, height, 
         run = 0;
         continue;
       }
+      if (courses) courses[y].push((x + .5) / sample.width);
       if (++run > solid) { solid = run; sill = y + 1; }
       roof = Math.min(roof, y);
       foot = y;
@@ -73,7 +64,8 @@ export function registerHogwartsShadow(image, source, left, top, width, height, 
     column.foot = Math.max(column.foot, baseline - baseDepth);
   }
   const lowRelief = { farm: 0, beach: 0.42, pool: 0.52, park: 0.39, playground: 0.52 };
-  const profile = { columns, courses, heightScale: lowRelief[type] ?? 1, stamps: new Map() };
+  const profile = { columns, courses: courses?.map(row => new Float32Array(row)),
+    heightScale: lowRelief[type] ?? 1, stamps: new Map() };
   variants.set(key, profile);
   return profile;
 }

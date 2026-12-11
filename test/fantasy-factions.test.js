@@ -511,6 +511,10 @@ test('fantasy architecture is backed by substantial high-detail production asset
     // therefore retained at a smaller byte size.
     ['starwars', 'tower', 'starwarsTower', 'starwars-tower.webp', 120_000],
     ['starwars', 'castle', 'starwarsCastle', 'starwars-castle.webp', 190_000],
+    ['starwars', 'school', 'starwarsSchool', 'starwars-school.webp', 190_000],
+    ['starwars', 'pool', 'starwarsPool', 'starwars-pool.webp', 190_000],
+    ['starwars', 'beach', 'starwarsBeach', 'starwars-beach.webp', 190_000],
+    ['starwars', 'printer_shop', 'starwarsPrinterShop', 'starwars-printer-shop.webp', 190_000],
   ];
   for (const [nation, type, key, filename, minimumBytes] of fixtures) {
     assert.deepEqual(getBuildingProductionArtSpec(nation, type), { key });

@@ -30,6 +30,7 @@ test('the 3D Printing Shop is universal with Circus and period workshops', async
     assert.deepEqual(
       getBuildingProductionArtSpec(nation, 'printer_shop'),
       { key: nation === 'nightmare_circus' ? 'circusPrinterShop'
+        : nation === 'starwars' ? 'starwarsPrinterShop'
         : (nation === 'hogwarts' || nation === 'england') ? 'hogwartsPrinterShop' : 'universalPrinterShop' },
     );
   }
