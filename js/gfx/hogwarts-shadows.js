@@ -71,14 +71,14 @@ function appendTriangle(path, a, b, c) {
   path.moveTo(...a); path.lineTo(...b); path.lineTo(...c); path.closePath();
 }
 
-function bakeProjection(profile, light) {
+function bakeProjection(profile, light, fraction) {
   const umbra = new Path2D(), sill = new Path2D();
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   let lastBase, lastPeak, lastContact = false;
   for (const column of profile.columns) {
     if (!column) { lastBase = null; lastContact = false; continue; }
     const { x, foot, roof, contact } = column;
-    const rise = (foot - roof) * profile.heightScale;
+    const rise = (foot - roof) * profile.heightScale * fraction;
     const base = [x, foot - 1], peak = [x + rise * light.x, foot + rise * light.y];
     minX = Math.min(minX, x, peak[0]); maxX = Math.max(maxX, x, peak[0]);
     minY = Math.min(minY, foot, peak[1]); maxY = Math.max(maxY, foot, peak[1]);
@@ -114,12 +114,14 @@ function bakeProjection(profile, light) {
   return { c, x, y, width: mask.width / DENSITY, height: mask.height / DENSITY };
 }
 
-export function drawHogwartsShadow(ctx, profile, rotation, facing) {
-  if (!profile) return;
+export function drawHogwartsShadow(ctx, profile, rotation, facing, height = 1) {
+  if (!profile || height <= 0) return;
+  // Share a bounded set of intermediate silhouettes across all building sites.
+  const stage = Math.ceil(height * 6);
   const turn = ((rotation % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-  const key = Math.round(turn * 10000) * 2 + (facing < 0 ? 1 : 0);
+  const key = Math.round(turn * 10000) * 16 + stage * 2 + (facing < 0 ? 1 : 0);
   if (!profile.stamps.has(key)) {
-    profile.stamps.set(key, bakeProjection(profile, hogwartsLocalSun(rotation, facing)));
+    profile.stamps.set(key, bakeProjection(profile, hogwartsLocalSun(rotation, facing), stage / 6));
   }
   const stamp = profile.stamps.get(key);
   if (stamp) ctx.drawImage(stamp.c, stamp.x, stamp.y, stamp.width, stamp.height);

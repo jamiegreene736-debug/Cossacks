@@ -4,7 +4,8 @@ import { witchScreenFacing, WITCH_WAND_REACH } from '../witch-flight.js';
 import { fortificationAxis, isWallSegmentType, WALL_WALK_ELEVATION } from '../fortifications.js';
 import { rotatedViewHalfExtents } from '../camera.js';
 import { ottomanFacing, ottomanFall, ottomanBuildLine } from './ottoman-village.js';
-import { getOttomanFrame, bdFortViewAngle, englishCastleMuzzle, getBuildingPresentation, getHogwartsBuildingFacing, getHogwartsFireColumns } from './buildings.js';
+import { getOttomanFrame, bdFortViewAngle, englishCastleMuzzle, getBuildingPresentation, getHogwartsBuildingFacing, getHogwartsDamageSprite } from './buildings.js';
+import { fireSites, drawVillageFire, bakeVillageFlames } from './hogwarts-damage.js';
 let camera = { x: 0, y: 0, zoom: 1 };
 let cw = 0, ch = 0;
 function setEffectsCamera(c) { camera = c; }
@@ -1220,6 +1221,16 @@ function buildParticleTextures() {
   }
   fxTex.fire = bakeFireAtlas();
   fxTex.wallFire = bakeWallFireAtlas();
+  fxTex.villageFire = bakeVillageFlames();
+  // Reuse the smoke erosion masks, with a charcoal tint for burning timber.
+  const smoke = fxTex.csmoke;
+  const soot = fxCanvas(smoke.tex.width, smoke.tex.height);
+  const ink = fxCtx(soot);
+  ink.drawImage(smoke.tex, 0, 0);
+  ink.globalCompositeOperation = 'source-atop';
+  ink.fillStyle = 'rgba(31,23,27,.79)';
+  ink.fillRect(0, 0, soot.width, soot.height);
+  fxTex.villageSmoke = { ...smoke, tex: soot };
 
   // ---- projectile ground shadow, indexed by arc height -------------------
   {
@@ -1843,13 +1854,22 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
   const visualScale = BUILDING_TYPES[building.type]?.visualScale || 1;
   const nation = building.nation || world.sides?.[building.side]?.nation;
   const frame = nation === 'ottoman' && getOttomanFrame(building);
-  if (frame?.sites.length) {
+  if (frame?.sites?.length) {
     drawOttomanFire(ctx, world, building, frame, intensity, seed, level, visualScale);
     return;
   }
-  const columns = nation === 'hogwarts' && getHogwartsFireColumns(building);
-  const scale = columns ? getBuildingPresentation(building.type, undefined, nation).visualScale : visualScale;
-  const facing = columns ? getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation) : 1;
+  const facade = nation === 'hogwarts' && getHogwartsDamageSprite(building)?.facade;
+  if (facade && fireSites[facade.artKey]) {
+    const scale = getBuildingPresentation(building.type, undefined, nation).visualScale;
+    const facing = getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation);
+    ctx.save();
+    ctx.translate(building.x, building.y);
+    ctx.rotate(-(camera.rotation || 0));
+    ctx.scale(scale * facing, scale);
+    drawVillageFire(ctx, facade, building, world.time, intensity, fxTex.villageFire, fxTex.villageSmoke);
+    ctx.restore();
+    return;
+  }
   const fall = building.duration > 0 ? Math.max(0, (building.age / building.duration - 0.12) / 0.88) : 0;
   ctx.save();
   ctx.translate(building.x, building.y);
@@ -1860,12 +1880,9 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
     const phase = fireAnchor(seed, index * 3 + 2) * FIRE_FRAMES;
     const frame = Math.floor(world.time * (8.2 + index * 0.37) + phase) % FIRE_FRAMES;
     const size = (21 + level * 6) * (0.78 + fireAnchor(seed ^ 0xa5a5a5a5, index) * 0.42);
-    const column = columns && columns[Math.floor((0.5 + horizontal * 0.56) * columns.length)];
-    const x = column ? column.x * scale * facing : horizontal * building.w * 0.62 * scale;
-    const elevation = column
-      ? (column.foot + (column.roof - column.foot) * (0.25 + height * 0.53)) * scale
-      : -building.h * height * scale;
-    const y = elevation * (1 - fall * 0.82) + building.h * fall * scale * 0.32;
+    const x = horizontal * building.w * 0.62 * visualScale;
+    const elevation = -building.h * height * visualScale;
+    const y = elevation * (1 - fall * 0.82) + building.h * fall * visualScale * 0.32;
     ctx.drawImage(fire.tex, frame * fire.cell, level * fire.cell, fire.cell, fire.cell,
       x - size * 0.5, y - size * 0.78, size, size);
   }
@@ -1877,14 +1894,18 @@ function drawBuildingFires(ctx, world) {
   const fire = fxTex.fire;
   const extent = rotatedViewHalfExtents(camera, cw, ch);
   const visible = b => {
-    const pad = (b.nation || world.sides?.[b.side]?.nation) === 'ottoman' ? 440 : 160;
+    const nation = b.nation || world.sides?.[b.side]?.nation;
+    const pad = nation === 'ottoman' || nation === 'hogwarts' ? 440 : 160;
     return Math.abs(b.x - camera.x) <= extent.x + b.w + pad
       && Math.abs(b.y - camera.y) <= extent.y + b.h + pad;
   };
   for (const building of world.buildings) {
     if (!building.alive || !building.ignited || !visible(building)) continue;
-    if (!building.complete && !((building.nation || world.sides?.[building.side]?.nation) === 'ottoman'
-      && getOttomanFrame(building))) continue;
+    if (!building.complete) {
+      const nation = building.nation || world.sides?.[building.side]?.nation;
+      if (!(nation === 'ottoman' && getOttomanFrame(building))
+        && !(nation === 'hogwarts' && getHogwartsDamageSprite(building)?.facade)) continue;
+    }
     const health = Math.max(0, building.hp / Math.max(1, building.maxHp));
     const suppression = building.repairing ? Math.min(0.9, (building.repairProgress || 0) * 0.9) : 0;
     drawBuildingFireSprite(ctx, world, fire, building, Math.min(1, 0.3 + (1 - health) * 0.9) * (1 - suppression));
