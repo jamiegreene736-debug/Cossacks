@@ -1,3 +1,4 @@
+import { COMMAND_CLIPS } from '../js/unit-audio.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -365,4 +366,90 @@ test('a distant fight does not drown out a nearby burning wall', () => {
   local.ignited = false;
   audio.updateSiegeSounds(0.2, world);
   assert.equal(audio.activeSiege, null);
+});
+
+function recordedSoundscape() {
+  const sound = new Soundscape();
+  const nodes = [];
+  sound.ctx = {
+    currentTime: 0, state: 'running',
+    createGain: () => ({ ...createGain(), connect(target) { return target; } }),
+    createBufferSource() {
+      const node = {
+        playbackRate: {}, connect(target) { return target; },
+        start(...args) { this.startArgs = args; nodes.push(this); },
+        stop() { this.stopped = true; }, addEventListener() {},
+      };
+      return node;
+    },
+  };
+  sound.master = createGain();
+  sound.effects = createGain();
+  sound.music = createGain();
+  sound.ambience = createGain();
+  sound.unitAudio.buffer = { duration: 29.17 };
+  return { sound, nodes };
+}
+
+test('the orchestral opening hands off to the local faction and stops on exit', () => {
+  const { sound, nodes } = recordedSoundscape();
+  const world = { sides: [{ nation: 'england' }, { nation: 'ottoman' }] };
+  sound.theme = { duration: 84.5 };
+  sound.startBattle(world, 1);
+  sound.scheduleNextMusicBar(world);
+  assert.equal(sound.getNowPlaying(), 'Banners at Dawn');
+  assert.equal(nodes[0].buffer, sound.theme);
+  assert.ok(sound.musicNextTime > 83 && sound.musicNextTime < 85);
+  sound.ctx.currentTime = sound.musicNextTime - .3;
+  sound.scheduleTrackBar = id => assert.equal(id, 'bosphorus');
+  sound.scheduleNextMusicBar(world);
+  assert.equal(nodes.length, 1);
+  sound.stopBattle();
+  assert.equal(nodes[0].stopped, true);
+});
+
+test('a slow or missing theme falls back to the existing score without late overlap', () => {
+  const { sound, nodes } = recordedSoundscape();
+  const world = { sides: [{ nation: 'england' }] };
+  sound.startBattle(world);
+  const tracks = [];
+  sound.scheduleTrackBar = id => tracks.push(id);
+  sound.scheduleNextMusicBar(world);
+  assert.deepEqual(tracks, []);
+  sound.ctx.currentTime = 2;
+  sound.scheduleNextMusicBar(world);
+  sound.theme = { duration: 84.5 };
+  sound.scheduleNextMusicBar(world);
+  assert.deepEqual(tracks, ['greenwich', 'greenwich']);
+  assert.equal(nodes.length, 0);
+});
+
+test('group orders have one reply, rapid movement still sounds and repeated clicks are limited', () => {
+  const { sound, nodes } = recordedSoundscape();
+  const infantry = Array.from({ length: 500 }, () => ({ alive: true, type: 'musk' }));
+  const cavalry = [{ alive: true, type: 'cav' }];
+  const clips = () => nodes.map(n => Object.keys(COMMAND_CLIPS).find(k => COMMAND_CLIPS[k][0] === n.startArgs[1]));
+  sound.command('select', infantry);
+  assert.deepEqual(clips(), ['muster', 'orders']);
+  sound.ctx.currentTime = .12;
+  sound.command('move', infantry);
+  for (let i = 0; i < 20; i++) sound.command('move', infantry);
+  assert.deepEqual(clips(), ['muster', 'orders', 'marching']);
+  sound.ctx.currentTime = 2;
+  sound.command('select', cavalry);
+  sound.command('move', cavalry);
+  assert.deepEqual(clips().slice(-3), ['neigh', 'gallop', 'ride']);
+  sound.ctx.currentTime = 5;
+  sound.command('move', infantry.concat(cavalry));
+  assert.deepEqual(clips().slice(-3), ['gallop', 'marching', 'march']);
+  sound.setPaused(true);
+  assert.ok(nodes.every(n => n.stopped));
+  const before = nodes.length;
+  sound.ctx.currentTime = 9;
+  sound.command('move', cavalry);
+  sound.setPaused(false);
+  sound.command('select', [{ alive: true, type: 'villager' }, { alive: true, entityKind: 'building' }]);
+  sound.muted = true;
+  sound.command('move', infantry);
+  assert.equal(nodes.length, before);
 });

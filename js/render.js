@@ -66,7 +66,7 @@ import {
   chooseRenderDpr, circleIntersectsBounds, getVisibleWorldBounds,
 } from './render-performance.js';
 import {
-  clampCameraZoom, normalizeViewRotation, rotatedViewHalfExtents, screenPointToWorld,
+  clampCameraZoom, normalizeViewRotation, openingZoom, rotatedViewHalfExtents, screenPointToWorld,
   screenVectorToWorld, stepCameraZoom, turnView as nextViewRotation,
   regimentViewFacing, viewMirrorsHorizontalFacing,
 } from './camera.js';
@@ -337,7 +337,7 @@ export function minimapToWorld(mx, my) {
 
 // ---------- Battle setup ----------
 
-export function startBattle(world) {
+export function startBattle(world, localSide = 0) {
   bdResetCaches();   // drop baked building stamps from the previous battle
   resetSettlementPathCache();
   cachedViewKey = previousViewKey = '';
@@ -353,10 +353,10 @@ export function startBattle(world) {
   setCompositeTrampleLayer(getTrampleCanvas());
   syncWallClearings(world);
   buildMinimapBase(minimapBoard(mmCanvas.width, mmCanvas.height), world.river);
-  const townCenter = world.buildings.find(building => building.side === 0 && building.type === 'town_center');
+  const townCenter = world.buildings.find(building => building.side === localSide && building.type === 'town_center');
   camera.x = townCenter?.x || 660;
   camera.y = townCenter?.y || WORLD.h / 2;
-  camera.zoom = Math.max(0.62, Math.min(1.15, ch / 1050));
+  camera.zoom = openingZoom(cw, ch);
   camera.rotation = 0;
   clampCamera();
 }

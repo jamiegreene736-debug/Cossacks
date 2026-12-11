@@ -25,6 +25,12 @@ export function clampCameraZoom(zoom) {
   return Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM, value));
 }
 
+// Roughly two zoom steps wider than the old 1050-unit opening. A width
+// limit keeps the nearby deposits in view on narrower screens.
+export function openingZoom(width, height) {
+  return Math.max(.42, Math.min(.74, height / 1600, width / 2150));
+}
+
 export function stepCameraZoom(zoom, direction) {
   const factor = Math.sign(direction || 1) < 0 ? 1 / CAMERA_ZOOM_STEP : CAMERA_ZOOM_STEP;
   return clampCameraZoom(clampCameraZoom(zoom) * factor);
