@@ -1,4 +1,4 @@
-"""Bake original frontier village meshes. Python 3.11, Mitsuba 3.9, NumPy, Pillow.
+"""Bake legacy concept meshes for reference only. Python 3.11, Mitsuba 3.9, NumPy, Pillow.
 Run from the repository root. Optional arguments select individual buildings.
 """
 from math import sin, cos, pi, tau, radians
@@ -11,7 +11,7 @@ import numpy as np
 from numpy import array as Vector
 from PIL import Image
 
-OUTPUT = Path(__file__).resolve().parents[1] / "assets/buildings"
+OUTPUT = Path(tempfile.gettempdir()) / "frontier-concepts"
 IVORY, SAND, BLUE, IRON, BLACK, COPPER, RED, GLASS, LAMP, HOT, WOOD = range(11)
 PALETTE = ['e3d3af','c7a77b','2a6370','475360','161e29','b07640','b53d20',
            '184357','4edcff','ff8124','79432b']
@@ -444,6 +444,7 @@ def bake(name, model):
         depth = np.array(mi.render(scene_mask,spp=8))[:,:,0]
         result[:,:,3] = np.where(depth>48,1,depth/65)
         image = Image.fromarray(np.uint8(np.clip(result,0,1)**[.47,.47,.47,1]*255))
+        OUTPUT.mkdir(parents=True, exist_ok=True)
         image.save(OUTPUT / f'starwars-{name}.webp','WEBP',lossless=True,method=4)
         print('PROFILE',name,image.size,round(.5+(min(ys)+max(ys))/(height*2),4),flush=True)
 

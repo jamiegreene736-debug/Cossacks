@@ -79,7 +79,7 @@ export function bakeVillageFlames() {
 // persist as the fire spreads and disappear when the building is repaired.
 export function bakeScorch(g, facade, stage) {
   const { left, top, w, h, artKey } = facade;
-  const sites = fireSites[artKey];
+  const sites = facade.sites || fireSites[artKey];
   if (!sites) return;
   g.save();
   g.globalCompositeOperation = 'source-atop';
@@ -164,7 +164,7 @@ export function drawFallingMasonry(g, sprite, progress, builtFraction = 1) {
 
 export function drawVillageFire(g, facade, b, time, intensity, fire, smoke) {
   const { artKey, left, top, w, h } = facade;
-  const sites = fireSites[artKey];
+  const sites = facade.sites || fireSites[artKey];
   const progress = b.duration ? b.age / b.duration : 0;
   const seed = (b.fireSeed || b.id) % 137;
   const built = constructionHeight(b.builtFraction ?? b.progress ?? 1);
@@ -173,8 +173,15 @@ export function drawVillageFire(g, facade, b, time, intensity, fire, smoke) {
   for (let i = 0; i < sites.length; i++) {
     const spread = b.duration ? 1 : clamp(intensity * sites.length - i);
     if (!spread) break;
-    const [u, opening] = sites[i];
+    let [u, opening] = sites[i];
     const v = Math.max(opening, 1 - built);
+    if (facade.courses && v > opening) {
+      // During construction an upper opening may have no stone directly
+      // beneath it. Keep the ignition on the nearest solid part of this lift.
+      const row = facade.courses[Math.floor(v * facade.courses.length)];
+      if (!row?.length) continue;
+      u = row.reduce((a, b) => Math.abs(a - u) < Math.abs(b - u) ? a : b);
+    }
     let x = left + u * w, y = top + v * h;
     if (progress) {
       const bay = fallingBay(facade, Math.floor(u * BAYS), v < .5, progress);

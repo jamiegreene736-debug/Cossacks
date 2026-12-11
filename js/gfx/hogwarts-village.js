@@ -149,23 +149,26 @@ export function constructionHeight(progress) {
 
 // Raise neighbouring sections at slightly different rates. The blocks travel
 // from the material pile to a real column of the silhouette, even on spires.
-export function drawRisingCourses(g, sprite, p, time, id) {
+export function courseOffset(index, id, rise) {
+  return Math.sin(index * 3.7 + id) * 6 * Math.sin(rise * Math.PI);
+}
+
+export function drawRisingCourses(g, sprite, p, time, id, levitate = true) {
   const { left, top, w, h } = sprite.facade;
   const rise = constructionHeight(p);
   const count = Math.ceil(w / 12), step = w / count;
   const y = top + h * (1 - rise);
-  const relief = 6 * Math.sin(rise * Math.PI);
   g.save();
   g.beginPath();
   g.moveTo(left, top + h);
   for (let i = 0; i < count; i++) {
-    const lip = y + Math.sin(i * 3.7 + id) * relief;
+    const lip = y + courseOffset(i, id, rise);
     g.lineTo(left + i * step, lip); g.lineTo(left + (i + 1) * step, lip);
   }
   g.lineTo(left + w, top + h); g.closePath(); g.clip();
   g.drawImage(sprite.c, sprite.x, sprite.y, sprite.w, sprite.h);
   g.restore();
-  if (rise <= 0 || rise >= 1) return;
+  if (!levitate || rise <= 0 || rise >= 1) return;
   const columns = sprite.groundShadow.columns;
   const clock = time * .87 + id * .23;
   const active = columns.filter(c => c && c.roof <= y && c.foot >= y);

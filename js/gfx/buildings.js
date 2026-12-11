@@ -1,4 +1,4 @@
-import { FRONTIER, assembly, drawAssembly, drawCollapse } from './frontier.js';
+import { FRONTIER, frontierFireSites, drawWelders, drawFrontierLife, drawImpactDust } from './frontier.js';
 // Settlement art: buildings, foundations, farms and resource nodes as
 // painted terrain pieces on the same board the troops stand on.
 // Building stamps are baked once per (type|side|nation|variant) and then
@@ -7085,6 +7085,7 @@ function bdProductionYard(g, type, nation, width, bottom, seed) {
 // Flue centres measured in the source artwork. Smoke comes from the same roof
 // even when the rendering scale changes between building types.
 const BD_FLUES = {
+  starwarsHouse: [.668, .147], starwarsFoundry: [.72, .008],
   circusHouse: [0.67, 0.024], circusFoundry: [0.59, 0.014],
   hogwartsHouse: [0.253, 0.073], hogwartsGabledApothecary: [0.740, 0.055],
   hogwartsTurretHouse: [0.731, 0.073], hogwartsTownCenter: [0.845, 0.430],
@@ -7139,7 +7140,8 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const baseV = circus?.baseV || registration?.baseV || (artKey === 'englishCastle' && ENGLISH_CASTLE_ART.baseV)
     || (nation === 'ottoman' && ottomanBase(type))
     || (nation === 'starwars' && FRONTIER[type]?.base);
-  const projected = circus || nation === 'hogwarts' || (nation === 'starwars' && FRONTIER[type]);
+  const sites = frontierFireSites[artKey];
+  const projected = circus || nation === 'hogwarts' || sites;
   const bottom = baseV ? (1 - baseV) * imageH : def.h * 0.48 + 8;
   const left = -imageW / 2;
   const top = bottom - imageH;
@@ -7152,7 +7154,7 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
     : [boxLeft, top - 18, boxRight - boxLeft, boxBottom - (top - 18)];
 
   const frame = nation === 'ottoman' && baseV ? {left, top, w:imageW, h:imageH} : null;
-  const facade = registration && { artKey, left, top, w: imageW, h: imageH };
+  const facade = (registration || sites) && { artKey, left, top, w: imageW, h: imageH, sites };
   const sprite = bdBake(box, BD_SCALE, function (g) {
     if (frame && type === 'tower') {
       drawOttomanTower(g, image, source, left, top, imageW, imageH, bdRnd(seed));
@@ -7170,13 +7172,6 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
     // Damage remains cached with the sprite. Low-opacity soot and hairline
     // fractures preserve the pre-rendered material response instead of
     // replacing it with the procedural renderer's broad damage marks.
-    if (nation === 'starwars' && damageStage) {
-      g.save();
-      g.globalCompositeOperation = 'source-atop';
-      g.fillStyle = damageStage === 2 ? 'rgba(31,22,20,.49)' : 'rgba(49,32,23,.18)';
-      g.fillRect(left, top, imageW, imageH);
-      g.restore();
-    }
     bdPaintProductionDamage(g, left, top, imageW, imageH, damageStage, seed);
     if (nation === 'nightmare_circus' && damageStage) {
       g.save();
@@ -7203,8 +7198,9 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   });
   if (frame) sprite.ottoman = frame;
   if (projected) {
-    if (registration) sprite.facade = facade;
-    sprite.groundShadow = registerHogwartsShadow(image, source, left, top, imageW, imageH, type);
+    if (facade) sprite.facade = facade;
+    sprite.groundShadow = registerHogwartsShadow(image, source, left, top, imageW, imageH, type, !!sites);
+    if (sites) facade.courses = sprite.groundShadow.courses;
     if (artKey === 'hogwartsPlayground') sprite.playCourt = { left, top, width: imageW };
   }
   if (artKey === 'englishDairyBarn') {
@@ -7382,13 +7378,8 @@ export function drawHogwartsGroundShadows(g, buildings, world, cameraRotation) {
     g.translate(building.x, building.y);
     g.rotate(-cameraRotation);
     bdApplyBuildingArtTransform(g, building, nation, presentation, cameraRotation);
-    if (frontier && !building.complete) {
-      const p = assembly(building.progress);
-      g.globalAlpha *= Math.min(p * 4, 1);
-      g.scale(1, p || 0.001);
-    }
     drawHogwartsShadow(g, sprite.groundShadow, lightRotation, facing,
-      frontier || building.complete ? 1 : circus ? circusLift(building.progress).shell : constructionHeight(building.progress));
+      building.complete ? 1 : circus ? circusLift(building.progress).shell : constructionHeight(building.progress));
     g.restore();
   }
 }
@@ -8731,10 +8722,6 @@ function drawFoundation(building, nation, worldTime, world, fieldMill = null, g 
   const sprite = bdConstructionSprite(building, nation, worldTime);
   const circus = circusProfile(building, nation);
   if (circus && sprite) return bdCircusSite(g, building, sprite, circus);
-  if (nation === 'starwars' && sprite?.groundShadow) {
-    drawAssembly(g, sprite, p, worldTime, building.id);
-    return;
-  }
   if (sprite?.ottoman) {
     drawOttomanSite(g, building, sprite, worldTime, bdDrawConstructionScaffold);
     return;
@@ -8753,7 +8740,12 @@ function drawFoundation(building, nation, worldTime, world, fieldMill = null, g 
       g.drawImage(footing, -width / 2, top + h - width * .86, width, width * 490 / 512);
       g.restore();
     }
-    drawRisingCourses(g, sprite, p, worldTime || 0, building.id);
+    const welding = nation === 'starwars';
+    drawRisingCourses(g, sprite, p, worldTime || 0, building.id, !welding);
+    if (welding) {
+      drawWelders(g, sprite, p, worldTime || 0, building.id);
+      return;
+    }
     if (p < .97) {
       g.save();
       g.globalAlpha *= bdClamp((.97 - p) * 8, 0, 1);
@@ -9089,7 +9081,8 @@ function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMi
   if (s?.dairyPen && building.alive) drawDairyHerd(ctx, s.dairyPen, building.id, worldTime);
 
   if (s?.facade && building.alive && !building.ignited && damageStage < 2) {
-    drawVillageLife(ctx, s.facade, building.id, worldTime || 0, camera.zoom,
+    if (nation === 'starwars') drawFrontierLife(ctx, s.facade, building.id, worldTime || 0, camera.zoom);
+    else drawVillageLife(ctx, s.facade, building.id, worldTime || 0, camera.zoom,
       getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation));
   }
 
@@ -9357,7 +9350,7 @@ function drawBuilding(building, world, fieldMill = null, outlines = null, marked
   }
   if (building.complete && building.repairing) {
     const sprite = nation === 'starwars' && ground && bdConstructionSprite(building, nation, world.time);
-    if (sprite?.groundShadow) drawAssembly(ctx, sprite, building.repairProgress || 0, world.time, building.id, true);
+    if (sprite?.groundShadow) drawWelders(ctx, sprite, building.repairProgress || 0, world.time, building.id);
     else bdDrawRepairOverlay(building, world.time, ground, visualScale);
   }
   ctx.restore();
@@ -9375,7 +9368,7 @@ function drawBuilding(building, world, fieldMill = null, outlines = null, marked
       ? ground.top - 11 + (building.complete ? 0 : Math.max(0,
         (ground.depth * .5 - ground.top) * (ottomanBuildLine(building.progress) - .22) - 20))
       : ground && nation === 'starwars'
-      ? Math.min(0, ground.top + (1 - assembly(building.progress ?? 1)) * (ground.depth / 2 - ground.top)) - 19
+      ? Math.min(0, ground.top + (1 - constructionHeight(building.progress ?? 1)) * (ground.depth / 2 - ground.top)) - (building.complete ? 19 : 47)
       : ground
       ? (building.complete || nation === 'hogwarts' ? ground.top : bdConstructionSheetTop(building, nation,
         bdTargetConstructionArtWidth(building, nation)) * visualScale) - 7
@@ -9421,17 +9414,6 @@ function drawBuildingCollapse(destruction, worldTime) {
     ctx.restore();
     return;
   }
-  if (destruction.nation === 'starwars' && FRONTIER[destruction.type]) {
-    const sprite = bdBuildingSprite(destruction.type, BUILDING_TYPES[destruction.type], destruction.side,
-      'starwars', NATIONS.starwars.roof, bdVisualVariant(destruction, 'starwars'), 2, 0);
-    if (sprite?.groundShadow) {
-      ctx.translate(shake, 0);
-      bdApplyBuildingArtTransform(ctx, destruction, destruction.nation, presentation, camera.rotation);
-      drawCollapse(ctx, sprite, progress, destruction.id, assembly(destruction.builtFraction ?? 1));
-      ctx.restore();
-      return;
-    }
-  }
   if (destruction.nation === 'ottoman' && ottomanBase(destruction.type)) {
     const sprite = ottomanSprite(destruction);
     if (sprite?.ottoman) {
@@ -9441,10 +9423,11 @@ function drawBuildingCollapse(destruction, worldTime) {
       return;
     }
   }
-  const ruin = destruction.nation === 'hogwarts' && getFacadeDamageSprite(destruction, 'hogwarts');
+  const ruin = getFacadeDamageSprite(destruction, destruction.nation);
   if (ruin?.facade) {
     bdApplyBuildingArtTransform(ctx, destruction, destruction.nation, presentation, camera.rotation);
     drawFallingMasonry(ctx, ruin, progress, destruction.builtFraction);
+    if (destruction.nation === 'starwars') drawImpactDust(ctx, ruin.facade, progress);
     ctx.restore();
     return;
   }

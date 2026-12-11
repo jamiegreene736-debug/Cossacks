@@ -1,4 +1,4 @@
-import { frontierProfile, collapseDrop, frontierExtent, assembly } from './frontier.js';
+import { frontierProfile, frontierExtent } from './frontier.js';
 // Powder smoke, muzzle flash, projectiles, blood, dust.
 import { WORLD, BUILDING_TYPES } from '../config.js';
 import { witchScreenFacing, WITCH_WAND_REACH } from '../witch-flight.js';
@@ -1916,9 +1916,10 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
   }
   const sprite = getFacadeDamageSprite(building, nation);
   const facade = sprite?.facade;
-  if (facade && fireSites[facade.artKey]) {
+  if (facade && (facade.sites || fireSites[facade.artKey])) {
     const scale = getBuildingPresentation(building.type, undefined, nation).visualScale;
-    const facing = getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation);
+    const facing = nation === 'starwars' ? facadeFacing(building.rotation, camera.rotation)
+      : getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation);
     ctx.save();
     ctx.translate(building.x, building.y);
     ctx.rotate(-(camera.rotation || 0));
@@ -1927,46 +1928,26 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
     ctx.restore();
     return;
   }
-  const model = frontierProfile(building);
   const columns = sprite?.groundShadow?.columns;
   const scale = columns ? getBuildingPresentation(building.type, undefined, nation).visualScale : visualScale;
-  const facing = model ? facadeFacing(building.rotation, camera.rotation)
-    : columns ? getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation) : 1;
+  const facing = columns ? getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation) : 1;
   const fall = building.duration > 0 ? Math.max(0, (building.age / building.duration - 0.12) / 0.88) : 0;
   ctx.save();
   ctx.translate(building.x, building.y);
   ctx.rotate(-(camera.rotation || 0));
   for (let index = 0; index < count; index++) {
-    const horizontal = model ? ((index * 0.618 + 0.5) % 1) - 0.5 : fireAnchor(seed, index * 3) - 0.5;
+    const horizontal = fireAnchor(seed, index * 3) - 0.5;
     const height = 0.22 + fireAnchor(seed, index * 3 + 1) * 0.92;
     const phase = fireAnchor(seed, index * 3 + 2) * FIRE_FRAMES;
     const frame = Math.floor(world.time * (8.2 + index * 0.37) + phase) % FIRE_FRAMES;
-    const size = (model ? Math.min(2.1, 1 + model.width / 410) : 1) * (21 + level * 6) * (0.78 + fireAnchor(seed ^ 0xa5a5a5a5, index) * 0.42);
-    const fraction = 0.5 + horizontal * (model ? 0.82 : 0.56);
+    const size = (21 + level * 6) * (0.78 + fireAnchor(seed ^ 0xa5a5a5a5, index) * 0.42);
+    const fraction = 0.5 + horizontal * 0.56;
     const column = columns && columns[Math.floor(fraction * columns.length)];
-    if (model && columns && !column) continue;
     const x = column ? column.x * scale * facing : horizontal * building.w * 0.62 * scale;
-    const sill = model ? column?.sill : column?.foot;
-    const roof = model ? column?.lintel : column?.roof;
     const elevation = column
-      ? (sill + (roof - sill) * (0.25 + height * 0.53)) * scale
+      ? (column.foot + (column.roof - column.foot) * (0.25 + height * 0.53)) * scale
       : -building.h * height * scale;
-    let y = elevation * (1 - fall * 0.82) + building.h * fall * scale * 0.32;
-    if (model && (building.duration || !building.complete)) {
-      const height = model.width * model.h / model.w;
-      const floor = height * (1 - model.base);
-      const built = assembly(building.builtFraction ?? building.progress ?? 1);
-      if (!built) continue;
-      const v = Math.max(1 - built, model.base + elevation / height);
-      const drop = building.duration ? collapseDrop(building.age / building.duration, fraction, v) : 0;
-      y = Math.min(floor * (1 - Math.abs(fraction - 0.5)), (v + drop - model.base) * height);
-    }
-    if (model) {
-      ctx.globalAlpha = Math.min(1, intensity * 3, building.duration ? 4 * (1 - building.age / building.duration) : 1);
-      drawSiegeFlame(ctx, fxTex.wallFire, x, y, size * 1.28, level, phase / FIRE_FRAMES,
-        world.time * (0.84 + index * 0.04) + phase, index);
-      continue;
-    }
+    const y = elevation * (1 - fall * 0.82) + building.h * fall * scale * 0.32;
     ctx.drawImage(fire.tex, frame * fire.cell, level * fire.cell, fire.cell, fire.cell,
       x - size * 0.5, y - size * 0.78, size, size);
   }
