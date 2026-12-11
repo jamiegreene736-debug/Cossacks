@@ -606,14 +606,8 @@ def generate_starwars_building(slug: str, seed: int) -> Image.Image:
   return image.filter(ImageFilter.UnsharpMask(radius=1.0, percent=86, threshold=2))
 
 
-def generate_starwars_buildings() -> None:
-  from render_frontier import main as render_village
-  render_village()
-
-
 def main() -> None:
   generate_english_housing()
-  generate_starwars_buildings()
 
 
 if __name__ == "__main__":

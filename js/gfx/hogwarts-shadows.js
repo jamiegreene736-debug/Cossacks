@@ -13,10 +13,10 @@ function surface(width, height) {
   return c;
 }
 
-export function registerHogwartsShadow(image, source, left, top, width, height, type) {
+export function registerHogwartsShadow(image, source, left, top, width, height, type, traceCourses = false) {
   let variants = masks.get(image);
   if (!variants) { variants = new Map(); masks.set(image, variants); }
-  const key = [source.x, source.y, source.width, source.height, left, top, width, height, type].join('|');
+  const key = [source.x, source.y, source.width, source.height, left, top, width, height, type, traceCourses].join('|');
   if (variants.has(key)) return variants.get(key);
   // Match the keep's outline to the baked shadow density. A village-sized
   // sample averages away fine crenellations on this much larger silhouette.
@@ -27,6 +27,9 @@ export function registerHogwartsShadow(image, source, left, top, width, height, 
   read.drawImage(image, source.x, source.y, source.width, source.height, 0, 0, sample.width, sample.height);
   const pixels = read.getImageData(0, 0, sample.width, sample.height).data;
   const columns = [];
+  // For welding, the outer bounds alone would bridge gaps between towers.
+  // Store solid samples once, reusing the alpha read for the shadow.
+  const courses = traceCourses ? Array.from({ length: sample.height }, () => []) : null;
   let maxFoot = 0;
   for (let x = 0; x < sample.width; x++) {
     let roof = sample.height, foot = -1;
@@ -37,6 +40,7 @@ export function registerHogwartsShadow(image, source, left, top, width, height, 
         run = 0;
         continue;
       }
+      if (courses) courses[y].push((x + .5) / sample.width);
       if (++run > solid) { solid = run; sill = y + 1; }
       roof = Math.min(roof, y);
       foot = y;
@@ -60,7 +64,8 @@ export function registerHogwartsShadow(image, source, left, top, width, height, 
     column.foot = Math.max(column.foot, baseline - baseDepth);
   }
   const lowRelief = { farm: 0, beach: 0.42, pool: 0.52, park: 0.39, playground: 0.52 };
-  const profile = { columns, heightScale: lowRelief[type] ?? 1, stamps: new Map() };
+  const profile = { columns, courses: courses?.map(row => new Float32Array(row)),
+    heightScale: lowRelief[type] ?? 1, stamps: new Map() };
   variants.set(key, profile);
   return profile;
 }

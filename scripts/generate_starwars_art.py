@@ -15,7 +15,6 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from generate_high_detail_themed_architecture import generate_starwars_buildings
 from render_starwars_performers import bake as bake_performers
 
 
@@ -283,7 +282,7 @@ def draw_building(slug: str, seed: int) -> Image.Image:
 def main() -> None:
   BUILDING_DIR.mkdir(parents=True, exist_ok=True)
   UNIT_DIR.mkdir(parents=True, exist_ok=True)
-  generate_starwars_buildings()
+  # The village cutouts are hand-registered assets, independent of the performers.
   bake_performers()
 
 
