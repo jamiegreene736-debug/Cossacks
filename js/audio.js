@@ -1,4 +1,6 @@
-// Layered procedural soundscape via Web Audio. Effects are pooled and throttled
+import { UnitAudio } from './unit-audio.js';
+
+// Layered campaign soundscape via Web Audio. Effects are pooled and throttled
 // so a settlement with hundreds of workers and soldiers still sounds broad
 // without creating one audio graph per visible animation.
 
@@ -21,6 +23,7 @@ export function siegeSoundLevel(x, y, listenerX, listenerY) {
 }
 
 const TRACKS = Object.freeze({
+  dawn: { title: 'Banners at Dawn' },
   greenwich: {
     id: 'greenwich', title: 'Greenwich at First Light', nation: 'england', tempo: 82,
     root: 50, scale: [0, 2, 4, 5, 7, 9, 11], color: 'strings',
@@ -216,6 +219,9 @@ export class Soundscape {
     this.noise = null;
     this.fieldAmbienceSource = null;
     this.activeMusicNodes = new Set();
+    this.unitAudio = new UnitAudio(this);
+    this.theme = null;
+    this.opening = false;
     this.musicNextTime = Infinity;
     this.trackBag = [];
     this.currentTrack = null;
@@ -240,6 +246,29 @@ export class Soundscape {
     this.commandCooldown = 0;
   }
 
+  // Fetch during the menu, decode after the player's first audio gesture.
+  // The procedural score and clicks remain available if either download fails.
+  preload() {
+    const load = name => fetch(new URL('../assets/audio/' + name + '.mp3', import.meta.url))
+      .then(response => response.ok ? response.arrayBuffer() : null)
+      .catch(() => null);
+    this.recordings ??= { commands: load('commands'), theme: load('first-light') };
+  }
+
+  async decodeRecording(key) {
+    const context = this.ctx;
+    const bytes = await this.recordings[key];
+    if (!bytes || context !== this.ctx) return;
+    try {
+      const buffer = await context.decodeAudioData(bytes);
+      if (context !== this.ctx) return;
+      if (key === 'theme') this.theme = buffer;
+      else this.unitAudio.buffer = buffer;
+    } catch {
+      // Unsupported codec or incomplete cache entry. Use procedural audio.
+    }
+  }
+
   ensure() {
     if (this.ctx) {
       if (this.pageActive && this.ctx.state === 'suspended') this.setPageActive(true);
@@ -249,6 +278,9 @@ export class Soundscape {
     const AC = globalThis.window && (window.AudioContext || window.webkitAudioContext);
     if (!AC) return;
     this.ctx = new AC();
+    this.preload();
+    void this.decodeRecording('theme');
+    void this.decodeRecording('commands');
     this.master = this.ctx.createGain();
     this.effects = this.ctx.createGain();
     this.music = this.ctx.createGain();
@@ -409,15 +441,20 @@ export class Soundscape {
 
   setPaused(paused) {
     this.paused = Boolean(paused);
-    if (this.paused) this.clearSiegeEmitters();
+    if (this.paused) {
+      this.clearSiegeEmitters();
+      this.unitAudio.reset();
+    }
     this.syncGains();
   }
 
-  startBattle(world) {
+  startBattle(world, side = 0) {
     this.ensure();
     if (!this.ctx) return;
     this.stopScheduledMusic();
-    this.playerNation = world?.sides?.[0]?.nation || 'england';
+    this.unitAudio.reset();
+    this.opening = true;
+    this.playerNation = world?.sides?.[side]?.nation || 'england';
     this.sideNations = [...new Set((world?.sides || []).map(side => side.nation).filter(Boolean))];
     this.trackBag = [];
     this.currentTrack = null;
@@ -433,6 +470,8 @@ export class Soundscape {
   }
 
   stopBattle() {
+    this.opening = false;
+    this.unitAudio.reset();
     this.clearSiegeEmitters();
     this.stopScheduledMusic();
     this.currentTrack = null;
@@ -461,6 +500,8 @@ export class Soundscape {
       master.gain.setValueAtTime(0, time);
     }
     this.stopBattle();
+    this.recordings = null;
+    this.unitAudio.buffer = this.theme = null;
     if (this.fieldAmbienceSource) {
       try { this.fieldAmbienceSource.stop(); } catch (_error) { /* already ended */ }
     }
@@ -964,8 +1005,10 @@ export class Soundscape {
     this.tone(type === 'cav' ? 82 : 112, time, 0.16, { endFrequency: 54, volume: 0.035 * level, pan, reverb: 0.07 });
   }
 
-  command(kind = 'move') {
-    if (!this.ctx || this.muted || this.commandCooldown > 0) return;
+  command(kind = 'move', units = []) {
+    if (!this.ctx || !this.pageActive || this.paused || this.muted || !this.settings.effects) return;
+    this.unitAudio.respond(kind, units);
+    if (this.commandCooldown > 0) return;
     this.commandCooldown = 0.035;
     const time = this.ctx.currentTime;
     const profile = commandSoundProfile(kind);
@@ -1021,12 +1064,23 @@ export class Soundscape {
 
   updateMovementSounds(dt, world) {
     this.movementCooldown -= dt;
-    if (this.movementCooldown > 0 || world?.state !== 'running') return;
-    const movers = findNearestAudibleMatch(world.units, this.listenerX,
-      candidate => candidate.alive && candidate.moving);
-    const unit = movers.entity;
+    if (this.muted || !this.settings.effects || this.movementCooldown > 0 || world?.state !== 'running') return;
+    // A distant column at the same horizontal position must not drown out
+    // the group beside the camera. Scan once, then mix just one cadence.
+    let unit = null, nearest = 900, count = 0;
+    for (const candidate of world.units) {
+      if (!candidate.alive || !candidate.moving || candidate.trainRide?.aboard) continue;
+      const distance = Math.hypot(candidate.x - this.listenerX, candidate.y - this.listenerY);
+      if (distance >= 900) continue;
+      count++;
+      if (distance < nearest) { unit = candidate; nearest = distance; }
+    }
     if (!unit) {
       this.movementCooldown = 0.18;
+      return;
+    }
+    if (this.unitAudio.step(unit, count, this.listenerX, this.listenerY)) {
+      this.movementCooldown = unit.type === 'cav' ? .43 : .38;
       return;
     }
     const time = this.ctx.currentTime;
@@ -1041,7 +1095,7 @@ export class Soundscape {
     } else {
       this.noiseBurst(time, 0.07, { filterType: 'lowpass', filter: 820, volume: 0.026 * level, pan, reverb: 0.025 });
     }
-    this.movementCooldown = Math.max(0.095, 0.42 / Math.sqrt(Math.min(16, movers.count)))
+    this.movementCooldown = Math.max(0.095, 0.42 / Math.sqrt(Math.min(16, count)))
       + Math.random() * 0.045;
   }
 
@@ -1198,6 +1252,26 @@ export class Soundscape {
   }
 
   scheduleNextMusicBar(world) {
+    if (this.opening && !this.scheduledTrack) {
+      // Give asynchronous decoding a short head start on the first bar.
+      // A missing recording never blocks gameplay or leaves the score silent.
+      if (!this.theme && this.ctx.currentTime < this.musicNextTime + 1.5) return;
+      if (this.theme) {
+        const source = this.ctx.createBufferSource();
+        const gain = this.ctx.createGain();
+        gain.gain.value = .52;
+        source.buffer = this.theme;
+        source.connect(gain).connect(this.music);
+        this.trackMusicNode(source);
+        const when = this.ctx.currentTime + .045;
+        source.start(when);
+        this.currentTrack = 'dawn';
+        this.musicNextTime = when + this.theme.duration - .55;
+        this.opening = false;
+        return;
+      }
+      this.opening = false;
+    }
     if (!this.scheduledTrack || this.scheduledTrack.bar >= TRACKS[this.scheduledTrack.id].chords.length) {
       this.scheduledTrack = { id: this.nextTrack(world), bar: 0 };
     }

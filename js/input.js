@@ -433,7 +433,7 @@ export function getInspection() {
   return inspection;
 }
 
-function setSelection(entities, inspected = null) {
+function setSelection(entities, inspected = null, interactive = true) {
   inspection = inspected;
   selectAfterBuild = false;
   const world = getWorld();
@@ -445,6 +445,7 @@ function setSelection(entities, inspected = null) {
     && selection[0].entityKind === 'building'
     && selection[0].complete
     && Boolean(BUILDING_TYPES[selection[0].type]?.trains);
+  if (interactive && selection.length) callbacks.onOrder?.('select', selection);
   callbacks.onSelection?.(selection);
   updateResourceHover(mouseX, mouseY);
 }
@@ -460,7 +461,8 @@ export function selectEntitiesById(world, ids = []) {
   const wanted = new Set(ids);
   const entities = [...(world?.units || []), ...(world?.buildings || [])]
     .filter(entity => wanted.has(entity.id));
-  setSelection(entities);
+  // A restored multiplayer snapshot is not another player click.
+  setSelection(entities, null, false);
 }
 
 function finishSelect(additive) {
@@ -666,7 +668,7 @@ function moveUnitsTo(world, units, x, y, formation) {
     x, y, fromX, fromY,
     life: MOVE_FEEDBACK_LIFE, max: MOVE_FEEDBACK_LIFE,
   });
-  callbacks.onOrder?.('move');
+  callbacks.onOrder?.('move', units);
   callbacks.onPlayerCommand?.({
     kind: 'move',
     side: units[0]?.side,
@@ -710,7 +712,7 @@ function attackUnits(world, units, target) {
       'danger',
     );
   }
-  callbacks.onOrder?.('attack');
+  callbacks.onOrder?.('attack', units);
   callbacks.onPlayerCommand?.({
     kind: 'attack',
     side: units[0]?.side,
@@ -750,7 +752,7 @@ function orderRampart(world, units, building, point) {
     callbacks.onPlayerCommand?.({ kind: 'mount-wall', side: building.side,
       unitIds: infantry.map(unit => unit.id), targetId: building.id,
       ...(point && { x: point.x, y: point.y }) });
-    callbacks.onOrder?.('move');
+    callbacks.onOrder?.('move', infantry);
   }
   callbacks.onToast?.(result.message, result.assigned || result.queued ? 'good' : 'danger');
   return true;
@@ -764,7 +766,7 @@ function boardAtStation(world, units, building) {
   const result = trainOrder(world, side, train.id, 'board', unitIds);
   if (result.ok) {
     callbacks.onPlayerCommand?.({ kind: 'passengers', trainId: train.id, side, action: 'board', unitIds });
-    callbacks.onOrder?.('move');
+    callbacks.onOrder?.('move', units);
   }
   callbacks.onToast?.(result.message, result.ok ? 'good' : 'danger');
   return true;

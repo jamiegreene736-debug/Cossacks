@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  clampCameraZoom, MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, normalizeViewRotation,
+  clampCameraZoom, openingZoom, MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, normalizeViewRotation,
   regimentViewFacing, rotatedViewHalfExtents, screenPointToWorld, screenVectorToWorld, turnView,
   stepCameraZoom, viewDirectionLabel, viewMirrorsHorizontalFacing, worldViewDepth,
 } from '../js/camera.js';
@@ -75,4 +75,13 @@ test('regiments march and aim toward the projected target on all four bearings',
   assert.equal(regimentViewFacing(unit, 0, -1), -1);
   unit.fireT = 0;
   assert.equal(regimentViewFacing(unit, Math.PI / 2, 1), 1);
+});
+
+test('opening frame shows more of the village across desktop and small screens', () => {
+  for (const [w, h] of [[960, 540], [1280, 720], [1440, 900], [1920, 1080], [2560, 1440]]) {
+    const z = openingZoom(w, h);
+    const previous = Math.max(.62, Math.min(1.15, h / 1050));
+    assert.ok(previous / z > 1.45);
+    assert.ok(z >= MIN_CAMERA_ZOOM && z < MAX_CAMERA_ZOOM);
+  }
 });

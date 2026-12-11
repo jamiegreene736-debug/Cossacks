@@ -51,6 +51,7 @@ let lastSnapshotSentAt = 0;
 const canvas = document.getElementById('game');
 const minimap = document.getElementById('minimap');
 const productionArtReady = preloadProductionArt();
+sfx.preload();
 // Local inspection scenes can be saved and reloaded without replacing a campaign.
 const previewSession = ['localhost', '127.0.0.1'].includes(window.location.hostname)
   && new URLSearchParams(window.location.search).has('debug');
@@ -70,13 +71,12 @@ initInput(canvas, minimap, () => world, {
   onZoom: changeBattleZoom,
   onFormation: formation => {
     ui.markFormation(formation);
-    sfx.command('move');
+    sfx.command('move', getSelection());
   },
   onSelection: () => {
-    sfx.command('select');
     if (world) ui.updateHud(world, getSelection(), getInspection());
   },
-  onOrder: kind => sfx.command(kind),
+  onOrder: (kind, units) => sfx.command(kind, units),
   onValidatePlacement: (type, x, y, options) => validatePlacement(world, localSide, type, x, y, options),
   onPlanWallRun: (startX, startY, endX, endY, orientation, pathPoints) => (
     planWallRun(world, localSide, startX, startY, endX, endY, orientation, pathPoints)
@@ -218,6 +218,7 @@ async function createMultiplayerInvite(role) {
 
 async function joinMultiplayerInvite(rawOffer) {
   try {
+    sfx.ensure();
     const parsedInvite = (() => {
       try { return readInviteFromLocation(new URL(rawOffer)); }
       catch (_error) { return { offer: rawOffer }; }
@@ -872,7 +873,8 @@ async function installGuestSnapshot(serialized) {
   setLocalPlayerSide(multiplayer.remoteSide);
   if (firstSnapshot) {
     resetForBattle();
-    startBattleRender(world);
+    startBattleRender(world, localSide);
+    sfx.startBattle(world, localSide);
   }
   else {
     selectEntitiesById(world, selectedIds);
@@ -881,10 +883,7 @@ async function installGuestSnapshot(serialized) {
       inspectEntity(list.find(e => e.id === priorInspection.entity.id), priorInspection.group);
     }
   }
-  camera.x = restored.camera?.x ?? camera.x;
-  camera.y = restored.camera?.y ?? camera.y;
-  camera.zoom = restored.camera?.zoom ?? camera.zoom;
-  camera.rotation = restored.camera?.rotation ?? camera.rotation;
+  // Multiplayer snapshots carry the host's camera. Guests keep their own view.
   clampCamera();
   world.state = 'running';
   ui.showBattleHud(world);
