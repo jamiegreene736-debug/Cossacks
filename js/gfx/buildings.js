@@ -4,6 +4,10 @@
 // blitted, so the runtime cost is one drawImage per building. Foundations
 // stay immediate-mode because construction progress is continuous and
 // baking would quantise the one value the art exists to show.
+import {
+  TOWER_RISE, ottomanBase, ottomanFacing, ottomanWidth, drawOttomanTower, finishOttomanFacade,
+  ottomanFireSites, drawOttomanSite, drawOttomanCollapse, ottomanBuildLine,
+} from './ottoman-village.js';
 import { drawHogwartsShadow, registerHogwartsShadow, resetHogwartsShadows } from './hogwarts-shadows.js';
 import { GATE_ARCH, GATE_GALLERY, gateArchLip, gateGrilleBottom, gatehouseDrums } from './gatehouse-geometry.js';
 import { BUILDING_TYPES, NATIONS } from '../config.js';
@@ -768,6 +772,14 @@ function bdAtPaver(g, paver, paint) {
 }
 
 const BD_PAVING_STYLES = Object.freeze({
+  ottoman: {
+    key: 'ottoman', wornMix: 0.12,
+    mortar: () => '#735b45',
+    palette: () => ({
+      base: '#bf9e76', sideTrace: '#315960',
+      pavers: ['#c2a67e', '#b69370', '#cba982', '#ad8963', '#d0b591'],
+    }),
+  },
   brick: Object.freeze({
     key: 'brick',
     wornMix: 0.10,
@@ -819,6 +831,7 @@ const BD_PAVING_STYLES = Object.freeze({
 });
 
 function bdPavingStyleForNation(nation) {
+  if (nation === 'ottoman') return BD_PAVING_STYLES.ottoman;
   if (nation === 'hogwarts') return BD_PAVING_STYLES.hogwarts;
   return nation === 'starwars' ? BD_PAVING_STYLES.starwars : BD_PAVING_STYLES.brick;
 }
@@ -970,7 +983,9 @@ function bdPassGroundApron(g, cx, cy, rx, sideHex, options) {
   for (let index = 0; index < layout.pavers.length; index++) {
     const paver = layout.pavers[index];
     bdAtPaver(g, paver, function () {
-      const clay = paver.kind === 'border'
+      const clay = style.key === 'ottoman' && paver.kind === 'border'
+        ? paver.ringIndex ? '#bb784e' : index % 4 === 0 ? '#dfc58f' : '#39696b'
+        : paver.kind === 'border'
         ? bdLawful(bdMix(paverPalette[paver.tone], palette.sideTrace || sideHex || paverBase, 0.10))
         : paverPalette[paver.tone];
       g.fillStyle = bdRgba(clay, 0.97);
@@ -5606,6 +5621,12 @@ function bdFortCordon(g, axis, normal, length, thickness, height, side, seed, uv
     { top: palette.shaded, grain: 0.52, seed });
   bdCrownPrism(g, axis, normal, roll, fillet, height - 3.5, height - 1.8, palette,
     { top: palette.coping, grain: 0.59, seed: seed + 1 });
+  if (bdFortificationMaterialKey === 'ottomanFortificationMasonry') {
+    for (const [z,colour,width] of [[6.5,'#28575b',2.9],[8.1,'#cd995e',.6],[5.1,'#e8ce93',.6]]) {
+      bdCrownLine(g, bdFortPoint(axis, normal, -length, side*thickness, height-z),
+        bdFortPoint(axis, normal, length, side*thickness, height-z), colour, width);
+    }
+  }
   const step = 14.67, phase = ((uv % step) + step) % step;
   for (let x = -length + step - phase; x < length; x += step) {
     bdCrownLine(g, bdFortPoint(axis, normal, x, side * (thickness + 1.51), height - 3.5),
@@ -6006,9 +6027,9 @@ function bdPaintFortification(
         { lineW: 0.37, litW: 0.32 });
       panel([[-2.9,48.5],[2.9,48.5],[2.55,44.6],[0,42.7],[-2.55,44.6]], trim);
       panel([[-2.05,47.7],[2.05,47.7],[1.82,45.1],[0,43.7],[-1.82,45.1]],
-        bdRamp(ottoman ? '#7c735f' : '#837c69'));
+        bdRamp(ottoman ? '#205a61' : '#837c69'));
       panel([[-1.45,45.8],[0,47.1],[1.45,45.8],[1.36,45.26],[0,46.25],[-1.36,45.26]],
-        bdRamp(ottoman ? '#a39b84' : '#b1a891'));
+        bdRamp(ottoman ? '#e4b86c' : '#b1a891'));
     }
   }
   if (!construction || p > 0.90) {
@@ -6200,7 +6221,7 @@ const BD_STARWARS_BUILDING_ART = Object.freeze({
   castle: { key: 'starwarsCastle' },
 });
 
-const OTTOMAN_CASTLE_BASE_V = 0.74;
+
 
 const BD_BUILDING_SOURCE_RECT_BY_NATION = Object.freeze({
   ottoman: Object.freeze({
@@ -6443,16 +6464,6 @@ const BD_NATION_PRESENTATION_SCALE = Object.freeze({
   }),
 });
 
-// Width of each painted silhouette relative to the 256-world-unit Ottoman hall.
-const OTTOMAN_HALL_WIDTH = 256;
-const OTTOMAN_WIDTH_IN_HALLS = Object.freeze({
-  house: 0.49, lumber_camp: 0.61, mine: 0.55, mill: 0.52,
-  tower: 0.42, stable: 0.88, barracks: 0.84, foundry: 0.80,
-  town_center: 1, castle: 2.25,
-  school: 0.88, printer_shop: 0.73, pool: 0.70, beach: 0.90,
-  park: 0.92, playground: 0.82,
-});
-
 // Ground registration for the English fortress master. The side bastions
 // reach the canvas edges. Their contact lines span the bottom quarter.
 const ENGLISH_CASTLE_ART = Object.freeze({ width: 1327, height: 1185, baseV: 0.87 });
@@ -6467,8 +6478,8 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   // Sockets, stairs and defending troops all use these modules in world units.
   const visualScale = def.fortification || def.wallAttachment
     ? 1 : Math.max(1, (def.visualScale || 1) * nationScale);
-  const hallRatio = nation === 'ottoman' && OTTOMAN_WIDTH_IN_HALLS[type];
-  const artWidth = hallRatio ? OTTOMAN_HALL_WIDTH * hallRatio / visualScale : def.w * profile.artWidthScale;
+  const villageWidth = nation === 'ottoman' && ottomanWidth(type);
+  const artWidth = villageWidth ? villageWidth / visualScale : def.w * profile.artWidthScale;
   const minimumHumanHeights = BD_NATION_MINIMUM_HUMAN_HEIGHTS[nation]?.[type]
     ?? BD_MINIMUM_HUMAN_HEIGHTS[type] ?? 0;
   const crop = nation === 'starwars' && BD_BUILDING_SOURCE_RECT_BY_NATION.starwars[type];
@@ -6511,18 +6522,19 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
     // and its courtyard. Keeping this in the presentation contract prevents
     // production sprites and procedural painters from independently anchoring
     // paving to their front wall, which leaves most bricks below the building.
-    pavingCenterY: groundRadius ? 0 : def.h * 0.22,
+    pavingCenterY: groundRadius || villageWidth ? 0 : def.h * 0.22,
   };
 }
 
 function bdBuildingGroundProfile(building, nation, presentation) {
   if (nation === 'hogwarts') return getHogwartsBuildingGroundProfile(building);
-  if (nation !== 'ottoman' || building.type !== 'castle') return null;
-  const [, , width, height] = BD_BUILDING_SOURCE_RECT_BY_NATION.ottoman.castle;
-  const displayHeight = presentation.displayArtWidth * height / width;
+  if (nation !== 'ottoman' || !ottomanBase(building.type)) return null;
+  const frame = getOttomanFrame(building);
+  if (!frame) return null;
+  const scale = presentation.visualScale;
   return {
-    top: -displayHeight * OTTOMAN_CASTLE_BASE_V,
-    depth: 2 * displayHeight * (1 - OTTOMAN_CASTLE_BASE_V),
+    top: frame.top * scale, depth: (frame.top + frame.h) * 2 * scale,
+    centerX: 0, centerY: 0, width: frame.w * scale,
   };
 }
 
@@ -6562,7 +6574,8 @@ function getProductionBuildingVisibleSize(type, nation, naturalWidth, naturalHei
   if (!def || !(naturalWidth > 0) || !(naturalHeight > 0)) return null;
   const source = bdProductionSourceRect(nation, type, naturalWidth, naturalHeight);
   const presentation = getBuildingPresentation(type, def, nation);
-  const aspect = source.height / source.width;
+  const aspect = source.height / source.width
+    + (nation === 'ottoman' && type === 'tower' ? TOWER_RISE : 0);
   const displayWidth = Math.max(
     presentation.displayArtWidth,
     presentation.minimumDisplayHeight / aspect,
@@ -6658,6 +6671,10 @@ export function getHogwartsFireColumns(building) {
 
 function bdApplyBuildingArtTransform(g, building, nation, presentation, cameraRotation) {
   const scale = presentation?.visualScale || 1;
+  if (nation === 'ottoman' && ottomanBase(building.type)) {
+    g.scale(ottomanFacing(building.rotation, cameraRotation) * scale, scale);
+    return;
+  }
   if (presentation?.groundRadius) {
     const facing = Math.cos((building.rotation || 0) + (cameraRotation || 0)) < -0.001 ? -1 : 1;
     g.scale(facing * scale, scale);
@@ -7033,7 +7050,7 @@ function bdProductionYard(g, type, nation, width, bottom, seed) {
       break;
     case 'stable':
       // The English stable has a stone trough built into its front wall.
-      if (nation === 'ottoman') bdTrough(g, left, y + 1, 15);
+      if (nation === 'ottoman') bdTrough(g, left + 12, y + 1, 15);
       break;
     case 'marketplace':
       bdMarketStall(g, left, y + 1, seed);
@@ -7053,8 +7070,8 @@ const BD_FLUES = {
   englishHouse: [0.833, 0.029], englishCottage: [0.182, 0.052],
   englishTownhouse: [0.300, 0.013], englishFoundry: [0.572, 0.017],
   englishGabledHouse: [0.651, 0.031], englishAshlarHouse: [0.723, 0.030],
-  ottomanHouse: [0.247, 0.047], ottomanFoundry: [0.548, 0.025],
-  ottomanMerchantHouse: [0.773, 0.036],
+  ottomanHouse: [0.247, 0.047], ottomanFoundry: [0.544, 0.036],
+  ottomanMerchantHouse: [0.773, 0.036], ottomanMine: [0.332, 0.057], ottomanBath: [0.807, 0.15],
 };
 
 let hearthSmoke = null;
@@ -7095,7 +7112,7 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const imageH = visible.unscaledHeight;
   const registration = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(type, artKey);
   const baseV = registration?.baseV || (artKey === 'englishCastle' && ENGLISH_CASTLE_ART.baseV)
-    || (artKey === 'ottomanCastle' && OTTOMAN_CASTLE_BASE_V)
+    || (nation === 'ottoman' && ottomanBase(type))
     || (nation === 'starwars' && STARWARS_BASE_V[type]);
   const bottom = baseV ? (1 - baseV) * imageH : def.h * 0.48 + 8;
   const left = -imageW / 2;
@@ -7108,12 +7125,20 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const box = nation === 'hogwarts' ? [left - 2, top - 2, imageW + 4, imageH + 4]
     : [boxLeft, top - 18, boxRight - boxLeft, boxBottom - (top - 18)];
 
+  const frame = nation === 'ottoman' && baseV ? {left, top, w:imageW, h:imageH} : null;
   const sprite = bdBake(box, BD_SCALE, function (g) {
-    g.drawImage(
+    if (frame && type === 'tower') {
+      drawOttomanTower(g, image, source, left, top, imageW, imageH, bdRnd(seed));
+    } else g.drawImage(
       image,
       source.x, source.y, source.width, source.height,
       left, top, imageW, imageH,
     );
+
+    if (frame) {
+      finishOttomanFacade(g, type, artKey, left, top, imageW, imageH, damageStage, bdRnd(seed));
+      frame.sites = ottomanFireSites(g, box, BD_SCALE, frame);
+    }
 
     // Damage remains cached with the sprite. Low-opacity soot and hairline
     // fractures preserve the pre-rendered material response instead of
@@ -7123,13 +7148,15 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
     if (nation !== 'hogwarts') {
       g.save();
       g.globalCompositeOperation = 'destination-over';
-      bdContactShadow(g, 0, bottom - 8, def.w * 0.58, def.h * 0.54, 0.74);
+      if (frame) bdContactShadow(g, 0, 0, imageW * .50, bottom * 1.48, .80);
+      else bdContactShadow(g, 0, bottom - 8, def.w * 0.58, def.h * 0.54, 0.74);
       bdProductionShadow(g, image, source, imageW, imageH, bottom);
       g.restore();
     }
 
-    bdProductionYard(g, type, nation, imageW, bottom, seed);
+    bdProductionYard(g, type, nation, imageW, frame ? bottom * .77 : bottom, seed);
   });
+  if (frame) sprite.ottoman = frame;
   if (nation === 'hogwarts') {
     sprite.groundShadow = registerHogwartsShadow(image, source, left, top, imageW, imageH, type);
     if (artKey === 'hogwartsPlayground') sprite.playCourt = { left, top, width: imageW };
@@ -8308,6 +8335,17 @@ function bdResourceSprite(res) {
  * survey work and material piles remain live because their height and volume
  * communicate continuous progress without creating a cache per percentage.
  */
+function ottomanSprite(building) {
+  const hp = building.hp / Math.max(1, building.maxHp);
+  return bdBuildingSprite(building.type, BUILDING_TYPES[building.type], building.side, 'ottoman',
+    NATIONS.ottoman.roof, bdVisualVariant(building, 'ottoman'),
+    !building.complete ? 0 : hp < .30 ? 2 : hp < .66 ? 1 : 0, 0);
+}
+
+export function getOttomanFrame(building) {
+  return ottomanBase(building.type) && ottomanSprite(building)?.ottoman;
+}
+
 function bdConstructionSprite(building, nation, worldTime) {
   const def = BUILDING_TYPES[building.type];
   if (!def) return null;
@@ -8604,6 +8642,10 @@ function drawFoundation(building, nation, worldTime, world, fieldMill = null, g 
     return;
   }
   const sprite = bdConstructionSprite(building, nation, worldTime);
+  if (sprite?.ottoman) {
+    drawOttomanSite(g, building, sprite, worldTime, bdDrawConstructionScaffold);
+    return;
+  }
 
   const artSpec = getArchitectureProductionArtSpec(nation);
   const constructionArt = artSpec ? getProductionArt(artSpec.construction) : null;
@@ -9182,7 +9224,8 @@ function drawBuilding(building, world, fieldMill = null, outlines = null, marked
       // into the small overlap mask so gaps between the beams stay open.
       const [x, y, w, h] = bdBoxFor(building.type, BUILDING_TYPES[building.type]);
       const { artWidth, top } = bdConstructionSheetLayout(building, nation);
-      const left = Math.min(x, -artWidth / 2), upper = Math.min(y, top);
+      const left = Math.min(x, -artWidth / 2);
+      const upper = Math.min(y, top, ground ? ground.top / visualScale - 18 : y);
       outlines.cover(ctx, left, upper, Math.max(x + w, artWidth / 2) - left,
         Math.max(y + h, top + artWidth) - upper,
         mask => drawFoundation(building, nation, world.time, world, fieldMill, mask));
@@ -9197,7 +9240,10 @@ function drawBuilding(building, world, fieldMill = null, outlines = null, marked
       ? (building.type === 'gate' ? -76 : -57)
       : building.type === 'wall_stairs' ? -68
       : -building.h * 0.82 - 10;
-    const y = ground
+    const y = ground && nation === 'ottoman'
+      ? ground.top - 11 + (building.complete ? 0 : Math.max(0,
+        (ground.depth * .5 - ground.top) * (ottomanBuildLine(building.progress) - .22) - 20))
+      : ground
       ? (building.complete ? ground.top : bdConstructionSheetTop(building, nation,
         bdTargetConstructionArtWidth(building, nation)) * visualScale) - 7
       : visualGroundY + (unscaledY - visualGroundY) * visualScale;
@@ -9233,6 +9279,15 @@ function drawBuildingCollapse(destruction, worldTime) {
   const visualScale = presentation?.visualScale || 1;
   ctx.translate(destruction.x, destruction.y);
   if (destruction.type !== 'farm') ctx.rotate(-(camera.rotation || 0));
+  if (destruction.nation === 'ottoman' && ottomanBase(destruction.type)) {
+    const sprite = ottomanSprite(destruction);
+    if (sprite?.ottoman) {
+      bdApplyBuildingArtTransform(ctx, destruction, destruction.nation, presentation, camera.rotation);
+      drawOttomanCollapse(ctx, destruction, sprite, progress);
+      ctx.restore();
+      return;
+    }
+  }
   ctx.translate(shake, fall * destruction.h * 0.12 * visualScale);
   ctx.globalAlpha = Math.max(0, fade);
   ctx.transform(1 + fall * 0.05, 0, -fall * 0.08, squash, 0,
