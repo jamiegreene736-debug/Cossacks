@@ -401,6 +401,7 @@ function kill(world, entity, attacker = null) {
       nation: entity.nation || world.sides[entity.side].nation, rotation: entity.rotation,
       orientation: entity.orientation, visualVariant: entity.visualVariant,
       hp: 1, maxHp: entity.maxHp, complete: true, queue: [],
+      builtFraction: entity.complete ? 1 : entity.progress,
       fireSeed: entity.fireSeed || ((entity.id * 2654435761) >>> 0),
       age: 0, duration: 1.45,
     });

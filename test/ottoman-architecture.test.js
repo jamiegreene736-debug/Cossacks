@@ -126,3 +126,26 @@ test('Ottoman civic buildings use their own architecture and fit below the town 
     assert.ok(size.width < hall.width && size.height < hall.height);
   }
 });
+
+test('Ottoman lookout rises above the divan without widening into a house', async () => {
+  const [tower, hall, house] = await Promise.all(['tower','town_center','house'].map(type =>
+    paintedSize(type, OTTOMAN_BUILDING_ART[type][1])));
+  assert.ok(tower.height > hall.height * 1.2);
+  assert.ok(tower.width < house.width);
+  assert.ok(tower.height < (await paintedSize('castle', OTTOMAN_BUILDING_ART.castle[1])).height);
+});
+
+test('Ottoman masonry rises from grade and fragments land before the collapse ends', async () => {
+  const { ottomanBuildLine, ottomanFall, ottomanFacing } = await import('../js/gfx/ottoman-village.js');
+  assert.equal(ottomanFacing(0, Math.PI), -1);
+  assert.equal(ottomanFacing(Math.PI, Math.PI), 1);
+  assert.equal(ottomanBuildLine(0), 1);
+  assert.equal(ottomanBuildLine(.95), 0);
+  for (let n=0; n<100; n++) {
+    assert.ok(ottomanBuildLine(n/100) >= ottomanBuildLine((n+1)/100));
+    const v = n/100;
+    assert.equal(ottomanFall(0,.4,v,7).drop,0);
+    assert.equal(ottomanFall(1,.4,v,7).drop,1-v);
+    assert.equal(ottomanFall(1,.4,v,7).fade,0);
+  }
+});

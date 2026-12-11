@@ -3,7 +3,8 @@ import { WORLD, BUILDING_TYPES } from '../config.js';
 import { witchScreenFacing, WITCH_WAND_REACH } from '../witch-flight.js';
 import { fortificationAxis, isWallSegmentType, WALL_WALK_ELEVATION } from '../fortifications.js';
 import { rotatedViewHalfExtents } from '../camera.js';
-import { bdFortViewAngle, englishCastleMuzzle, getBuildingPresentation, getHogwartsBuildingFacing, getHogwartsFireColumns } from './buildings.js';
+import { ottomanFacing, ottomanFall, ottomanBuildLine } from './ottoman-village.js';
+import { getOttomanFrame, bdFortViewAngle, englishCastleMuzzle, getBuildingPresentation, getHogwartsBuildingFacing, getHogwartsFireColumns } from './buildings.js';
 let camera = { x: 0, y: 0, zoom: 1 };
 let cw = 0, ch = 0;
 function setEffectsCamera(c) { camera = c; }
@@ -1767,28 +1768,67 @@ function drawWallSiege(ctx, world, fire, wall, intensity) {
     const phase = fireAnchor(seed, i + 37);
     const clock = world.time * (0.82 + phase * 0.25) + phase * 8;
     const size = (24 + intensity * 24) * (0.78 + phase * 0.36);
-    const smoke = fxTex.csmoke;
-    for (let k = 0; k < 2; k++) {
-      const rise = (clock * 0.56 + k / 2) % 1;
-      const d = size * (0.4 + rise * 0.95);
-      const opacity = Math.floor(Math.sin(rise * Math.PI) * (smoke.alphas - 1) * 0.85);
-      ctx.drawImage(smoke.tex, opacity * smoke.cell, (i + k) % smoke.shapes * smoke.cell,
-        smoke.cell, smoke.cell, x - d / 2 + rise * 13, y - size * 0.22 - rise * 42 - d / 2, d, d);
-    }
-    for (let spark = 0; spark < 2; spark++) {
-      const rise = (clock * 0.8 + spark * 0.51) % 1;
-      ctx.fillStyle = rise < 0.5 ? '#ffcb74' : '#d97d43';
-      const sparkX = x + rise * (9 + phase * 7) + Math.sin(rise * 9 + i + spark) * 2.8;
-      ctx.fillRect(sparkX, y - size * 0.22 - rise * 33, 1.2 - rise * 0.7, 1.7 - rise);
-    }
-    const frame = Math.floor(clock * 20) % fire.frames;
-    ctx.drawImage(fire.tex, frame * fire.cell, level * fire.cell, fire.cell, fire.cell,
-      x - size / 2, y - size * 0.84, size, size);
+    drawSiegeFlame(ctx, fire, x, y, size, level, phase, clock, i);
   }
   ctx.restore();
   const age = collapse ? wall.age : world.time - wall.wallChipAt;
   drawWallRubble(ctx, wall, axis, collapse ? seed : seed ^ Math.floor(wall.wallChipAt * 30),
     intensity, collapse, age);
+  ctx.restore();
+}
+
+function drawSiegeFlame(ctx, fire, x, y, size, level, phase, clock, i) {
+  const smoke = fxTex.csmoke;
+  for (let k = 0; k < 2; k++) {
+    const rise = (clock * 0.56 + k / 2) % 1;
+    const d = size * (0.4 + rise * 0.95);
+    const opacity = Math.floor(Math.sin(rise * Math.PI) * (smoke.alphas - 1) * 0.85);
+    ctx.drawImage(smoke.tex, opacity * smoke.cell, (i + k) % smoke.shapes * smoke.cell,
+      smoke.cell, smoke.cell, x - d / 2 + rise * 13, y - size * 0.22 - rise * 42 - d / 2, d, d);
+  }
+  for (let spark = 0; spark < 2; spark++) {
+    const rise = (clock * 0.8 + spark * 0.51) % 1;
+    ctx.fillStyle = rise < 0.5 ? '#ffcb74' : '#d97d43';
+    const sparkX = x + rise * (9 + phase * 7) + Math.sin(rise * 9 + i + spark) * 2.8;
+    ctx.fillRect(sparkX, y - size * 0.22 - rise * 33, 1.2 - rise * 0.7, 1.7 - rise);
+  }
+  const frame = Math.floor(clock * 20) % fire.frames;
+  ctx.drawImage(fire.tex, frame * fire.cell, level * fire.cell, fire.cell, fire.cell,
+    x - size / 2, y - size * 0.84, size, size);
+}
+
+function drawOttomanFire(ctx, world, building, frame, intensity, seed, level, scale) {
+  const {sites, left, top, w, h} = frame;
+  const progress = building.duration ? building.age/building.duration : 0;
+  const facing = ottomanFacing(building.rotation, camera.rotation);
+  const line = ottomanBuildLine(building.builtFraction ?? (building.complete ? 1 : building.progress));
+  const count = Math.ceil(sites.length*intensity);
+  ctx.save();
+  ctx.translate(building.x, building.y);
+  ctx.rotate(-(camera.rotation || 0));
+  ctx.globalAlpha *= Math.min(1, (1-progress)*5, intensity*3);
+  for (let i=0; i<count; i++) {
+    const {u,v} = sites[i];
+    const y = Math.max(line,v);
+    const {drop,drift} = ottomanFall(progress,u,y,building.id);
+    const phase = fireAnchor(seed, i+37);
+    const clock = world.time*(.82+phase*.25)+phase*8;
+    const size = (24+intensity*38)*(.8+phase*.4)*Math.min(1.6,w/230+.62);
+    const px = (left+(u+drift)*w)*scale*facing, py = (top+(y+drop)*h)*scale;
+    drawSiegeFlame(ctx, fxTex.wallFire, px, py, size, level, phase, clock, i);
+    const smoke = fxTex.csmoke;
+    const rise = (clock*.58)%1;
+    const span = size*(.8+rise);
+    const opacity = Math.floor(Math.sin(rise*Math.PI)*(smoke.alphas-1));
+    ctx.drawImage(smoke.tex,opacity*smoke.cell,i%smoke.shapes*smoke.cell,smoke.cell,smoke.cell,
+      px-span/2+rise*22,py-size*(.31+rise)-span*.5,span,span);
+    if (intensity>.55) drawSiegeFlame(ctx,fxTex.wallFire,px-size*.126,py+size*.05,
+      size*(.54+.26*phase),level,phase,clock*1.38,i);
+  }
+  if (progress) {
+    drawWallRubble(ctx, {...building,w:w*scale,h:(top+h)*scale}, {x:1,y:0},
+      seed, intensity, true, building.age);
+  }
   ctx.restore();
 }
 
@@ -1802,6 +1842,11 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
   const seed = building.fireSeed || ((building.id || 1) * 2654435761) >>> 0;
   const visualScale = BUILDING_TYPES[building.type]?.visualScale || 1;
   const nation = building.nation || world.sides?.[building.side]?.nation;
+  const frame = nation === 'ottoman' && getOttomanFrame(building);
+  if (frame?.sites.length) {
+    drawOttomanFire(ctx, world, building, frame, intensity, seed, level, visualScale);
+    return;
+  }
   const columns = nation === 'hogwarts' && getHogwartsFireColumns(building);
   const scale = columns ? getBuildingPresentation(building.type, undefined, nation).visualScale : visualScale;
   const facing = columns ? getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation) : 1;
@@ -1831,10 +1876,15 @@ function drawBuildingFires(ctx, world) {
   if (!fxTex?.fire) return;
   const fire = fxTex.fire;
   const extent = rotatedViewHalfExtents(camera, cw, ch);
-  const visible = b => Math.abs(b.x - camera.x) <= extent.x + b.w + 160
-    && Math.abs(b.y - camera.y) <= extent.y + b.h + 160;
+  const visible = b => {
+    const pad = (b.nation || world.sides?.[b.side]?.nation) === 'ottoman' ? 440 : 160;
+    return Math.abs(b.x - camera.x) <= extent.x + b.w + pad
+      && Math.abs(b.y - camera.y) <= extent.y + b.h + pad;
+  };
   for (const building of world.buildings) {
-    if (!building.alive || !building.complete || !building.ignited || !visible(building)) continue;
+    if (!building.alive || !building.ignited || !visible(building)) continue;
+    if (!building.complete && !((building.nation || world.sides?.[building.side]?.nation) === 'ottoman'
+      && getOttomanFrame(building))) continue;
     const health = Math.max(0, building.hp / Math.max(1, building.maxHp));
     const suppression = building.repairing ? Math.min(0.9, (building.repairProgress || 0) * 0.9) : 0;
     drawBuildingFireSprite(ctx, world, fire, building, Math.min(1, 0.3 + (1 - health) * 0.9) * (1 - suppression));
