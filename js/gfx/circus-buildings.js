@@ -70,7 +70,7 @@ export function drawCircusCollapse(g, sprite, profile, scale, destruction) {
   const p = clamp(destruction.age / destruction.duration);
   const width = profile.width / scale, height = profile.height / scale;
   const bottom = profile.depth / (2 * scale);
-  const built = circusLift(destruction.progress ?? 1).shell;
+  const built = circusLift(destruction.builtFraction ?? 1).shell;
   const top = bottom - height * built;
   g.save();
   g.globalAlpha *= clamp((0.87 - p) / 0.29);

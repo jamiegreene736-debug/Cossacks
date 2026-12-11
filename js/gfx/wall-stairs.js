@@ -269,6 +269,9 @@ export function drawWallStairMasonry(g, axis, normal, nation, built, layer = nul
       );
       const worn = [pt(x1, front - 0.52, z), pt(x2, front - 0.52, z), c, d];
       polygon(g, worn, 'rgba(232,220,183,.27)');
+      if (nation === 'ottoman' && (k === 0 || k === 2)) {
+        stroke(g, a, b, '#29595a', 1.05);
+      }
       stroke(g, d, c, 'rgba(237,228,202,.64)', 0.44);
       if (k) stroke(g, a, d, 'rgba(73,73,65,.64)', 0.42);
       if ((index + k) % 4 === 2) {

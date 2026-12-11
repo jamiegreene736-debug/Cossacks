@@ -1,0 +1,117 @@
+// Fit a freehand perimeter to the ground, keeping full gate-sized modules
+// wherever possible. Share a short leftover span across the final two pieces.
+import { BUILDING_TYPES } from './config.js';
+import { FORTIFICATION_ENDPOINT_PICK_DISTANCE } from './fortifications.js';
+import { structureObstacleFrame } from './obstacles.js';
+import { getResourceVisualProfile } from './resource-visuals.js';
+
+const wall = BUILDING_TYPES.wall;
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+
+function perimeterPoints(path, closed) {
+  const points = [{ ...path[0] }];
+  // Fill sparse mouse events before bending a stroke around a deposit.
+  for (let i = 1; i < path.length + Number(closed); i++) {
+    const a = path[i - 1], b = path[i % path.length];
+    const count = Math.ceil(distance(a, b) / 16);
+    for (let j = 1; j <= count; j++) points.push(lerp(a, b, j / count));
+  }
+  return points;
+}
+
+function skirtTown(points, town, resources, blockers) {
+  const frame = structureObstacleFrame(town);
+  // A chord cuts inside the sampled curve. Reserve the sagitta as well
+  // as the wall thickness and the normal placement clearance.
+  const rim = (radius, clearance) => Math.hypot(radius + clearance + wall.h / 2, wall.w / 2) + 2;
+  const minimum = rim(frame.radius || Math.hypot(frame.halfLength, frame.halfThickness), 28);
+  for (const point of points) {
+    const r = distance(point, town);
+    if (r < minimum) {
+      blockers.add(town);
+      Object.assign(point, lerp(town, point, minimum / r));
+    }
+  }
+  for (const node of resources) {
+    if (!node.alive || node.amount <= 0 || getResourceVisualProfile(node)?.treeCount) continue;
+    const d = distance(town, node);
+    const hitRadius = rim(node.radius, 10);
+    if (d <= hitRadius || !points.some(p => distance(p, node) < hitRadius)) continue;
+    blockers.add(node);
+    const nx = (node.x - town.x) / d, ny = (node.y - town.y) / d;
+    const along = p => (p.x - node.x) * nx + (p.y - node.y) * ny;
+    const across = p => (p.y - node.y) * nx - (p.x - node.x) * ny;
+    // Take the nearer side, unless the inside passage would hit the town.
+    const nearest = points.reduce((best, p) => distance(p, node) < distance(best, node) ? p : best);
+    const side = d - hitRadius > minimum && along(nearest) < 0 ? -1 : 1;
+    // Leave a walkable lane where possible, without pushing an inner
+    // detour through the town's own foundations.
+    const lane = rim(node.radius, 36);
+    const radius = side > 0 ? lane : Math.min(lane, d - minimum);
+    for (const p of points) {
+      const x = across(p), y = along(p) * side;
+      if (Math.abs(x) > 2 * radius || y < -2 * radius) continue;
+      // A parabola tangent to the exclusion circle blends back into the drag.
+      const shift = Math.max(0, radius - x * x / (2 * radius) - y);
+      p.x += nx * side * shift;
+      p.y += ny * side * shift;
+    }
+  }
+}
+
+function fitSections(points, closed) {
+  const corners = [points[0]];
+  let a = points[0];
+  for (let i = 1; i < points.length; i++) {
+    const b = points[i], origin = corners.at(-1);
+    if (distance(origin, b) >= wall.w) {
+      // Intersect the current edge with the full-length socket circle.
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const dot = (a.x - origin.x) * dx + (a.y - origin.y) * dy;
+      const len2 = dx * dx + dy * dy;
+      const t = (Math.sqrt(dot * dot + len2 * (wall.w ** 2 - distance(a, origin) ** 2)) - dot) / len2;
+      corners.push(lerp(a, b, t));
+      i--;
+      a = corners.at(-1);
+    } else a = b;
+  }
+  const end = closed ? corners[0] : points.at(-1);
+  const last = corners.at(-1);
+  const remainder = distance(last, end);
+  if (remainder > 0.001) {
+    if (remainder < wall.w / 2 && corners.length > 1) {
+      const prev = corners.at(-2);
+      corners[corners.length - 1] = lerp(prev, last, (wall.w + remainder) / (2 * wall.w));
+    }
+    corners.push(end);
+  } else corners[corners.length - 1] = end;
+  return corners.slice(1).map((b, i) => {
+    const a = corners[i];
+    return { type: 'wall', ...lerp(a, b, 0.5), w: Math.min(wall.w, distance(a, b)),
+      orientation: Math.atan2(b.y - a.y, b.x - a.x) };
+  });
+}
+
+export function wallEnclosure(world, side, path, travel) {
+  if (travel < wall.w) return null;
+  const start = path[0];
+  let area = 0;
+  for (let i = 1; i < path.length; i++) {
+    area += (path[i - 1].x - start.x) * (path[i].y - start.y)
+      - (path[i - 1].y - start.y) * (path[i].x - start.x);
+  }
+  const closed = distance(start, path.at(-1)) <= FORTIFICATION_ENDPOINT_PICK_DISTANCE
+    && Math.abs(area) > travel * wall.h;
+  const town = world.buildings.find(b => b.alive && b.side === side && b.type === 'town_center');
+  const aroundTown = town && Math.abs(area) > travel * 2
+    && path.every(p => distance(p, town) < 900 && distance(p, town) > wall.w);
+  if (!closed && !aroundTown) return null;
+  const points = perimeterPoints(path, closed);
+  const blockers = new Set();
+  if (aroundTown && points.every(p => distance(p, town) > wall.w)) {
+    skirtTown(points, town, world.resources, blockers);
+  }
+  const sections = fitSections(points, closed);
+  return sections.length && (closed || sections.length > 1) ? { closed, sections, blockers } : null;
+}

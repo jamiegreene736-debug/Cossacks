@@ -1,6 +1,7 @@
 // Rendering: procedural sprite atlases plus selected production building art,
 // terrain and corpse-decal canvases, camera transform, effects, and minimap.
 
+import { structureObstacleFrame } from './obstacles.js';
 import { affectedResourceTrees, wallClearingFootprint } from './wall-clearing.js';
 import { WORLD, NATIONS, UNIT_TYPES, BUILDING_TYPES } from './config.js';
 import {
@@ -1539,6 +1540,44 @@ function drawVillageGround(world, bounds, rotation) {
   ctx.restore();
 }
 
+function drawWallBlocker(entity, z) {
+  const frame = structureObstacleFrame(entity);
+  ctx.save();
+  ctx.translate(entity.x, entity.y);
+  ctx.beginPath();
+  if (frame && !frame.radius) {
+    ctx.rotate(Math.atan2(frame.axis.y, frame.axis.x));
+    ctx.rect(-frame.halfLength, -frame.halfThickness, frame.halfLength * 2, frame.halfThickness * 2);
+  } else {
+    ctx.arc(0, 0, frame?.radius || entity.radius, 0, Math.PI * 2);
+  }
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = '#531610';
+  ctx.lineWidth = 4.5 / z;
+  ctx.stroke();
+  ctx.strokeStyle = '#ff4b39';
+  ctx.lineWidth = 2.5 / z;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPendingWall(sections, z, blocked = false) {
+  ctx.save();
+  ctx.setLineDash([7 / z, 4 / z]);
+  ctx.lineWidth = 2 / z;
+  for (const s of sections) {
+    const corners = fortificationCorners(s.type, s.x, s.y, s.orientation, 0, s.w);
+    ctx.beginPath();
+    for (const p of corners) ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    ctx.fillStyle = blocked && !s.valid ? 'rgba(195,48,34,.22)' : 'rgba(245,183,66,.22)';
+    ctx.strokeStyle = blocked && !s.valid ? '#ff7660' : '#ffd371';
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 let lastWallPreview = null;
 function wallTreePreview(world, preview) {
   if (!preview?.valid || !isWallSegmentType(preview.type)) {
@@ -1549,7 +1588,8 @@ function wallTreePreview(world, preview) {
   const last = lastWallPreview;
   if (last && last.world === world && last.version === world.navigationVersion && last.segments === segments
     && last.type === type && last.x === x && last.y === y && last.w === w && last.orientation === orientation) return last;
-  const footprints = (segments || [preview]).map(wallClearingFootprint);
+  const sites = preview.closed ? segments.concat(preview.pending) : segments || [preview];
+  const footprints = sites.map(wallClearingFootprint);
   const scenery = new Set();
   for (const footprint of footprints) visitWallTrees(footprint, tree => scenery.add(tree));
   lastWallPreview = { world, version: world.navigationVersion, segments, type, x, y, w, orientation,
@@ -1595,8 +1635,10 @@ export function draw(
   const decalView = getVisibleWorldBounds(camera, cw, ch, 64, WORLD.w, WORLD.h);
 
 
-  const buildingReach = b => circusProfile(b, b.nation || world.sides[b.side]?.nation)?.height
-    || (b.type === 'castle' ? 300 : 190);
+  const buildingReach = b => {
+    const nation = b.nation || world.sides[b.side]?.nation;
+    return circusProfile(b, nation)?.height || (nation === 'ottoman' ? 410 : b.type === 'castle' ? 300 : 190);
+  };
   visibleBuildings.length = 0;
   livingMills.clear();
   for (const building of world.buildings) {
@@ -1608,6 +1650,8 @@ export function draw(
 
   if (syncWallClearings(world)) buildMinimapBase(minimapBoard(mmCanvas.width, mmCanvas.height));
   const marked = wallTreePreview(world, placementPreview);
+  const blockers = isWallSegmentType(placementPreview?.type) && !placementPreview.cancelOnRelease
+    ? placementPreview.blockers : null;
   drawVillageGround(world, decalView, rotation);
   for (const building of visibleBuildings) {
     if (building.type === STATION_TYPE || building.type === STATION_CONSTRUCTOR_TYPE) drawStationGround(ctx, building);
@@ -1655,7 +1699,7 @@ export function draw(
   // effect-field decay and drift for the frame; cost is independent of unit
   // count.
   drawSmokeUnder(ctx, world, alpha);
-  drawTowerAttackRanges(ctx, world.buildings, world.time);
+  drawTowerAttackRanges(ctx, world.buildings, world.time, placementPreview);
 
   for (const train of world.trains || []) {
     if (!circleIntersectsBounds(train, visibleWorld, 255)) continue;
@@ -1743,9 +1787,9 @@ export function draw(
           // The station rotates in plan while the roof stays upright.
           const reach = entity.type === STATION_TYPE ? 255 : 60;
           buildingOutlines.cover(ctx, entity.x - reach, entity.y - reach, reach * 2, reach * 2, paint);
-        } else drawBuilding(entity, world, entity.type === 'farm' ? livingMills.get(entity.millId) : null, buildingOutlines);
+        } else drawBuilding(entity, world, entity.type === 'farm' ? livingMills.get(entity.millId) : null, buildingOutlines, blockers?.includes(entity));
         break;
-      case 'resource': drawResourceNode(entity, marked?.resources.get(entity)); break;
+      case 'resource': drawResourceNode(entity, marked?.resources.get(entity), blockers?.includes(entity)); break;
       case 'terrainTree': drawTerrainTree(ctx, entity, rotation, marked?.scenery.has(entity)); break;
       case 'lantern': drawSettlementLantern(ctx, entity, world.time, rotation); break;
       case 'crop': drawFarmForeground(entity, support); break;
@@ -1765,6 +1809,9 @@ export function draw(
     : movePreview?.kind === 'attack' && isBroomWitch(movePreview.target) ? movePreview.target : null;
   if (resourceHover !== witchTarget) drawResourceHover(resourceHover, z, hoverKind);
 
+  for (const b of world.buildings) {
+    if (b.alive && b.queuedWall) drawPendingWall(b.queuedWall, z);
+  }
   if (placementPreview && !placementPreview.cancelOnRelease) {
     const def = BUILDING_TYPES[placementPreview.type];
     if (def) {
@@ -1791,7 +1838,7 @@ export function draw(
         }
       }
       if (isFortificationType(placementPreview.type) || def.wallAttachment) {
-        const previews = placementPreview.segments?.length
+        const previews = placementPreview.segments?.length || placementPreview.pending?.length
           ? placementPreview.segments : [placementPreview];
         for (const preview of previews) {
           ctx.globalAlpha = 0.58;
@@ -1846,7 +1893,10 @@ export function draw(
             ctx.setLineDash([]);
           }
         }
-        if (placementPreview.segments?.length
+        if (placementPreview.pending?.length) {
+          ctx.globalAlpha = 1;
+          drawPendingWall(placementPreview.pending, z, placementPreview.limitedByObstacle);
+        } else if (placementPreview.segments?.length
           && (placementPreview.limitedByResources || placementPreview.limitedByObstacle)) {
           const last = placementPreview.segments.at(-1);
           ctx.save();
@@ -1859,6 +1909,10 @@ export function draw(
           ctx.lineTo(placementPreview.dragEndX, placementPreview.dragEndY);
           ctx.stroke();
           ctx.restore();
+        }
+        for (const entity of blockers || []) {
+          if (entity.entityKind === 'building' && (!entity.complete || entity.type === 'farm'
+            || RAILWAY_BUILDING_TYPES.has(entity.type))) drawWallBlocker(entity, z);
         }
       } else {
         ctx.translate(placementPreview.x, placementPreview.y);
