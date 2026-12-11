@@ -4,6 +4,7 @@
 // blitted, so the runtime cost is one drawImage per building. Foundations
 // stay immediate-mode because construction progress is continuous and
 // baking would quantise the one value the art exists to show.
+import { CIRCUS_BUILDINGS, circusProfile, circusLift, drawCircusCollapse } from './circus-buildings.js';
 import { drawHogwartsShadow, registerHogwartsShadow, resetHogwartsShadows } from './hogwarts-shadows.js';
 import { GATE_ARCH, GATE_GALLERY, gateArchLip, gateGrilleBottom, gatehouseDrums } from './gatehouse-geometry.js';
 import { BUILDING_TYPES, NATIONS } from '../config.js';
@@ -6237,14 +6238,6 @@ const STARWARS_BASE_V = Object.freeze({
   barracks: 0.77, stable: 0.71, foundry: 0.76, tower: 0.88, castle: 0.74,
 });
 
-const BD_CIRCUS_BUILDING_ART = Object.freeze({
-  town_center: { key: 'circusTownCenter' }, house: { key: 'circusHouse' },
-  mill: { key: 'circusHouse' }, lumber_camp: { key: 'circusHouse' },
-  mine: { key: 'circusFoundry' }, barracks: { key: 'circusBarracks' },
-  stable: { key: 'circusBarracks' }, foundry: { key: 'circusFoundry' },
-  tower: { key: 'circusFoundry' }, castle: { key: 'circusCastle' },
-});
-
 const BD_WORLD_PARK_ART = Object.freeze([
   { key: 'parkEnglish' }, { key: 'parkEastAsian' }, { key: 'parkTropical' },
   { key: 'parkOasis' }, { key: 'parkAlpine' },
@@ -6255,7 +6248,6 @@ const BD_BUILDING_ART_BY_NATION = Object.freeze({
   ottoman: BD_OTTOMAN_BUILDING_ART,
   hogwarts: BD_HOGWARTS_BUILDING_ART,
   starwars: BD_STARWARS_BUILDING_ART,
-  nightmare_circus: BD_CIRCUS_BUILDING_ART,
 });
 
 const BD_HOUSE_ART = {
@@ -6273,6 +6265,7 @@ function bdVisualVariant(building, nation) {
 }
 
 export function getBuildingProductionArtSpec(nation, type, variant = 0) {
+  if (nation === 'nightmare_circus' && CIRCUS_BUILDINGS[type]) return CIRCUS_BUILDINGS[type].art;
   if (type === 'house' && BD_HOUSE_ART[nation]) {
     const houses = BD_HOUSE_ART[nation];
     return houses[variant % houses.length] || houses[0];
@@ -6308,7 +6301,7 @@ const BD_ARCHITECTURE_SUPPORT_ART_BY_NATION = Object.freeze({
     fortificationConstruction: 'englishFortificationConstruction', gateClosed: 'englishGateClosed',
   }),
   nightmare_circus: Object.freeze({
-    construction: 'ottomanConstruction', fortifications: 'ottomanFortifications',
+    construction: null, fortifications: 'ottomanFortifications',
     fortificationConstruction: 'ottomanFortificationConstruction', gateClosed: 'ottomanGateClosed',
   }),
 });
@@ -6468,7 +6461,9 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   const visualScale = def.fortification || def.wallAttachment
     ? 1 : Math.max(1, (def.visualScale || 1) * nationScale);
   const hallRatio = nation === 'ottoman' && OTTOMAN_WIDTH_IN_HALLS[type];
-  const artWidth = hallRatio ? OTTOMAN_HALL_WIDTH * hallRatio / visualScale : def.w * profile.artWidthScale;
+  const circus = nation === 'nightmare_circus' && CIRCUS_BUILDINGS[type];
+  const artWidth = circus ? circus.width / visualScale
+    : hallRatio ? OTTOMAN_HALL_WIDTH * hallRatio / visualScale : def.w * profile.artWidthScale;
   const minimumHumanHeights = BD_NATION_MINIMUM_HUMAN_HEIGHTS[nation]?.[type]
     ?? BD_MINIMUM_HUMAN_HEIGHTS[type] ?? 0;
   const crop = nation === 'starwars' && BD_BUILDING_SOURCE_RECT_BY_NATION.starwars[type];
@@ -6502,6 +6497,9 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
     nation,
     artWidth,
     displayArtWidth: artWidth * visualScale,
+    // The Circus canvas overhangs the original timber frame. Keep aisles
+    // and worker access identical for existing villages and AI placement.
+    footprintWidth: circus ? def.w * profile.artWidthScale * visualScale : artWidth * visualScale,
     groundRadius,
     minimumHumanHeights,
     minimumDisplayHeight,
@@ -6511,11 +6509,13 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
     // and its courtyard. Keeping this in the presentation contract prevents
     // production sprites and procedural painters from independently anchoring
     // paving to their front wall, which leaves most bricks below the building.
-    pavingCenterY: groundRadius ? 0 : def.h * 0.22,
+    pavingCenterY: groundRadius || circus ? 0 : def.h * 0.22,
   };
 }
 
 function bdBuildingGroundProfile(building, nation, presentation) {
+  const circus = circusProfile(building, nation);
+  if (circus) return circus;
   if (nation === 'hogwarts') return getHogwartsBuildingGroundProfile(building);
   if (nation !== 'ottoman' || building.type !== 'castle') return null;
   const [, , width, height] = BD_BUILDING_SOURCE_RECT_BY_NATION.ottoman.castle;
@@ -6656,10 +6656,14 @@ export function getHogwartsFireColumns(building) {
   return sprite?.groundShadow?.columns;
 }
 
+export function getRoundBuildingFacing(building, cameraRotation) {
+  return Math.cos((building.rotation || 0) + (cameraRotation || 0)) < -0.001 ? -1 : 1;
+}
+
 function bdApplyBuildingArtTransform(g, building, nation, presentation, cameraRotation) {
   const scale = presentation?.visualScale || 1;
-  if (presentation?.groundRadius) {
-    const facing = Math.cos((building.rotation || 0) + (cameraRotation || 0)) < -0.001 ? -1 : 1;
+  if (presentation?.groundRadius || circusProfile(building, nation)) {
+    const facing = getRoundBuildingFacing(building, cameraRotation);
     g.scale(facing * scale, scale);
     return;
   }
@@ -7050,6 +7054,7 @@ function bdProductionYard(g, type, nation, width, bottom, seed) {
 // Flue centres measured in the source artwork. Smoke comes from the same roof
 // even when the rendering scale changes between building types.
 const BD_FLUES = {
+  circusHouse: [0.67, 0.024], circusFoundry: [0.59, 0.014],
   englishHouse: [0.833, 0.029], englishCottage: [0.182, 0.052],
   englishTownhouse: [0.300, 0.013], englishFoundry: [0.572, 0.017],
   englishGabledHouse: [0.651, 0.031], englishAshlarHouse: [0.723, 0.030],
@@ -7093,7 +7098,9 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const source = visible.sourceRect;
   const imageW = visible.unscaledWidth;
   const imageH = visible.unscaledHeight;
-  const registration = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(type, artKey);
+  const registration = nation === 'nightmare_circus' ? CIRCUS_BUILDINGS[type]
+    : nation === 'hogwarts' && getHogwartsBuildingGroundProfile(type, artKey);
+  const terrainShadow = nation === 'hogwarts' || Boolean(registration);
   const baseV = registration?.baseV || (artKey === 'englishCastle' && ENGLISH_CASTLE_ART.baseV)
     || (artKey === 'ottomanCastle' && OTTOMAN_CASTLE_BASE_V)
     || (nation === 'starwars' && STARWARS_BASE_V[type]);
@@ -7105,7 +7112,7 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const boxBottom = bottom + Math.max(24, imageH * 0.17);
   // Hogwarts casts are separate terrain stamps. The facade atlas only needs
   // its antialiased fringe, even when a narrow tower casts a long shadow.
-  const box = nation === 'hogwarts' ? [left - 2, top - 2, imageW + 4, imageH + 4]
+  const box = terrainShadow ? [left - 2, top - 2, imageW + 4, imageH + 4]
     : [boxLeft, top - 18, boxRight - boxLeft, boxBottom - (top - 18)];
 
   const sprite = bdBake(box, BD_SCALE, function (g) {
@@ -7119,8 +7126,18 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
     // fractures preserve the pre-rendered material response instead of
     // replacing it with the procedural renderer's broad damage marks.
     bdPaintProductionDamage(g, left, top, imageW, imageH, damageStage, seed);
+    if (nation === 'nightmare_circus' && damageStage) {
+      g.save();
+      g.globalCompositeOperation = 'source-atop';
+      const char = g.createLinearGradient(0, top, 0, bottom);
+      char.addColorStop(0, 'rgba(21,14,23,' + damageStage * 0.42 + ')');
+      char.addColorStop(1, 'rgba(38,19,18,' + damageStage * 0.1 + ')');
+      g.fillStyle = char;
+      g.fillRect(left, top, imageW, imageH);
+      g.restore();
+    }
 
-    if (nation !== 'hogwarts') {
+    if (!terrainShadow) {
       g.save();
       g.globalCompositeOperation = 'destination-over';
       bdContactShadow(g, 0, bottom - 8, def.w * 0.58, def.h * 0.54, 0.74);
@@ -7130,7 +7147,7 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
 
     bdProductionYard(g, type, nation, imageW, bottom, seed);
   });
-  if (nation === 'hogwarts') {
+  if (terrainShadow) {
     sprite.groundShadow = registerHogwartsShadow(image, source, left, top, imageW, imageH, type);
     if (artKey === 'hogwartsPlayground') sprite.playCourt = { left, top, width: imageW };
   }
@@ -7289,8 +7306,9 @@ function bdWizardChildShadow(g, child) {
 export function drawHogwartsGroundShadows(g, buildings, world, cameraRotation) {
   for (const building of buildings) {
     const type = building.type;
-    const nation = world.sides[building.side]?.nation;
-    if (nation !== 'hogwarts' || !building.alive || isFortificationType(type) || type === 'wall_stairs' || type === 'farm') continue;
+    const nation = building.nation || world.sides[building.side]?.nation;
+    const circus = circusProfile(building, nation);
+    if ((!circus && nation !== 'hogwarts') || !building.alive || isFortificationType(type) || type === 'wall_stairs' || type === 'farm') continue;
     const def = BUILDING_TYPES[type];
     if (!def) continue;
     const hp = building.hp / Math.max(1, building.maxHp);
@@ -7299,8 +7317,9 @@ export function drawHogwartsGroundShadows(g, buildings, world, cameraRotation) {
       building.complete ? hp < 0.30 ? 2 : hp < 0.66 ? 1 : 0 : 0, 0);
     if (!sprite?.groundShadow) continue;
     const presentation = getBuildingPresentation(type, def, nation);
-    const registered = getHogwartsBuildingGroundProfile(building);
-    const facing = getHogwartsBuildingFacing(type, building.rotation, cameraRotation);
+    const registered = circus || getHogwartsBuildingGroundProfile(building);
+    const facing = circus ? getRoundBuildingFacing(building, cameraRotation)
+      : getHogwartsBuildingFacing(type, building.rotation, cameraRotation);
     const lightRotation = registered ? cameraRotation : cameraRotation - (building.rotation || 0);
     g.save();
     g.translate(building.x, building.y);
@@ -7308,7 +7327,11 @@ export function drawHogwartsGroundShadows(g, buildings, world, cameraRotation) {
     bdApplyBuildingArtTransform(g, building, nation, presentation, cameraRotation);
     const site = !building.complete && getProductionArt(getArchitectureProductionArtSpec(nation)?.construction);
     let profile = sprite.groundShadow;
-    if (site && building.progress < 0.92) {
+    if (circus && !building.complete) {
+      const { shell } = circusLift(building.progress);
+      g.globalAlpha *= shell;
+      g.scale(1, Math.max(0.01, shell));
+    } else if (site && building.progress < 0.92) {
       // Use the dominant physical silhouette throughout each construction
       // handoff. Stacking two translucent casts creates an extra roof shadow.
       const { artWidth, top } = bdConstructionSheetLayout(building, nation);
@@ -8353,9 +8376,8 @@ function bdDrawConstructionReveal(g, building, sprite, structureTop, structureBo
   }
 }
 
-function bdDrawConstructionScaffold(g, building, structureTop, structureBottom, progress = building.progress) {
+function bdDrawConstructionScaffold(g, building, structureTop, structureBottom, progress = building.progress, w = building.w) {
   const p = bdClamp(progress, 0, 1);
-  const w = building.w;
   const targetH = Math.max(24, structureBottom - structureTop);
   const scaffoldFraction = bdClamp(0.20 + p * 1.08, 0.20, 1);
   const top = structureBottom - targetH * scaffoldFraction;
@@ -8574,6 +8596,49 @@ function bdDrawFortificationFoundation(g, building, world) {
   }
 }
 
+// Canvas and timber rise on the actual sill. The rig and hoist move only
+// when work advances, and clear the completed roof before the last tick.
+function bdCircusSite(g, building, sprite, profile) {
+  const scale = BUILDING_TYPES[building.type].visualScale;
+  const width = profile.width / scale, height = profile.height / scale;
+  const bottom = profile.depth / (2 * scale), top = bottom - height;
+  const { shell, scaffold, rigging } = circusLift(building.progress);
+  const deck = bottom - height * scaffold;
+  const span = width * 0.91;
+  g.save();
+  g.globalAlpha *= rigging;
+  bdContactShadow(g, 0, 0, width * 0.56, bottom + 8, 0.86);
+  bdLogPile(g, -span * 0.32, bottom + 5, 22, 3, building.id);
+  g.restore();
+
+  g.save();
+  g.beginPath();
+  g.rect(sprite.x, bottom - height * shell - 1, sprite.w, height * shell + 3);
+  g.clip();
+  g.drawImage(sprite.c, sprite.x, sprite.y, sprite.w, sprite.h);
+  g.restore();
+  if (!rigging) return;
+  g.save();
+  g.globalAlpha *= rigging;
+  bdDrawConstructionScaffold(g, building, top, bottom, (scaffold - 0.2) / 1.08, span);
+  const x = span * 0.46 + 6;
+  const timber = bdRamp(BMAT.TIMBER);
+  bdBeam(g, timber, -x, deck, x + 11, deck, 2.7);
+  bdBeam(g, timber, x, deck + 10, x + 9, deck, 1.8);
+  const lift = (1 - Math.cos(building.progress * BD_TAU * 4)) / 2;
+  const load = bottom - Math.max(0, bottom - deck - 13) * lift;
+  bdBeam(g, bdRamp(BT.STRAW_LIGHT), x + 10, deck, x + 10, load - 6, 1);
+  bdCrate(g, x + 10, load, 10, 8, building.id);
+  for (let i = 0; i < 12; i++) {
+    const a = x * (i / 6 - 1);
+    g.fillStyle = i % 2 ? '#ecd398' : '#9d2226';
+    g.beginPath();
+    g.moveTo(a, deck + 1); g.lineTo(a + x / 6, deck + 1);
+    g.lineTo(a + x / 12, deck + 7); g.fill();
+  }
+  g.restore();
+}
+
 function drawFoundation(building, nation, worldTime, world, fieldMill = null, g = ctx) {
   const w = building.w, h = building.h;
   const p = Math.max(0, Math.min(1, building.progress));
@@ -8604,6 +8669,8 @@ function drawFoundation(building, nation, worldTime, world, fieldMill = null, g 
     return;
   }
   const sprite = bdConstructionSprite(building, nation, worldTime);
+  const circus = circusProfile(building, nation);
+  if (circus && sprite) return bdCircusSite(g, building, sprite, circus);
 
   const artSpec = getArchitectureProductionArtSpec(nation);
   const constructionArt = artSpec ? getProductionArt(artSpec.construction) : null;
@@ -9105,7 +9172,7 @@ function drawBuilding(building, world, fieldMill = null, outlines = null) {
       ctx.beginPath(); ctx.moveTo(corners[0].x, corners[0].y);
       for (let index = 1; index < corners.length; index++) ctx.lineTo(corners[index].x, corners[index].y);
       ctx.closePath(); ctx.stroke();
-    } else if (presentation?.groundRadius) {
+    } else if (presentation?.groundRadius || circusProfile(building, nation)) {
       ctx.save();
       ctx.rotate(-(camera.rotation || 0));
       ctx.beginPath();
@@ -9151,8 +9218,9 @@ function drawBuilding(building, world, fieldMill = null, outlines = null) {
       // into the small overlap mask so gaps between the beams stay open.
       const [x, y, w, h] = bdBoxFor(building.type, BUILDING_TYPES[building.type]);
       const { artWidth, top } = bdConstructionSheetLayout(building, nation);
-      const left = Math.min(x, -artWidth / 2), upper = Math.min(y, top);
-      outlines.cover(ctx, left, upper, Math.max(x + w, artWidth / 2) - left,
+      const left = Math.min(x, -artWidth / 2 - 24);
+      const upper = Math.min(y, top, ground ? ground.top / visualScale - 24 : y);
+      outlines.cover(ctx, left, upper, Math.max(x + w, artWidth / 2 + 24) - left,
         Math.max(y + h, top + artWidth) - upper,
         mask => drawFoundation(building, nation, world.time, world, fieldMill, mask));
     }
@@ -9166,7 +9234,10 @@ function drawBuilding(building, world, fieldMill = null, outlines = null) {
       ? (building.type === 'gate' ? -76 : -57)
       : building.type === 'wall_stairs' ? -68
       : -building.h * 0.82 - 10;
-    const y = ground
+    const circus = circusProfile(building, nation);
+    const y = circus && !building.complete
+      ? circus.depth / 2 - circus.height * circusLift(building.progress).scaffold - 17
+      : ground
       ? (building.complete ? ground.top : bdConstructionSheetTop(building, nation,
         bdTargetConstructionArtWidth(building, nation)) * visualScale) - 7
       : visualGroundY + (unscaledY - visualGroundY) * visualScale;
@@ -9202,6 +9273,15 @@ function drawBuildingCollapse(destruction, worldTime) {
   const visualScale = presentation?.visualScale || 1;
   ctx.translate(destruction.x, destruction.y);
   if (destruction.type !== 'farm') ctx.rotate(-(camera.rotation || 0));
+  const circus = circusProfile(destruction);
+  if (circus) {
+    const sprite = bdBuildingSprite(destruction.type, BUILDING_TYPES[destruction.type], destruction.side,
+      destruction.nation, NATIONS[destruction.nation].roof, bdVisualVariant(destruction, destruction.nation), 2, 0);
+    bdApplyBuildingArtTransform(ctx, destruction, destruction.nation, presentation, camera.rotation);
+    if (sprite) drawCircusCollapse(ctx, sprite, circus, visualScale, destruction);
+    ctx.restore();
+    return;
+  }
   ctx.translate(shake, fall * destruction.h * 0.12 * visualScale);
   ctx.globalAlpha = Math.max(0, fade);
   ctx.transform(1 + fall * 0.05, 0, -fall * 0.08, squash, 0,

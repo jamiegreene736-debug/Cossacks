@@ -37,6 +37,7 @@ import {
 import { canOccupyWall, fortificationCorners, isFortificationType, isWallSegmentType } from './fortifications.js';
 import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
 import { artilleryPoseFrames, cavalryPoseFrames, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
+import { circusProfile } from './gfx/circus-buildings.js';
 import { CIRCUS_COLUMNS, getCircusFrame } from './circus-animation.js';
 import { STARWARS_COLUMNS, getStarWarsFrame } from './starwars-animation.js';
 import { getCharacterMotion } from './character-animation.js';
@@ -1594,11 +1595,13 @@ export function draw(
   const decalView = getVisibleWorldBounds(camera, cw, ch, 64, WORLD.w, WORLD.h);
 
 
+  const buildingReach = b => circusProfile(b, b.nation || world.sides[b.side]?.nation)?.height
+    || (b.type === 'castle' ? 300 : 190);
   visibleBuildings.length = 0;
   livingMills.clear();
   for (const building of world.buildings) {
     if (building.alive && building.type === 'mill') livingMills.set(building.id, building);
-    if (building.alive && circleIntersectsBounds(building, visibleWorld, building.type === 'castle' ? 300 : 190)) {
+    if (building.alive && circleIntersectsBounds(building, visibleWorld, buildingReach(building))) {
       visibleBuildings.push(building);
     }
   }
@@ -1668,7 +1671,7 @@ export function draw(
     }
   }
   for (const destruction of world.destructions || []) {
-    if (circleIntersectsBounds(destruction, visibleWorld, destruction.type === 'castle' ? 300 : 190)) {
+    if (circleIntersectsBounds(destruction, visibleWorld, buildingReach(destruction))) {
       queueSceneItem('collapse', destruction, depthAt(destruction.x, destruction.y));
     }
   }

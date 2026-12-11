@@ -3,7 +3,8 @@ import { WORLD, BUILDING_TYPES } from '../config.js';
 import { witchScreenFacing, WITCH_WAND_REACH } from '../witch-flight.js';
 import { fortificationAxis, isWallSegmentType, WALL_WALK_ELEVATION } from '../fortifications.js';
 import { rotatedViewHalfExtents } from '../camera.js';
-import { bdFortViewAngle, getBuildingPresentation, getHogwartsBuildingFacing, getHogwartsFireColumns } from './buildings.js';
+import { circusFirePoint, circusProfile } from './circus-buildings.js';
+import { getRoundBuildingFacing, bdFortViewAngle, getBuildingPresentation, getHogwartsBuildingFacing, getHogwartsFireColumns } from './buildings.js';
 let camera = { x: 0, y: 0, zoom: 1 };
 let cw = 0, ch = 0;
 function setEffectsCamera(c) { camera = c; }
@@ -1725,6 +1726,59 @@ function drawWallRubble(ctx, wall, axis, seed, intensity, collapse, age) {
   }
 }
 
+function drawFirePlume(ctx, world, fire, seed, i, level, x, y, diameter) {
+  const phase = fireAnchor(seed, i + 37);
+  const clock = world.time * (0.82 + phase * 0.25) + phase * 8;
+  const size = diameter * (0.78 + phase * 0.36);
+  const smoke = fxTex.csmoke;
+  for (let k = 0; k < 2; k++) {
+    const rise = (clock * 0.56 + k / 2) % 1;
+    const d = size * (0.4 + rise * 0.95);
+    const opacity = Math.floor(Math.sin(rise * Math.PI) * (smoke.alphas - 1) * 0.85);
+    ctx.drawImage(smoke.tex, opacity * smoke.cell, (i + k) % smoke.shapes * smoke.cell,
+      smoke.cell, smoke.cell, x - d / 2 + rise * 13, y - size * 0.22 - rise * 42 - d / 2, d, d);
+  }
+  for (let spark = 0; spark < 2; spark++) {
+    const rise = (clock * 0.8 + spark * 0.51) % 1;
+    ctx.fillStyle = rise < 0.5 ? '#ffcb74' : '#d97d43';
+    const sparkX = x + rise * (9 + phase * 7) + Math.sin(rise * 9 + i + spark) * 2.8;
+    ctx.fillRect(sparkX, y - size * 0.22 - rise * 33, 1.2 - rise * 0.7, 1.7 - rise);
+  }
+  const frame = Math.floor(clock * 20) % fire.frames;
+  ctx.drawImage(fire.tex, frame * fire.cell, level * fire.cell, fire.cell, fire.cell,
+    x - size / 2, y - size * 0.84, size, size);
+}
+
+function drawCircusFire(ctx, world, building, profile, intensity) {
+  const p = building.duration ? building.age / building.duration : 0;
+  const completion = building.complete && !building.duration ? 1 : building.progress ?? 1;
+  const facing = getRoundBuildingFacing(building, camera.rotation);
+  const level = Math.min(FIRE_LEVELS - 1, Math.floor(intensity * FIRE_LEVELS));
+  const size = Math.min(95, 32 + profile.width * 0.16) * (0.58 + intensity * 0.74);
+  ctx.save();
+  ctx.translate(building.x, building.y);
+  ctx.rotate(-(camera.rotation || 0));
+  ctx.globalAlpha *= Math.max(0, Math.min(1, (1 - p) * 3.5));
+  const count = Math.ceil(intensity * profile.sockets.length);
+  for (let i = 0; i < count; i++) {
+    const point = circusFirePoint(profile, profile.sockets[i], p, completion);
+    drawFirePlume(ctx, world, fxTex.wallFire, building.fireSeed ?? building.id, i, level,
+      point.x * facing, point.y, size);
+  }
+  // A low, spreading dust front at the moment the outer spans land.
+  if (p > 0.42) {
+    const dust = fxTex.dust;
+    const t = (p - 0.42) / 0.58;
+    const opacity = Math.floor(Math.sin(t * Math.PI) * (dust.alphas - 1));
+    for (let i = -3; i <= 3; i++) {
+      const d = size * (0.7 + t);
+      ctx.drawImage(dust.tex, opacity * dust.cell, (i + 3) % dust.shapes * dust.cell,
+        dust.cell, dust.cell, i * profile.width * (0.105 + t * 0.09) - d / 2, -d * 0.66, d, d);
+    }
+  }
+  ctx.restore();
+}
+
 function drawWallSiege(ctx, world, fire, wall, intensity) {
   const axis = fortificationAxis(bdFortViewAngle(wall.orientation));
   const seed = wall.fireSeed ?? wall.id;
@@ -1747,26 +1801,7 @@ function drawWallSiege(ctx, world, fire, wall, intensity) {
     const x = axis.x * along - axis.y * across;
     const y = (axis.y * along + axis.x * across - WALL_WALK_ELEVATION) * (1 - 0.82 * fall)
       + wall.h * 0.32 * fall;
-    const phase = fireAnchor(seed, i + 37);
-    const clock = world.time * (0.82 + phase * 0.25) + phase * 8;
-    const size = (24 + intensity * 24) * (0.78 + phase * 0.36);
-    const smoke = fxTex.csmoke;
-    for (let k = 0; k < 2; k++) {
-      const rise = (clock * 0.56 + k / 2) % 1;
-      const d = size * (0.4 + rise * 0.95);
-      const opacity = Math.floor(Math.sin(rise * Math.PI) * (smoke.alphas - 1) * 0.85);
-      ctx.drawImage(smoke.tex, opacity * smoke.cell, (i + k) % smoke.shapes * smoke.cell,
-        smoke.cell, smoke.cell, x - d / 2 + rise * 13, y - size * 0.22 - rise * 42 - d / 2, d, d);
-    }
-    for (let spark = 0; spark < 2; spark++) {
-      const rise = (clock * 0.8 + spark * 0.51) % 1;
-      ctx.fillStyle = rise < 0.5 ? '#ffcb74' : '#d97d43';
-      const sparkX = x + rise * (9 + phase * 7) + Math.sin(rise * 9 + i + spark) * 2.8;
-      ctx.fillRect(sparkX, y - size * 0.22 - rise * 33, 1.2 - rise * 0.7, 1.7 - rise);
-    }
-    const frame = Math.floor(clock * 20) % fire.frames;
-    ctx.drawImage(fire.tex, frame * fire.cell, level * fire.cell, fire.cell, fire.cell,
-      x - size / 2, y - size * 0.84, size, size);
+    drawFirePlume(ctx, world, fire, seed, i, level, x, y, 24 + intensity * 24);
   }
   ctx.restore();
   const age = collapse ? wall.age : world.time - wall.wallChipAt;
@@ -1785,6 +1820,8 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
   const seed = building.fireSeed || ((building.id || 1) * 2654435761) >>> 0;
   const visualScale = BUILDING_TYPES[building.type]?.visualScale || 1;
   const nation = building.nation || world.sides?.[building.side]?.nation;
+  const circus = circusProfile(building, nation);
+  if (circus) return drawCircusFire(ctx, world, building, circus, intensity);
   const columns = nation === 'hogwarts' && getHogwartsFireColumns(building);
   const scale = columns ? getBuildingPresentation(building.type, undefined, nation).visualScale : visualScale;
   const facing = columns ? getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation) : 1;
@@ -1814,10 +1851,14 @@ function drawBuildingFires(ctx, world) {
   if (!fxTex?.fire) return;
   const fire = fxTex.fire;
   const extent = rotatedViewHalfExtents(camera, cw, ch);
-  const visible = b => Math.abs(b.x - camera.x) <= extent.x + b.w + 160
-    && Math.abs(b.y - camera.y) <= extent.y + b.h + 160;
+  const visible = b => {
+    const reach = circusProfile(b, b.nation || world.sides?.[b.side]?.nation)?.height || 0;
+    return Math.abs(b.x - camera.x) <= extent.x + Math.max(b.w, reach) + 160
+      && Math.abs(b.y - camera.y) <= extent.y + Math.max(b.h, reach) + 160;
+  };
   for (const building of world.buildings) {
-    if (!building.alive || !building.complete || !building.ignited || !visible(building)) continue;
+    if (!building.alive || !building.ignited || !visible(building)) continue;
+    if (!building.complete && !circusProfile(building, building.nation || world.sides?.[building.side]?.nation)) continue;
     const health = Math.max(0, building.hp / Math.max(1, building.maxHp));
     const suppression = building.repairing ? Math.min(0.9, (building.repairProgress || 0) * 0.9) : 0;
     drawBuildingFireSprite(ctx, world, fire, building, Math.min(1, 0.3 + (1 - health) * 0.9) * (1 - suppression));

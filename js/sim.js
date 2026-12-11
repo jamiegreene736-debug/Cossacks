@@ -10,6 +10,7 @@ import {
   WORLD, NATIONS, UNIT_TYPES, BUILDING_TYPES, defaultStartPositionForSlot,
   normalizeCpuDifficulty, PIKE_VS_CAV, CAV_CHARGE_BONUS, SQUARE_VS_CAV,
 } from './config.js';
+import { circusProfile } from './gfx/circus-buildings.js';
 import { normalizeWorldCountry } from './countries.js';
 import { advanceCharacterGait } from './character-animation.js';
 import {
@@ -341,6 +342,11 @@ export function damage(world, victim, amount, attacker) {
       if (victim.hp > 0) sfx.wallImpact(victim.x, victim.y);
     }
   }
+  // Heavy impacts can set the Circus canvas alight even without a torch.
+  if (amount > 0 && victim.entityKind === 'building' && victim.complete && !victim.ignited
+    && victim.hp <= victim.maxHp * 0.66 && circusProfile(victim, victim.nation || world.sides[victim.side].nation)) {
+    igniteBuilding(victim);
+  }
   if (victim.entityKind !== 'building') victim.healthBarT = 5;
   if (victim.entityKind === 'building' && attacker?.alive && attacker.entityKind !== 'building'
     && attacker.type !== 'villager' && areHostileEntities(world, attacker, victim)) {
@@ -400,7 +406,7 @@ function kill(world, entity, attacker = null) {
       x: entity.x, y: entity.y, w: entity.w, h: entity.h, radius: entity.radius,
       nation: entity.nation || world.sides[entity.side].nation, rotation: entity.rotation,
       orientation: entity.orientation, visualVariant: entity.visualVariant,
-      hp: 1, maxHp: entity.maxHp, complete: true, queue: [],
+      hp: 1, maxHp: entity.maxHp, complete: true, progress: entity.complete ? 1 : entity.progress, queue: [],
       fireSeed: entity.fireSeed || ((entity.id * 2654435761) >>> 0),
       age: 0, duration: 1.45,
     });
@@ -1039,6 +1045,8 @@ function stepBuildingFires(world, dt) {
     if (isWallSegmentType(building.type)) continue; // Crown smoke and embers follow the rotated wall art.
     const intensity = buildingFireIntensity(building);
     if (intensity <= 0) continue;
+    // Circus smoke and embers are attached to the painted roof in view space.
+    if (circusProfile(building, building.nation || world.sides[building.side].nation)) continue;
     building.fireEmitT = (building.fireEmitT || 0) - dt;
     if (building.fireEmitT > 0) continue;
     building.fireEmitT = 0.22 - intensity * 0.11 + Math.random() * 0.07;
