@@ -79,7 +79,7 @@ export function bakeVillageFlames() {
 // persist as the fire spreads and disappear when the building is repaired.
 export function bakeScorch(g, facade, stage) {
   const { left, top, w, h, artKey } = facade;
-  const sites = fireSites[artKey];
+  const sites = facade.sites || fireSites[artKey];
   if (!sites) return;
   g.save();
   g.globalCompositeOperation = 'source-atop';
@@ -164,11 +164,11 @@ export function drawFallingMasonry(g, sprite, progress, builtFraction = 1) {
 
 export function drawVillageFire(g, facade, b, time, intensity, fire, smoke) {
   const { artKey, left, top, w, h } = facade;
-  const sites = fireSites[artKey];
+  const sites = facade.sites || fireSites[artKey];
   const progress = b.duration ? b.age / b.duration : 0;
   const seed = (b.fireSeed || b.id) % 137;
   const built = constructionHeight(b.builtFraction ?? b.progress ?? 1);
-  const size = Math.min(94, Math.sqrt(w * h) * .43) * (.52 + .78 * intensity);
+  const size = Math.min(94, Math.sqrt(w * h) * (facade.sites ? .365 : .43)) * (.52 + .78 * intensity);
   const alpha = g.globalAlpha;
   for (let i = 0; i < sites.length; i++) {
     const spread = b.duration ? 1 : clamp(intensity * sites.length - i);
@@ -196,7 +196,7 @@ export function drawVillageFire(g, facade, b, time, intensity, fire, smoke) {
         y - size * (.16 + t * 1.38) - diameter / 2, diameter, diameter);
     }
     const cell = fire.cell, frame = Math.floor(phase * fire.frames) % fire.frames;
-    const height = d * (.88 + .30 * Math.sin(phase * 3.12 + i));
+    const height = d * (.99 + .24 * Math.sin(phase * 3.12 + i * 3.3));
     g.drawImage(fire.tex, frame * cell, 0, cell, cell, x - d / 2, y - .80 * height, d, height);
     for (let k = 0; k < 3; k++) {
       const t = (phase * .87 + k * .347) % 1;
