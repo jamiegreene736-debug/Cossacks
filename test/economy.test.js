@@ -992,3 +992,62 @@ test('English villagers can place a dairy barn and only completed barns produce 
   assert.equal(side.resources.food, balance + batch.food);
   assert.equal(getEconomyBreakdown(world, 0).food.projectedPerHour, 0);
 });
+
+test('Ottoman builders walk past a completed camp to harvest and deliver to the nearest mill or hall', () => {
+  for (const [workerType, nearMill] of [['villager',true],['woman_villager',false]]) {
+    const world = createWorld({playerNation:'ottoman',enemyNation:'england'});
+    const town = world.buildings.find(b=>b.side===0 && b.type==='town_center');
+    town.queue.length=0;
+    const x=town.x+380, y=town.y;
+    const camp=createBuilding(0,'lumber_camp',x,y-180,false,{nation:'ottoman'});
+    const mill=createBuilding(0,'mill',x+(nearMill?180:600),y,true,{nation:'ottoman'});
+    world.buildings.push(camp,mill);
+    const tree={entityKind:'resource',type:'wood',resourceType:'wood',id:999161,
+      x,y,radius:14,amount:20,alive:true};
+    world.resources=[tree,{...tree,x:x+750,id:999162}];
+    const worker=spawnUnit(world,0,workerType,x,y-115);
+    assignBuilders(world,[worker],camp);
+    camp.progress=.999;
+    const before=world.sides[0].resources.wood;
+    for(let i=0;i<600 && worker.job?.phase!=='deliver';i++) step(world,1/30);
+    assert.ok(camp.complete);
+    assert.equal(worker.job.targetId,tree.id);
+    assert.equal(worker.job.phase,'deliver');
+    assert.equal(worker.job.dropoffId,nearMill?mill.id:town.id);
+    assert.equal(world.sides[0].resources.wood,before);
+    assert.equal(worker.workAction,null);
+    if(nearMill) {
+      mill.alive=false;
+      world.navigationVersion++;
+      step(world,1/30);
+      assert.equal(worker.job.dropoffId,town.id);
+    }
+    for(let i=0;i<600 && world.sides[0].resources.wood===before;i++) step(world,1/30);
+    assert.equal(world.sides[0].resources.wood,before+VILLAGER_CARRY_CAPACITY);
+    assert.equal(worker.job.targetId,tree.id);
+  }
+});
+
+test('Ottoman recruits assemble beyond new front buildings, keeping explicit orders', () => {
+  const world = createWorld({playerNation:'ottoman',enemyNation:'england'});
+  const town = world.buildings.find(b=>b.side===0 && b.type==='town_center');
+  world.resources=[];
+  town.queue.length=0;
+  const barracks=createBuilding(0,'barracks',town.x+250,town.y,true,{nation:'ottoman'});
+  const tower=createBuilding(0,'tower',town.x+510,town.y,true,{nation:'ottoman'});
+  world.buildings.push(barracks,tower);
+  const before=world.units.length;
+  queueUnit(world,barracks,'musk',5,{free:true,trainTime:.01});
+  for(let i=0;i<5;i++) stepEconomy(world,.02);
+  const guards=world.units.slice(before);
+  assert.equal(guards.length,5);
+  assert.ok(guards.every(u=>u.orderX>tower.x+55));
+  assert.equal(new Set(guards.map(u=>u.orderY)).size,5);
+  advance(world,16);
+  assert.ok(guards.every(u=>u.x>tower.x+55));
+  setRallyPoint(barracks,town.x+60,town.y+220);
+  queueUnit(world,barracks,'musk',1,{free:true,trainTime:.01});
+  stepEconomy(world,.02);
+  assert.equal(world.units.at(-1).orderX,town.x+60);
+  assert.equal(world.units.at(-1).orderY,town.y+220);
+});

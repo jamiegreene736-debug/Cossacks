@@ -79,6 +79,14 @@ export function getCharacterMotion(unit, visualFacing = 1) {
   let scaleX = 1;
   let scaleY = 1;
 
+  if (unit.nation === 'ottoman' && unit.type === 'villager' && unit.state === 'work'
+      && !unit.moving && !unit.orderTarget && unit.workAction && (unit.job?.kind === 'workplace'
+        || unit.workAction === 'farm' || unit.workAction === 'forage')) {
+    const lean = .5 - .5*Math.cos((unit.animT || 0)*3.6);
+    rotation = visualFacing * lean * .105;
+    scaleY -= .048 * lean;
+  }
+
   if (unit.fireT > 0) {
     const progress = 1 - Math.max(0, Math.min(1, unit.fireT / attackDuration(unit)));
     const recoil = Math.sin(smoothstep(progress) * Math.PI);

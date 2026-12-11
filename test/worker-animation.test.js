@@ -116,3 +116,18 @@ test('woman villagers visibly work, wheel out, fire and reload their cannon', ()
   worker.reload = 4;
   assert.equal(getWomanVillagerFrame(worker), WOMAN_WORKER_FRAMES.reload);
 });
+
+test('Ottoman workers lower tools at finished shops and during handoffs', () => {
+  for (const frame of [getWorkerFrame,getWomanVillagerFrame]) {
+    const worker = { nation:'ottoman',state:'work',moving:false,workAction:'chop',
+      animT:.55,job:{kind:'workplace',resourceType:'wood'} };
+    assert.equal(frame(worker),0);
+    worker.job={kind:'gather',phase:'deliver'};
+    assert.equal(frame(worker),0);
+    worker.job={kind:'build'};
+    worker.workAction='build';
+    assert.ok(frame(worker)>=7);
+    worker.workAction=null;
+    assert.equal(frame(worker),0);
+  }
+});

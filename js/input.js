@@ -142,6 +142,7 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
     const world = getWorld();
     if (!world || world.state === 'ended' || placement || event.button !== 0 || keys.has(' ')) return;
     const point = screenToWorld(event.clientX, event.clientY);
+    if (isSecondaryPointerEvent(event)) return;
     const inspected = inspectionTargetAt(world, point.x, point.y);
     if (inspected) {
       event.preventDefault();
@@ -478,6 +479,10 @@ function finishSelect(additive) {
     }
     const point = screenToWorld(drag.x1, drag.y1);
     const entity = findPlayerSelectableEntityAt(world, point.x, point.y);
+    if (entity && entity.side !== controlledSide) {
+      inspectEntity(entity);
+      return;
+    }
     // Clicking a soldier still selects them. Clicking a tread or a deck with
     // infantry selected is a move order, just like clicking open ground.
     if (!selectAfterBuild && !additive && (!entity || entity.villageLine || isFortificationType(entity.type) || entity.type === 'wall_stairs')
@@ -525,7 +530,7 @@ function issueOrder(screenX, screenY) {
   const selectedBuildings = selected.filter(entity => entity.entityKind === 'building'
     && entity.side === controlledSide);
 
-  const enemy = visibleEntityAt(world, point.x, point.y);
+  const enemy = inspectionTargetAt(world,point.x,point.y) || visibleEntityAt(world, point.x, point.y);
   if (boardAtStation(world, units, enemy)) return;
   if (enemy && attackUnits(world, units, enemy)) return;
 

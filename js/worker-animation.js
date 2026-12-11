@@ -53,7 +53,7 @@ export function resolveWorkerAction(job, target) {
 
 // An employed worker is tending a finished shop. Only use striking poses
 // while actually working on a foundation, a repair or a resource deposit.
-function tendingShop(worker) {
+export function isHandlingGoods(worker) {
   return worker.nation === 'ottoman' && worker.state === 'work'
     && (!worker.workAction || worker.job?.kind === 'workplace'
       || worker.job?.phase === 'deliver' || worker.workAction === 'forage' || worker.workAction === 'farm');
@@ -67,7 +67,7 @@ export function getWorkerFrame(worker, combatReady = false) {
     return COMBAT_FRAMES.ready;
   }
   if (combatReady) return COMBAT_FRAMES.ready;
-  if (tendingShop(worker)) return 0;
+  if (isHandlingGoods(worker)) return 0;
   if (worker.state === 'work') {
     const action = WORK_FRAMES[worker.workAction]
       ? worker.workAction
@@ -92,7 +92,7 @@ export function getWomanVillagerFrame(worker, combatReady = false) {
     return WOMAN_WORKER_FRAMES.aim;
   }
   if (combatReady) return WOMAN_WORKER_FRAMES.aim;
-  if (tendingShop(worker)) return 0;
+  if (isHandlingGoods(worker)) return 0;
   if (worker.state === 'work') {
     return ((worker.animT * 2) | 0) & 1
       ? WOMAN_WORKER_FRAMES.work : WOMAN_WORKER_FRAMES.idle;
