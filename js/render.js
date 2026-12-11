@@ -1603,7 +1603,7 @@ function wallTreePreview(world, preview) {
 
 export function draw(
   world, alpha, dragRect, placementPreview = null, resourceHover = null, movePreview = null,
-  hoverKind = null,
+  hoverKind = null, inspection = null,
 ) {
   const z = camera.zoom;
   const rotation = normalizeViewRotation(camera.rotation);
@@ -1934,6 +1934,22 @@ export function draw(
   if (witchTarget) drawWitchTarget(witchTarget, alpha, rotation, z);
   else drawMovePreview(movePreview, z, world.time);
   drawOrderFlags(ctx, world);
+  if (inspection) {
+    ctx.save();
+    ctx.strokeStyle = '#ffdf91';
+    ctx.lineWidth = 1.7/z;
+    ctx.setLineDash([5/z,3/z]);
+    for (const entity of inspection.members) {
+      if (!entity.alive) continue;
+      const building = entity.entityKind === 'building';
+      const radius = building ? entity.radius*1.32 : entity.radius+6;
+      const lift = building ? 0 : unitElevation(entity,alpha);
+      ctx.beginPath();
+      ctx.ellipse(entity.x-sin*lift, entity.y-cos*lift, radius, radius*.58, -rotation, 0, Math.PI*2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 
   drawBuildingFires(ctx, world);
 

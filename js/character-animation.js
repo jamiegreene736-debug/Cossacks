@@ -62,6 +62,14 @@ function smoothstep(value) {
   return t * t * (3 - 2 * t);
 }
 
+// An employed worker is tending a finished shop. Only use striking poses
+// while actually working on a foundation, a repair or a resource deposit.
+export function isHandlingGoods(worker) {
+  return worker.nation === 'ottoman' && worker.state === 'work'
+    && (!worker.workAction || worker.job?.kind === 'workplace'
+      || worker.job?.phase === 'deliver' || worker.workAction === 'forage' || worker.workAction === 'farm');
+}
+
 export function getCharacterMotion(unit, visualFacing = 1) {
   const phase = getCharacterGaitPhase(unit);
   const strideWave = Math.sin(phase * TAU);
@@ -78,6 +86,13 @@ export function getCharacterMotion(unit, visualFacing = 1) {
   let rotation = strideWave * rollScale * visualFacing * movingWeight;
   let scaleX = 1;
   let scaleY = 1;
+
+  if (unit.type === 'villager' && isHandlingGoods(unit) && !unit.moving
+      && !unit.orderTarget && unit.workAction && unit.job?.phase !== 'deliver') {
+    const lean = .5 - .5 * Math.cos((unit.animT || 0) * 3.6);
+    rotation = visualFacing * lean * .105;
+    scaleY -= .048 * lean;
+  }
 
   if (unit.fireT > 0) {
     const progress = 1 - Math.max(0, Math.min(1, unit.fireT / attackDuration(unit)));

@@ -660,3 +660,12 @@ button, select { font: inherit; }
   #toast { bottom: 138px; max-width: calc(100vw - 16px); }
   #placement-tip { width: calc(100% - 12px); top: 104px; flex-wrap: wrap; gap: 5px; }
 }
+
+.inspection-note {
+  grid-column: 1 / -1;
+  border-left: 2px solid #a18f56;
+  padding: 8px 12px;
+  color: #ddcfaa;
+  font: 13px/1.45 Arial, sans-serif;
+  background: #383325;
+}

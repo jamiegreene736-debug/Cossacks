@@ -308,6 +308,7 @@ export class Commander {
       if (tc) {
         const rally = homeGuardRallyPoint(tc, dir, { world });
         setRallyPoint(building, rally.x, rally.y);
+        if (nation === 'ottoman') building.autoMuster = true;
       }
     }
   }

@@ -4,6 +4,8 @@
 import {
   camera, screenToWorld, screenPanToWorld, clampCamera, minimapToWorld,
 } from './render.js';
+import { paintedBuildingHit } from './gfx/buildings.js';
+import { inspectionGroup } from './inspection.js';
 import { WORLD, BUILDING_TYPES, UNIT_TYPES } from './config.js';
 import { applyMoveOrder, applyAttackOrder, haltOrder } from './formations.js';
 import {
@@ -30,6 +32,7 @@ import { trainOrder, trainStationAt, villageTrain } from './train-passengers.js'
 let getWorld = () => null;
 let callbacks = {};
 let selection = [];
+let inspection = null;
 let currentFormation = 'line';
 let controlledSide = 0;
 let placement = null;
@@ -112,6 +115,11 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
         panDrag = { sx: event.clientX, sy: event.clientY, camX: camera.x, camY: camera.y };
       } else {
         const point = screenToWorld(event.clientX, event.clientY);
+        const inspect = inspectionTargetAt(world, point.x, point.y);
+        if (inspect) {
+          drag = { x0:event.clientX, y0:event.clientY, x1:event.clientX, y1:event.clientY, inspect };
+          return;
+        }
         const rally = primaryBuildingRallyArmed
           ? setProductionBuildingPrimaryRallyAt(world, getSelection(), point.x, point.y) : null;
         if (rally) {
@@ -134,6 +142,13 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
     const world = getWorld();
     if (!world || world.state === 'ended' || placement || event.button !== 0 || keys.has(' ')) return;
     const point = screenToWorld(event.clientX, event.clientY);
+    if (isSecondaryPointerEvent(event)) return;
+    const inspected = inspectionTargetAt(world, point.x, point.y);
+    if (inspected) {
+      event.preventDefault();
+      inspectEntity(inspected, inspected.entityKind !== 'building');
+      return;
+    }
     const entity = findPlayerSelectableEntityAt(world, point.x, point.y);
     const matchingUnits = findSelectableUnitsOfType(world, entity);
     if (!matchingUnits.length) return;
@@ -367,11 +382,63 @@ export function findSelectableUnitsOfType(world, entity) {
     && unit.type === entity.type);
 }
 
-function setSelection(entities) {
+export function inspectionTargetAt(world,x,y) {
+  if (!world?.units || !world.buildings) return null;
+  const rotation = camera.rotation || 0, sin = Math.sin(rotation), cos = Math.cos(rotation);
+  let target = elevatedUnitAt(world,x,y);
+  if (!target) {
+    // Pick the visible torso as well as the small ground collision circle.
+    let best = Infinity;
+    for (const unit of world.units) {
+      if (!unit.alive || unit.trainRide?.aboard || isBroomWitch(unit)) continue;
+      const dx = x-unit.x, dy = y-unit.y;
+      const across = dx*cos-dy*sin, down = dx*sin+dy*cos+unitElevation(unit);
+      const distance = (across/(unit.radius+7))**2 + ((down+16)/25)**2;
+      if (distance <= 1 && distance < best) { best = distance; target = unit; }
+    }
+  }
+  target ||= visibleWallAt(world,x,y);
+  if (!target) {
+    let depth = -Infinity;
+    for (const b of world.buildings) {
+      if (!b.alive) continue;
+      const dx = x-b.x, dy = y-b.y, down = dx*sin+dy*cos;
+      if (-down <= depth) continue;
+      if (paintedBuildingHit(b,b.nation || world.sides[b.side]?.nation,dx*cos-dy*sin,down,rotation)) {
+        target = b;
+        depth = -down;
+      }
+    }
+  }
+  target ||= findEntityAt(world,x,y);
+  return target && target.side !== controlledSide ? target : null;
+}
+
+export function inspectEntity(entity, group = false) {
+  if (!entity?.alive || entity.side === controlledSide) return;
+  setSelection([], { entity, group, members:[entity], refreshAt:-Infinity });
+}
+
+export function getInspection() {
+  if (!inspection) return null;
+  const world = getWorld();
+  if (!world || !inspection.entity.alive || inspection.entity.side === controlledSide) {
+    inspection = null;
+    return null;
+  }
+  if (inspection.group && world.time >= inspection.refreshAt) {
+    inspection.members = inspectionGroup(world,inspection.entity);
+    inspection.refreshAt = world.time + .3;
+  }
+  return inspection;
+}
+
+function setSelection(entities, inspected = null) {
+  inspection = inspected;
   selectAfterBuild = false;
   const world = getWorld();
   for (const entity of selection) entity.selected = false;
-  selection = entities.filter(entity => canPlayerSelectEntity(world, entity));
+  selection = entities.filter(entity => entity.side === controlledSide && canPlayerSelectEntity(world, entity));
   for (const entity of selection) entity.selected = true;
   primaryBuildingRallyArmed = selection.length === 1
     && selection[0].side === controlledSide
@@ -406,8 +473,16 @@ function finishSelect(additive) {
   let picked = [];
 
   if (dx < 6 && dy < 6) {
+    if (drag.inspect) {
+      inspectEntity(drag.inspect);
+      return;
+    }
     const point = screenToWorld(drag.x1, drag.y1);
     const entity = findPlayerSelectableEntityAt(world, point.x, point.y);
+    if (entity && entity.side !== controlledSide) {
+      inspectEntity(entity);
+      return;
+    }
     // Clicking a soldier still selects them. Clicking a tread or a deck with
     // infantry selected is a move order, just like clicking open ground.
     if (!selectAfterBuild && !additive && (!entity || entity.villageLine || isFortificationType(entity.type) || entity.type === 'wall_stairs')
@@ -455,7 +530,7 @@ function issueOrder(screenX, screenY) {
   const selectedBuildings = selected.filter(entity => entity.entityKind === 'building'
     && entity.side === controlledSide);
 
-  const enemy = visibleEntityAt(world, point.x, point.y);
+  const enemy = inspectionTargetAt(world,point.x,point.y) || visibleEntityAt(world, point.x, point.y);
   if (boardAtStation(world, units, enemy)) return;
   if (enemy && attackUnits(world, units, enemy)) return;
 
@@ -1170,6 +1245,7 @@ export function getDragRect() {
 }
 
 export function resetForBattle() {
+  inspection = null;
   selectAfterBuild = false;
   selection = [];
   placement = null;

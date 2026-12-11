@@ -9249,6 +9249,33 @@ function bdBarColour(table, frac) {
   return table[i < 0 ? 0 : i > BD_BAR_STEPS ? BD_BAR_STEPS : i];
 }
 
+// Sample the same cached sprite and transform used to paint the facade.
+// Avoid selecting a tower through the transparent corners or cast shadow.
+export function paintedBuildingHit(b, nation, across, down, rotation) {
+  if (Math.abs(across) > 650 || Math.abs(down) > 700 || !b.complete) return false;
+  const def = BUILDING_TYPES[b.type];
+  const variant = bdVisualVariant(b, nation);
+  const art = getBuildingProductionArtSpec(nation, b.type, variant);
+  if (!art || !getProductionArt(art.key)) return false;
+  const presentation = getBuildingPresentation(b.type, def, nation);
+  const hp = b.hp / Math.max(1, b.maxHp);
+  const sprite = bdBuildingSprite(b.type, def, b.side, nation, NATIONS[nation].roof,
+    variant, hp < .30 ? 2 : hp < .66 ? 1 : 0, 0);
+  if (!sprite) return false;
+  const g = sprite.c.getContext('2d');
+  g.save();
+  g.resetTransform();
+  bdApplyBuildingArtTransform(g, b, nation, presentation, rotation);
+  const inverse = g.getTransform().inverse();
+  g.restore();
+  const x = inverse.a * across + inverse.c * down + inverse.e;
+  const y = inverse.b * across + inverse.d * down + inverse.f;
+  if (x < sprite.x || x >= sprite.x + sprite.w || y < sprite.y || y >= sprite.y + sprite.h) return false;
+  return g.getImageData(
+    Math.floor((x - sprite.x) * sprite.c.width / sprite.w),
+    Math.floor((y - sprite.y) * sprite.c.height / sprite.h), 1, 1).data[3] > 148;
+}
+
 /**
  * The per-building entry point. One blit for the piece, plus selection and
  * health, both in the reserved UI hue family.

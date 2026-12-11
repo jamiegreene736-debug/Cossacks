@@ -145,6 +145,10 @@ export function applyMoveOrder(units, dx, dy, formation, options = {}) {
   }
 }
 
+export function usesExteriorMuster(nation) {
+  return nation === 'starwars' || nation === 'ottoman';
+}
+
 // Use the outside of the home settlement, including buildings added during
 // play. Distant outposts do not move the home guard across the battlefield.
 function settlementMuster(world, town, dir, slots) {
@@ -162,7 +166,8 @@ function settlementMuster(world, town, dir, slots) {
       edge = Math.max(edge, (b.x - town.x) * fx + (b.y - town.y) * fy + extent);
     }
     for (const extra of [0, 60, 140]) {
-      const distance = edge + 76 + depth + extra;
+      const distance = Math.max(edge + 76 + depth,
+        world.sides[town.side]?.nation === 'ottoman' ? HOME_GUARD_DISTANCE : 0) + extra;
       for (const shift of [0, 72, -72, 150, -150, 240, -240, 360, -360]) {
         const x = town.x + distance * fx - fy * shift, y = town.y + distance * fy + fx * shift;
         if (pointBlocksGround(world, x, y, 20)) continue;
@@ -178,7 +183,7 @@ function settlementMuster(world, town, dir, slots) {
 
 export function homeGuardRallyPoint(townCenter, frontDirection = 1, options = {}) {
   const dir = frontDirection < 0 ? -1 : 1;
-  if (options.world?.sides[townCenter.side]?.nation === 'starwars') {
+  if (usesExteriorMuster(options.world?.sides[townCenter.side]?.nation)) {
     const exterior = settlementMuster(options.world, townCenter, dir, options.slots || []);
     if (exterior) return exterior;
   }
@@ -231,7 +236,7 @@ export function applyHomeGuardFormation(units, townCenter, frontDirection = 1, o
   const totalAcross = plans.reduce((sum, plan) => sum + plan.acrossSpan, 0)
     + Math.max(0, plans.length - 1) * gap;
   let cursor = -totalAcross / 2;
-  const exterior = options.world?.sides[townCenter.side]?.nation === 'starwars';
+  const exterior = usesExteriorMuster(options.world?.sides[townCenter.side]?.nation);
   const slots = [];
   for (const plan of plans) {
     plan.offset = cursor + plan.acrossSpan / 2;

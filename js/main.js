@@ -6,7 +6,7 @@ import { Commander } from './ai.js';
 import { initRender, startBattle as startBattleRender, draw,
          camera, clampCamera, rotateView, zoomView } from './render.js';
 import { viewDirectionLabel } from './camera.js';
-import { initInput, updateInput, getSelection, getDragRect,
+import { initInput, updateInput, getSelection, getInspection, inspectEntity, getDragRect,
          getPlacementPreview, getResourceHoverTarget, getResourceHoverKind, getMovePreview,
          beginPlacement, rotatePlacementDegrees, setPlacementRotationDegrees, setFormation,
          cancelPlacement, haltSelection, resetForBattle, selectEntitiesById,
@@ -74,7 +74,7 @@ initInput(canvas, minimap, () => world, {
   },
   onSelection: () => {
     sfx.command('select');
-    if (world) ui.updateHud(world, getSelection());
+    if (world) ui.updateHud(world, getSelection(), getInspection());
   },
   onOrder: kind => sfx.command(kind),
   onValidatePlacement: (type, x, y, options) => validatePlacement(world, localSide, type, x, y, options),
@@ -863,6 +863,7 @@ function sendMultiplayerSnapshot(force = false) {
 
 async function installGuestSnapshot(serialized) {
   await productionArtReady;
+  const priorInspection = getInspection();
   const selectedIds = getSelection().map(entity => entity.id);
   const firstSnapshot = !world;
   const restored = restoreMultiplayerSnapshot(serialized);
@@ -875,6 +876,10 @@ async function installGuestSnapshot(serialized) {
   }
   else {
     selectEntitiesById(world, selectedIds);
+    if (priorInspection) {
+      const list = priorInspection.entity.entityKind === 'building' ? world.buildings : world.units;
+      inspectEntity(list.find(e => e.id === priorInspection.entity.id), priorInspection.group);
+    }
   }
   camera.x = restored.camera?.x ?? camera.x;
   camera.y = restored.camera?.y ?? camera.y;
@@ -1709,11 +1714,11 @@ function handleCommand(command) {
     return;
   }
   if (command.action === 'train') {
-    const building = getSelection().find(entity => entity.entityKind === 'building');
+    const building = getSelection().find(entity => entity.entityKind === 'building' && entity.side === localSide);
     const result = queueUnit(world, building, command.type, command.count);
     if (result.ok) sfx.command('train');
     ui.toast(result.message, result.ok ? 'good' : 'danger');
-    ui.updateHud(world, getSelection());
+    ui.updateHud(world, getSelection(), getInspection());
     if (result.ok) sendPlayerCommand({
       kind: 'train',
       side: localSide,
@@ -1729,7 +1734,7 @@ function handleCommand(command) {
     const result = queuePrintedModel(world, building, command.type);
     ui.toast(result.message, result.ok ? 'good' : 'danger');
     if (result.ok) sfx.command('build');
-    ui.updateHud(world, getSelection());
+    ui.updateHud(world, getSelection(), getInspection());
     if (result.ok) sendPlayerCommand({
       kind: 'print',
       side: localSide,
@@ -1751,7 +1756,7 @@ function handleCommand(command) {
     );
     ui.toast(result.message, result.ok ? 'good' : 'danger');
     if (result.ok) sfx.command('build');
-    ui.updateHud(world, getSelection());
+    ui.updateHud(world, getSelection(), getInspection());
     if (result.ok) sendPlayerCommand({
       kind: 'trade',
       side: localSide,
@@ -1768,7 +1773,7 @@ function handleCommand(command) {
     const result = toggleGate(world, gate);
     ui.toast(result.message, result.ok ? 'good' : 'danger');
     if (result.ok) sfx.command('move');
-    ui.updateHud(world, getSelection());
+    ui.updateHud(world, getSelection(), getInspection());
     if (result.ok) sendPlayerCommand({
       kind: 'gate',
       side: localSide,
@@ -1977,14 +1982,14 @@ function frame(now) {
   }
   draw(
     world, Math.min(1, acc / SIM_STEP), getDragRect(),
-    getPlacementPreview(), getResourceHoverTarget(), getMovePreview(), getResourceHoverKind(),
+    getPlacementPreview(), getResourceHoverTarget(), getMovePreview(), getResourceHoverKind(), getInspection(),
   );
   if (shouldSample) {
     const next = performance.now();
     stageTimes.render = next - mark;
     mark = next;
   }
-  ui.updateHud(world, getSelection());
+  ui.updateHud(world, getSelection(), getInspection());
   if (shouldSample) stageTimes.hud = performance.now() - mark;
   recordFrameMetrics(interval, stageTimes);
 
@@ -2007,9 +2012,9 @@ window.__tick = (secs = 1) => {
   }
   draw(
     world, 1, null, getPlacementPreview(), getResourceHoverTarget(), getMovePreview(),
-    getResourceHoverKind(),
+    getResourceHoverKind(), getInspection(),
   );
-  ui.updateHud(world, getSelection());
+  ui.updateHud(world, getSelection(), getInspection());
   if (world.state === 'ended' && !endShown) {
     endShown = true;
     ui.showEnd(world);
@@ -2025,7 +2030,7 @@ window.__view = (x, y, zoom, rotation = camera.rotation) => {
   clampCamera();
   draw(
     world, 1, null, getPlacementPreview(), getResourceHoverTarget(), getMovePreview(),
-    getResourceHoverKind(),
+    getResourceHoverKind(), getInspection(),
   );
   return `cam=(${camera.x | 0},${camera.y | 0}) zoom=${camera.zoom} rotation=${camera.rotation}`;
 };
@@ -2046,9 +2051,9 @@ window.__debugWin = () => {
   step(world, SIM_STEP);
   draw(
     world, 1, null, getPlacementPreview(), getResourceHoverTarget(), getMovePreview(),
-    getResourceHoverKind(),
+    getResourceHoverKind(), getInspection(),
   );
-  ui.updateHud(world, getSelection());
+  ui.updateHud(world, getSelection(), getInspection());
   if (world.state === 'ended' && !endShown) {
     endShown = true;
     ui.showEnd(world);

@@ -6,7 +6,7 @@ import { WORLD } from '../js/config.js';
 import { OPENING_PEACE_SECONDS } from '../js/truce.js';
 import {
   assignVillagersToConstruction, assignVillagersToRepair, beginPlacement, canPlayerSelectEntity,
-  findPlayerSelectableEntityAt, findSelectableUnitsOfType, getMovePreview, getSelection,
+  findPlayerSelectableEntityAt, findSelectableUnitsOfType, getMovePreview, getSelection, getInspection,
   getVillagerAttackTargetAt, getVillagerRepairTargetAt, initInput, isOpenGroundMoveTarget,
   isSecondaryPointerEvent, issuePrimaryUnitCommand, issueVillagerAttack,
   issueVillagerGroundMove, selectEntitiesById, setBuildingRallyAt,
@@ -920,4 +920,69 @@ test('a ground order through the open gate mouth differs from an order onto its 
   assert.ok(!guard.wallOrder);
   gate.gateOpen = false;
   assert.equal(isOpenGroundMoveTarget(world, gate.x, gate.y), false);
+});
+
+test('enemy and allied clicks inspect without issuing orders or joining the control selection', () => {
+  const oldWindow = globalThis.window, oldDocument = globalThis.document;
+  const canvas = new FakeElement('CANVAS'), minimap = new FakeElement();
+  globalThis.window = new FakeElement('WINDOW');
+  globalThis.document = new FakeElement('DOCUMENT');
+  document.getElementById = () => minimap;
+  const previous = {...camera};
+  try {
+    const world = makeWorld();
+    Object.assign(camera, { x:3000, y:1850, zoom:1, rotation:0 });
+    const click = {clientX:120,clientY:100};
+    const {x,y} = screenToWorld(click.clientX,click.clientY);
+    const commands = [];
+    initInput(canvas,minimap,()=>world,{onPlayerCommand: c => commands.push(c)});
+    setControlledSide(0);
+    const own = spawnUnit(world,0,'musk',x-180,y);
+    const primary = () => {
+      canvas.dispatchEvent(mouseEvent('mousedown',0,click));
+      window.dispatchEvent(mouseEvent('mouseup',0,click));
+    };
+    for (const side of [1,2]) {
+      const type = side===1 ? 'musk' : 'wizard_duelist';
+      const soldier = spawnUnit(world,side,type,x,y+17);
+      const next = spawnUnit(world,side,type,x+56,y);
+      const third = spawnUnit(world,side,type,x+112,y);
+      spawnUnit(world,side,type,x+380,y);
+      spawnUnit(world,side,'pike',x+30,y);
+      spawnUnit(world,0,type,x+64,y);
+      selectEntitiesById(world,[own.id]);
+      primary();
+      assert.equal(getInspection().entity,soldier);
+      assert.equal(getInspection().group,false);
+      assert.deepEqual(getSelection(),[]);
+      canvas.dispatchEvent(mouseEvent('dblclick',0,click));
+      assert.deepEqual(getInspection().members,[soldier,next,third]);
+      assert.equal(soldier.selected,false);
+      window.dispatchEvent(keyEvent('h'));
+      canvas.dispatchEvent(mouseEvent('mousedown',2,click));
+      assert.equal(soldier.state,'idle');
+      assert.equal(own.orderTarget,null);
+      next.alive=false;
+      world.time+=1;
+      assert.deepEqual(getInspection().members,[soldier]);
+      soldier.alive=false;
+      assert.equal(getInspection(),null);
+      const barracks = createBuilding(side,'barracks',x,y,true);
+      world.buildings.push(barracks);
+      primary();
+      assert.equal(getInspection().entity,barracks);
+      assert.deepEqual(getSelection(),[]);
+      assert.equal(barracks.selected,false);
+      canvas.dispatchEvent(mouseEvent('mousedown',2,click));
+      assert.ok(Number.isNaN(barracks.rallyX));
+      barracks.alive=false;
+      third.alive=false;
+    }
+    assert.deepEqual(commands,[]);
+  } finally {
+    setControlledSide(0);
+    Object.assign(camera,previous);
+    globalThis.window=oldWindow;
+    globalThis.document=oldDocument;
+  }
 });

@@ -12,7 +12,7 @@ import {
   MARKET_TRADE_INPUT, MARKET_TRADE_OUTPUT,
 } from './economy.js';
 import { formatPeaceTime, isPeaceTime } from './truce.js';
-import { isPlayerTeam, playerTeam } from './teams.js';
+import { areAlliedSides, isPlayerTeam, playerTeam } from './teams.js';
 import { getVillagerStatus } from './villager-status.js';
 
 import { passengers, TRAIN_SEATS, villageTrain } from './train-passengers.js';
@@ -401,9 +401,11 @@ function formatHourly(value) {
 }
 
 let hudTime = 0;
-export function updateHud(world, selection) {
+export function updateHud(world, selection, inspection = null) {
   const now = performance.now();
-  if (now - hudTime < 200) return;
+  const inspectKey = inspection ? 'inspect/' + inspection.entity.id + '/' + inspection.group + '/' : null;
+  const changed = inspectKey ? !lastSelectionKey.startsWith(inspectKey) : lastSelectionKey.startsWith('inspect/');
+  if (!changed && now - hudTime < 200) return;
   hudTime = now;
   const player = world.sides[localSide] || world.sides[0];
   const villagerStatus = getVillagerStatus(world, localSide);
@@ -443,6 +445,17 @@ export function updateHud(world, selection) {
     if (event.side === localSide) toast(event.text, event.tone);
   }
 
+  if (inspection) {
+    const { entity, members } = inspection;
+    const key = inspectKey + [members.length,Math.ceil(entity.hp),
+      Math.floor((entity.progress || 0)*100)].join('/');
+    if (lastSelectionKey !== key) {
+      renderInspection(world, inspection);
+      lastSelectionKey = key;
+    }
+    updateObjective(world);
+    return;
+  }
   const hasLiveEconomy = selection.length === 0 || selection.some(entity => entity.type === 'villager'
     || (entity.entityKind === 'building'
       && (entity.resourceType || BUILDING_TYPES[entity.type].boost || BUILDING_TYPES[entity.type].market)));
@@ -496,6 +509,28 @@ function refreshEconomyCards(grid, panel, economy, showActual) {
   lastEconomyCards = signature;
   grid.replaceChildren();
   return true;
+}
+
+function renderInspection(world, { entity, group, members }) {
+  const building = entity.entityKind === 'building';
+  const def = building ? BUILDING_TYPES[entity.type] : UNIT_TYPES[entity.unitType || entity.type];
+  const nation = NATIONS[world.sides[entity.side].nation];
+  const relation = areAlliedSides(world,localSide,entity.side) ? 'Ally' : 'Enemy';
+  const status = building && !entity.complete ? ' · ' + Math.floor(entity.progress*100) + '% built' : '';
+  const health = Math.ceil(entity.hp) + ' / ' + entity.maxHp + (building ? ' integrity' : ' HP');
+  lastEconomyCards = null;
+  $('formation-buttons').classList.add('hidden');
+  $('command-grid').replaceChildren();
+  setText($('sel-title'), group ? members.length + ' × ' + (def.short || def.label) : def.short || def.label);
+  setText($('sel-info'), relation + ' · ' + nation.name + status);
+  setText($('sel-detail'), group ? 'In this group · ' + health + ' for inspected unit' : health);
+  setText($('command-context'), 'Inspection only');
+  const note = document.createElement('div');
+  note.className = 'inspection-note';
+  note.textContent = building ? def.description : group
+    ? 'Count includes nearby troops of the same type and side. Click open ground to close.'
+    : 'Double-click this unit to count its type in the group. Click open ground to close.';
+  $('command-grid').appendChild(note);
 }
 
 function renderSelection(world, selection) {
@@ -692,11 +727,11 @@ function renderSelection(world, selection) {
     const carrying = villagers.filter(worker => (Number(worker.job?.carriedAmount) || 0) > 0).length;
     setText(info, `${working} working · ${villagers.length - working} ready for orders${carrying ? ` · ${carrying} carrying` : ''}${women ? ` · ${women} cannon-trained` : ''}`);
     const attackInstruction = women
-      ? 'hover an enemy and click to wheel out their cannon'
-      : 'hover an enemy and click to draw muskets';
+      ? 'right-click an enemy to wheel out their cannon'
+      : 'right-click an enemy to draw muskets';
     setText(detail, gatherers
       ? `${gatherers} working · ${formatHourly(projected)} assigned · ${attackInstruction}`
-      : `Click open ground to move; hover and click work targets or enemies to gather, build, or ${women ? 'wheel out cannon' : 'draw muskets'}.`);
+      : `Click ground to move or a worksite to gather or build · ${attackInstruction}`);
     setText(context, gatherers ? 'Selected output and construction' : 'Construct a building');
     const nation = world.sides[localSide]?.nation;
     const field = getFieldAttachmentStatus(world, localSide);
@@ -725,8 +760,8 @@ function renderSelection(world, selection) {
   title.textContent = `${units.length.toLocaleString()} Soldiers`;
   info.textContent = Object.entries(byType).map(([type, count]) => `${count} ${UNIT_TYPES[type].label}`).join(' · ');
   detail.textContent = wallDefenders
-    ? `${wallDefenders} defending the wall · click ground to descend or an enemy to focus fire.`
-    : 'Click ground to march or click a wall walk with a completed staircase to send units up.';
+    ? `${wallDefenders} defending the wall · click ground to descend or right-click an enemy to focus fire.`
+    : 'Click to march or inspect. Right-click an enemy to attack.';
   const waiting = units.filter(unit => unit.wallOrder?.ticket).length;
   if (waiting) detail.textContent = `${waiting} waiting at the stairs · ${wallDefenders} on the wall walk`;
   context.textContent = 'Formation and movement';
@@ -737,7 +772,9 @@ function rallyDescription(world, building) {
   if (!Number.isFinite(building.rallyX) || !Number.isFinite(building.rallyY)) {
     return building.type === 'town_center'
       ? 'Click a resource, workplace, or construction to rally new villagers · two-finger or Control-click ground for a waypoint.'
-      : 'Recruits form up nearby. Click ground to choose their rally point.';
+      : world.sides[building.side].nation === 'ottoman'
+        ? 'Recruits assemble outside the village. Click ground to set a custom rally point.'
+        : 'Recruits form up nearby. Click ground to choose their rally point.';
   }
   const target = getRallyTarget(world, building);
   if (!target) return 'Rally: ground waypoint';
@@ -923,7 +960,7 @@ export function setResourceHover(world, hover) {
     const output = document.createElement('span');
     output.textContent = `${hover.workers.length} villager${hover.workers.length === 1 ? '' : 's'} · ${villager.dmg} damage · ${villager.range} range · ${Math.round(villager.acc * 100)}% accuracy`;
     const instruction = document.createElement('small');
-    instruction.textContent = 'Click to draw muskets and fire · slower and weaker than trained musketeers.';
+    instruction.textContent = 'Click to inspect. Right-click or Control-click to attack.';
     tooltip.replaceChildren(title, output, instruction);
     tooltip.style.left = `${Math.max(12, Math.min(window.innerWidth - 294, hover.screenX + 18))}px`;
     tooltip.style.top = `${Math.max(90, Math.min(window.innerHeight - 235, hover.screenY + 18))}px`;

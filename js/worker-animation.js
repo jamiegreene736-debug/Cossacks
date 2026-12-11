@@ -1,4 +1,4 @@
-import { CHARACTER_WALK_FRAME_COUNT, getCharacterWalkFrame } from './character-animation.js';
+import { CHARACTER_WALK_FRAME_COUNT, getCharacterWalkFrame, isHandlingGoods } from './character-animation.js';
 
 export const WORKER_WALK_FRAME_COUNT = CHARACTER_WALK_FRAME_COUNT;
 
@@ -59,6 +59,7 @@ export function getWorkerFrame(worker, combatReady = false) {
     return COMBAT_FRAMES.ready;
   }
   if (combatReady) return COMBAT_FRAMES.ready;
+  if (isHandlingGoods(worker)) return 0;
   if (worker.state === 'work') {
     const action = WORK_FRAMES[worker.workAction]
       ? worker.workAction
@@ -83,6 +84,7 @@ export function getWomanVillagerFrame(worker, combatReady = false) {
     return WOMAN_WORKER_FRAMES.aim;
   }
   if (combatReady) return WOMAN_WORKER_FRAMES.aim;
+  if (isHandlingGoods(worker)) return 0;
   if (worker.state === 'work') {
     return ((worker.animT * 2) | 0) & 1
       ? WOMAN_WORKER_FRAMES.work : WOMAN_WORKER_FRAMES.idle;
