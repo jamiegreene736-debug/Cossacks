@@ -1,4 +1,4 @@
-import { CHARACTER_WALK_FRAME_COUNT, getCharacterWalkFrame } from './character-animation.js';
+import { CHARACTER_WALK_FRAME_COUNT, getCharacterWalkFrame, isHandlingGoods } from './character-animation.js';
 
 export const WORKER_WALK_FRAME_COUNT = CHARACTER_WALK_FRAME_COUNT;
 
@@ -49,14 +49,6 @@ export function resolveWorkerAction(job, target) {
   if (job?.kind !== 'gather' || !target) return null;
   if (target.entityKind === 'building' && target.type === 'farm') return 'farm';
   return RESOURCE_ACTIONS[target.resourceType] || null;
-}
-
-// An employed worker is tending a finished shop. Only use striking poses
-// while actually working on a foundation, a repair or a resource deposit.
-export function isHandlingGoods(worker) {
-  return worker.nation === 'ottoman' && worker.state === 'work'
-    && (!worker.workAction || worker.job?.kind === 'workplace'
-      || worker.job?.phase === 'deliver' || worker.workAction === 'forage' || worker.workAction === 'farm');
 }
 
 export function getWorkerFrame(worker, combatReady = false) {

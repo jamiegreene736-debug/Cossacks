@@ -1021,6 +1021,13 @@ test('Ottoman builders walk past a completed camp to harvest and deliver to the 
       world.navigationVersion++;
       step(world,1/30);
       assert.equal(worker.job.dropoffId,town.id);
+    } else {
+      // No operational receiver. Keep the load until one becomes available.
+      town.complete = mill.complete = false;
+      step(world,1/30);
+      assert.equal(worker.job.carriedAmount, VILLAGER_CARRY_CAPACITY);
+      assert.equal(worker.state, 'idle');
+      town.complete = true;
     }
     for(let i=0;i<600 && world.sides[0].resources.wood===before;i++) step(world,1/30);
     assert.equal(world.sides[0].resources.wood,before+VILLAGER_CARRY_CAPACITY);

@@ -8,7 +8,7 @@ export function inspectionGroup(world, target) {
   const cells = new Map();
   const kind = target.unitType || target.type;
   for (const unit of world.units) {
-    if (!unit.alive || unit === target || unit.side !== target.side
+    if (!unit.alive || unit.trainRide?.aboard || unit === target || unit.side !== target.side
         || (unit.unitType || unit.type) !== kind) continue;
     const key = Math.floor(unit.x/GAP) + ',' + Math.floor(unit.y/GAP);
     if (!cells.has(key)) cells.set(key, new Set());

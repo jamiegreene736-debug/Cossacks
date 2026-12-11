@@ -1572,9 +1572,9 @@ function findResourceDropoff(world, worker, source, resourceType, haul = ottoman
     // A nearer mill behind a sealed curtain cannot accept a load. Validate
     // the approach, and consider the next closest receiver if it is blocked.
     const receivers = world.buildings.filter(b => isResourceDropoff(b, worker, resourceType, true))
-      .map(b => ({ b, point: nearestPoint(world,b,worker) }))
-      .sort((a,b) => a.point.distance-b.point.distance || a.b.id-b.b.id);
-    return receivers.find(({point}) => canReachJob(world,worker,point))?.b || null;
+      .map(b => ({ b, point: nearestPoint(world, b, worker) }))
+      .sort((a, b) => a.point.distance - b.point.distance || a.b.id - b.b.id);
+    return receivers.find(({ point }) => canReachJob(world, worker, point))?.b || null;
   }
   if (source?.type === 'farm') {
     const mill = completedMillForField(world, source);
@@ -1607,10 +1607,11 @@ function carriedAmount(worker) {
 
 function startResourceDelivery(world, worker, source, resourceType) {
   const dropoff = findResourceDropoff(world, worker, source, resourceType);
-  if (!dropoff) return false;
+  // Keep a collected load while a replacement mill is being built.
+  if (!dropoff && !ottomanHaul(world, worker)) return false;
   worker.job.phase = 'deliver';
   worker.job.resourceType = resourceType;
-  worker.job.dropoffId = dropoff.id;
+  worker.job.dropoffId = dropoff?.id ?? null;
   worker.workAction = null;
   worker.state = 'move';
   clearVillagerPath(worker);
@@ -2026,7 +2027,8 @@ function updateWorkers(world, dt) {
       target.hp = Math.max(target.hp, target.maxHp * target.progress);
       if (target.progress >= 1) {
         completeBuilding(world, target);
-        if ((worker.nation === 'starwars' || worker.nation === 'ottoman') && !advanceBuildQueue(world, worker, target)) {
+        if ((worker.nation === 'starwars' || (worker.nation === 'ottoman' && !target.queuedWall))
+            && !advanceBuildQueue(world, worker, target)) {
           seekResourceWork(world, worker);
         }
       }

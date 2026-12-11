@@ -731,7 +731,7 @@ function renderSelection(world, selection) {
       : 'right-click an enemy to draw muskets';
     setText(detail, gatherers
       ? `${gatherers} working · ${formatHourly(projected)} assigned · ${attackInstruction}`
-      : `Click open ground to move; hover and click work targets or enemies to gather, build, or ${women ? 'wheel out cannon' : 'draw muskets'}.`);
+      : `Click ground to move or a worksite to gather or build · ${attackInstruction}`);
     setText(context, gatherers ? 'Selected output and construction' : 'Construct a building');
     const nation = world.sides[localSide]?.nation;
     const field = getFieldAttachmentStatus(world, localSide);

@@ -390,7 +390,7 @@ export function inspectionTargetAt(world,x,y) {
     // Pick the visible torso as well as the small ground collision circle.
     let best = Infinity;
     for (const unit of world.units) {
-      if (!unit.alive || isBroomWitch(unit)) continue;
+      if (!unit.alive || unit.trainRide?.aboard || isBroomWitch(unit)) continue;
       const dx = x-unit.x, dy = y-unit.y;
       const across = dx*cos-dy*sin, down = dx*sin+dy*cos+unitElevation(unit);
       const distance = (across/(unit.radius+7))**2 + ((down+16)/25)**2;

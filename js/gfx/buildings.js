@@ -9249,42 +9249,37 @@ function bdBarColour(table, frac) {
   return table[i < 0 ? 0 : i > BD_BAR_STEPS ? BD_BAR_STEPS : i];
 }
 
+// Sample the same cached sprite and transform used to paint the facade.
+// Avoid selecting a tower through the transparent corners or cast shadow.
+export function paintedBuildingHit(b, nation, across, down, rotation) {
+  if (Math.abs(across) > 650 || Math.abs(down) > 700 || !b.complete) return false;
+  const def = BUILDING_TYPES[b.type];
+  const variant = bdVisualVariant(b, nation);
+  const art = getBuildingProductionArtSpec(nation, b.type, variant);
+  if (!art || !getProductionArt(art.key)) return false;
+  const presentation = getBuildingPresentation(b.type, def, nation);
+  const hp = b.hp / Math.max(1, b.maxHp);
+  const sprite = bdBuildingSprite(b.type, def, b.side, nation, NATIONS[nation].roof,
+    variant, hp < .30 ? 2 : hp < .66 ? 1 : 0, 0);
+  if (!sprite) return false;
+  const g = sprite.c.getContext('2d');
+  g.save();
+  g.resetTransform();
+  bdApplyBuildingArtTransform(g, b, nation, presentation, rotation);
+  const inverse = g.getTransform().inverse();
+  g.restore();
+  const x = inverse.a * across + inverse.c * down + inverse.e;
+  const y = inverse.b * across + inverse.d * down + inverse.f;
+  if (x < sprite.x || x >= sprite.x + sprite.w || y < sprite.y || y >= sprite.y + sprite.h) return false;
+  return g.getImageData(
+    Math.floor((x - sprite.x) * sprite.c.width / sprite.w),
+    Math.floor((y - sprite.y) * sprite.c.height / sprite.h), 1, 1).data[3] > 148;
+}
+
 /**
  * The per-building entry point. One blit for the piece, plus selection and
  * health, both in the reserved UI hue family.
  */
-// Pointer hits above ground use the actual cached paint, including tall
-// towers. Reject the transparent corners and the translucent cast shadow.
-export function paintedBuildingHit(b, nation, across, down, rotation) {
-  if (Math.abs(across)>650 || Math.abs(down)>700 || !b.complete) return false;
-  const def = BUILDING_TYPES[b.type];
-  const variant = bdVisualVariant(b,nation);
-  const art = getBuildingProductionArtSpec(nation,b.type,variant);
-  if (!art || !getProductionArt(art.key)) return false;
-  const presentation = getBuildingPresentation(b.type,def,nation);
-  const scale = presentation.visualScale;
-  const hp = b.hp / Math.max(1,b.maxHp);
-  const sprite = bdBuildingSprite(b.type,def,b.side,nation,NATIONS[nation].roof,
-    variant,hp<.30 ? 2 : hp<.66 ? 1 : 0,0);
-  if (!sprite) return false;
-  let x = across, y = down;
-  if (presentation.groundRadius || nation === 'ottoman' || (nation === 'hogwarts' && BD_HOGWARTS_GROUND[b.type])) {
-    x *= nation === 'hogwarts' ? getHogwartsBuildingFacing(b.type,b.rotation,rotation)
-      : Math.cos((b.rotation || 0)+rotation)<-.001 ? -1 : 1;
-    x /= scale;
-    y /= scale;
-  } else {
-    const cos = Math.cos(b.rotation || 0), sin = Math.sin(b.rotation || 0);
-    x = (across*cos + down*sin)/scale;
-    const pivot = bdVisualGroundY(b);
-    y = pivot + (down*cos - across*sin - pivot)/scale;
-  }
-  if (x < sprite.x || x >= sprite.x+sprite.w || y < sprite.y || y >= sprite.y+sprite.h) return false;
-  return sprite.c.getContext('2d').getImageData(
-    Math.floor((x-sprite.x)*sprite.c.width/sprite.w),
-    Math.floor((y-sprite.y)*sprite.c.height/sprite.h),1,1).data[3] > 148;
-}
-
 function drawBuilding(building, world, fieldMill = null, outlines = null, marked = false) {
   ctx.save();
   ctx.translate(building.x, building.y);
