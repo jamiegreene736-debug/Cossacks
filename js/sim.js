@@ -402,7 +402,7 @@ function kill(world, entity, attacker = null) {
       orientation: entity.orientation, visualVariant: entity.visualVariant,
       hp: 1, maxHp: entity.maxHp, complete: true, queue: [],
       fireSeed: entity.fireSeed || ((entity.id * 2654435761) >>> 0),
-      age: 0, duration: 1.45,
+      progress: entity.progress, age: 0, duration: 1.45,
     });
     world.events.push({
       side: entity.side,

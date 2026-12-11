@@ -1553,6 +1553,7 @@ function findResourceDropoff(world, worker, source, resourceType) {
   let nearestDistance = Infinity;
   for (const building of world.buildings) {
     if (!isResourceDropoff(building, worker.side, resourceType)) continue;
+    if (world.sides[worker.side].nation === 'starwars' && building.type === 'lumber_camp') continue;
     const distance = Math.max(0, Math.hypot(worker.x - building.x, worker.y - building.y)
       - building.radius);
     if (distance >= nearestDistance) continue;
@@ -1783,7 +1784,8 @@ function advanceBuildQueue(world, worker, origin = null) {
   return false;
 }
 
-function seekResourceWork(world, worker) {
+export function seekResourceWork(world, worker, requested = null) {
+  const frontier = world.sides[worker.side].nation === 'starwars';
   // Mills supply food through their attached fields. Mines and lumber camps
   // also offer renewable work directly, including a workplace just completed.
   const candidates = [];
@@ -1791,10 +1793,15 @@ function seekResourceWork(world, worker) {
     const workplace = target.side === worker.side && target.alive && target.complete
       && BUILDING_TYPES[target.type]?.workResources?.length;
     if (!workplace && !validGatherSource(world, worker, target)) continue;
+    if (requested && !(workplace ? BUILDING_TYPES[target.type].workResources.includes(requested)
+      : target.resourceType === requested)) continue;
     const distance = Math.max(0, Math.hypot(target.x - worker.x, target.y - worker.y) - target.radius);
     candidates.push({ target, distance, workplace });
   }
-  candidates.sort((a, b) => a.distance - b.distance || a.target.id - b.target.id);
+  // Frontier workers collect real loads first. Renewable employment keeps
+  // a settlement productive when all matching deposits are exhausted.
+  candidates.sort((a, b) => (frontier && Boolean(a.workplace) !== Boolean(b.workplace)
+    ? (a.workplace ? 1 : -1) : a.distance - b.distance || a.target.id - b.target.id));
   for (const { target, workplace } of candidates) {
     if (!workplace && !findResourceDropoff(world, worker, target, target.resourceType)) continue;
     const point = target.type === 'farm' ? getFieldWorkPoint(target, worker.id)
@@ -1805,10 +1812,14 @@ function seekResourceWork(world, worker) {
       if (!end || Math.hypot(end.x - point.x, end.y - point.y) > (point.arrivalDistance || 5)) continue;
     }
     if (assignGatherers(world, [worker], target)) {
+      if (requested && workplace) worker.job.resourceType = requested;
       worker.job.autoGather = true;
-      return;
+      worker.state = 'move';
+      worker.workAction = null;
+      return true;
     }
   }
+  if (requested) return false;
   worker.job = { kind: 'seek_work', retryAt: world.time + 5 + worker.id % 3 };
   worker.orderX = NaN;
   worker.orderY = NaN;
@@ -1947,6 +1958,9 @@ function updateWorkers(world, dt) {
     worker.orderY = NaN;
     worker.state = 'work';
     worker.workAction = resolveWorkerAction(worker.job, target);
+    if (worker.nation === 'starwars') {
+      worker.workAngle = target.type === 'farm' ? null : Math.atan2(target.y - worker.y, target.x - worker.x);
+    }
     if (target.type === 'farm' && worker.job.kind === 'gather') {
       worker.facing = worker.id % 2 ? 1 : -1;
     } else if (Math.abs(target.x - worker.x) > 0.5) {
@@ -1959,7 +1973,12 @@ function updateWorkers(world, dt) {
       const def = BUILDING_TYPES[target.type];
       target.progress = Math.min(1, target.progress + dt / Math.max(1, def.buildTime));
       target.hp = Math.max(target.hp, target.maxHp * target.progress);
-      if (target.progress >= 1) completeBuilding(world, target);
+      if (target.progress >= 1) {
+        completeBuilding(world, target);
+        if (worker.nation === 'starwars' && !advanceBuildQueue(world, worker, target)) {
+          seekResourceWork(world, worker);
+        }
+      }
       continue;
     }
 

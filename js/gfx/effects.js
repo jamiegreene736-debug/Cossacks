@@ -1,9 +1,10 @@
+import { frontierProfile, facadeFacing, collapseDrop, frontierExtent, assembly } from './frontier.js';
 // Powder smoke, muzzle flash, projectiles, blood, dust.
 import { WORLD, BUILDING_TYPES } from '../config.js';
 import { witchScreenFacing, WITCH_WAND_REACH } from '../witch-flight.js';
 import { fortificationAxis, isWallSegmentType, WALL_WALK_ELEVATION } from '../fortifications.js';
 import { rotatedViewHalfExtents } from '../camera.js';
-import { bdFortViewAngle, getBuildingPresentation, getHogwartsBuildingFacing, getHogwartsFireColumns } from './buildings.js';
+import { bdFortViewAngle, getBuildingPresentation, getHogwartsBuildingFacing, getFacadeFireColumns } from './buildings.js';
 let camera = { x: 0, y: 0, zoom: 1 };
 let cw = 0, ch = 0;
 function setEffectsCamera(c) { camera = c; }
@@ -1775,6 +1776,25 @@ function drawWallSiege(ctx, world, fire, wall, intensity) {
   ctx.restore();
 }
 
+function gFrontierSmoke(g, time, phase, x, y, size, intensity) {
+  g.save();
+  for (let i = 0; i < 4; i++) {
+    const t = (time * 0.78 + phase + i / 4) % 1;
+    const r = size * (0.12 + t * 0.39);
+    const dx = x + size * t * (0.31 * t + Math.sin(phase + t * 6) * 0.09);
+    const dy = y - size * (0.29 + t * 1.28);
+    const smoke = g.createRadialGradient(dx, dy, 0, dx, dy, r);
+    smoke.addColorStop(0, 'rgba(32,29,30,0.75)');
+    smoke.addColorStop(1, 'rgba(60,49,44,0)');
+    g.globalAlpha = intensity * (1 - t * t);
+    g.fillStyle = smoke;
+    g.fillRect(dx - r, dy - r, 2*r, 2*r);
+    g.fillStyle = '#ff9b3f';
+    g.fillRect(dx + Math.sin(phase + time * 6) * r, dy, 1.7, 2.7);
+  }
+  g.restore();
+}
+
 function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
   if (isWallSegmentType(building.type)) {
     drawWallSiege(ctx, world, fxTex.wallFire, building, intensity);
@@ -1785,25 +1805,41 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
   const seed = building.fireSeed || ((building.id || 1) * 2654435761) >>> 0;
   const visualScale = BUILDING_TYPES[building.type]?.visualScale || 1;
   const nation = building.nation || world.sides?.[building.side]?.nation;
-  const columns = nation === 'hogwarts' && getHogwartsFireColumns(building);
+  const model = frontierProfile(building);
+  const columns = getFacadeFireColumns(building, nation);
   const scale = columns ? getBuildingPresentation(building.type, undefined, nation).visualScale : visualScale;
-  const facing = columns ? getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation) : 1;
+  const facing = model ? facadeFacing(building.rotation, camera.rotation)
+    : columns ? getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation) : 1;
   const fall = building.duration > 0 ? Math.max(0, (building.age / building.duration - 0.12) / 0.88) : 0;
   ctx.save();
   ctx.translate(building.x, building.y);
   ctx.rotate(-(camera.rotation || 0));
   for (let index = 0; index < count; index++) {
-    const horizontal = fireAnchor(seed, index * 3) - 0.5;
+    const horizontal = model ? ((index * 0.618 + 0.5) % 1) - 0.5 : fireAnchor(seed, index * 3) - 0.5;
     const height = 0.22 + fireAnchor(seed, index * 3 + 1) * 0.92;
     const phase = fireAnchor(seed, index * 3 + 2) * FIRE_FRAMES;
     const frame = Math.floor(world.time * (8.2 + index * 0.37) + phase) % FIRE_FRAMES;
-    const size = (21 + level * 6) * (0.78 + fireAnchor(seed ^ 0xa5a5a5a5, index) * 0.42);
-    const column = columns && columns[Math.floor((0.5 + horizontal * 0.56) * columns.length)];
+    const size = (model ? Math.min(2.1, 1 + model.width / 410) : 1) * (21 + level * 6) * (0.78 + fireAnchor(seed ^ 0xa5a5a5a5, index) * 0.42);
+    const fraction = 0.5 + horizontal * (model ? 0.82 : 0.56);
+    const column = columns && columns[Math.floor(fraction * columns.length)];
+    if (model && columns && !column) continue;
     const x = column ? column.x * scale * facing : horizontal * building.w * 0.62 * scale;
     const elevation = column
       ? (column.foot + (column.roof - column.foot) * (0.25 + height * 0.53)) * scale
       : -building.h * height * scale;
-    const y = elevation * (1 - fall * 0.82) + building.h * fall * scale * 0.32;
+    let y = elevation * (1 - fall * 0.82) + building.h * fall * scale * 0.32;
+    if (model && building.duration) {
+      const height = model.width * model.h / model.w;
+      const floor = height * (1 - model.base);
+      const built = assembly(building.progress ?? 1);
+      if (!built) continue;
+      const drop = collapseDrop(building.age / building.duration, Math.floor(fraction * 7));
+      y = Math.min(floor * 0.66, Math.max(floor - height * built, elevation) + height * drop * 0.96);
+    }
+    if (model) {
+      gFrontierSmoke(ctx, world.time, phase, x, y, size, intensity);
+      if (building.duration) ctx.globalAlpha = Math.min(1, 4 * (1 - building.age / building.duration));
+    }
     ctx.drawImage(fire.tex, frame * fire.cell, level * fire.cell, fire.cell, fire.cell,
       x - size * 0.5, y - size * 0.78, size, size);
   }
@@ -1814,7 +1850,10 @@ function drawBuildingFires(ctx, world) {
   if (!fxTex?.fire) return;
   const fire = fxTex.fire;
   const extent = rotatedViewHalfExtents(camera, cw, ch);
-  const visible = b => Math.abs(b.x - camera.x) <= extent.x + b.w + 160
+  const visible = b => frontierProfile(b)
+    ? Math.abs(b.x - camera.x) <= extent.x + frontierExtent(b)
+      && Math.abs(b.y - camera.y) <= extent.y + frontierExtent(b)
+    : Math.abs(b.x - camera.x) <= extent.x + b.w + 160
     && Math.abs(b.y - camera.y) <= extent.y + b.h + 160;
   for (const building of world.buildings) {
     if (!building.alive || !building.complete || !building.ignited || !visible(building)) continue;

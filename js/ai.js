@@ -8,7 +8,7 @@ import {
   applyAttackOrder, applyHomeGuardFormation, homeGuardRallyPoint,
 } from './formations.js';
 import {
-  assignBuilders, assignGatherers, buildingsOf, findNearestResource, getTownCenter,
+  assignBuilders, assignGatherers, seekResourceWork, buildingsOf, findNearestResource, getTownCenter,
   getMillFieldSlots, hasResources, placeBuilding, queueUnit, setRallyPoint, unitsOf,
 } from './economy.js';
 import { isPeaceTime } from './truce.js';
@@ -94,7 +94,10 @@ export class Commander {
     const sources = new Map([...world.resources, ...world.buildings].map(b => [b.id, b]));
     const resourceOf = u => u.job?.kind === 'workplace' ? u.job.resourceType
       : u.job?.kind === 'gather' ? sources.get(u.job.targetId)?.resourceType : null;
+    const frontier = side.nation === 'starwars';
+    const carrying = worker => frontier && worker.job?.carriedAmount > 0;
     const work = (worker, resource) => {
+      if (frontier) return seekResourceWork(world, worker, resource);
       const workplace = buildingsOf(world, this.side, null, true)
         .find(b => BUILDING_TYPES[b.type].workResources?.includes(resource));
       const field = resource === 'food' && buildingsOf(world, this.side, 'farm', true)
@@ -110,7 +113,7 @@ export class Commander {
       if (side.resources[resource] >= 180) continue;
       const count = Math.ceil(villagers.length * share);
       const assigned = villagers.filter(u => resourceOf(u) === resource);
-      const available = villagers.filter(u => !essential.has(u) && !assigned.includes(u)
+      const available = villagers.filter(u => !essential.has(u) && !assigned.includes(u) && !carrying(u)
         && (!u.job || (resourceOf(u) && u.job.phase !== 'deliver')));
       for (const worker of available.slice(0, Math.max(0, count - assigned.length))) {
         if (work(worker, resource)) assigned.push(worker);
@@ -119,7 +122,7 @@ export class Commander {
         if (essential.size < villagers.length - 1) essential.add(worker);
       }
     }
-    const crew = villagers.filter(worker => !essential.has(worker));
+    const crew = villagers.filter(worker => !essential.has(worker) && !carrying(worker));
     const railCrew = crew.slice(-RAILWAY_AI_CONFIG.stationCrew);
     if (railCrew.length) manageRailwayVillagers(this, railCrew);
 
@@ -128,8 +131,10 @@ export class Commander {
       // A builder's automatic assignment keeps them earning between decisions.
       // The commander can rebalance that worker after they hand in their load.
       if (!worker.job || worker.job.kind === 'seek_work'
-        || (worker.job.autoGather && !essential.has(worker) && !(worker.job.carriedAmount > 0))) {
-        work(worker, priorities[this.resourceCursor++ % priorities.length]);
+        || (!frontier && worker.job.autoGather && !essential.has(worker) && !(worker.job.carriedAmount > 0))) {
+        if (!work(worker, priorities[this.resourceCursor++ % priorities.length]) && frontier) {
+          seekResourceWork(world, worker);
+        }
       }
     }
 

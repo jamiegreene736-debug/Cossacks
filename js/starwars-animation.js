@@ -29,7 +29,17 @@ export function getStarWarsFrame(unit, time, combatReady = false) {
     return unit.performanceWindup <= 0.16 ? 10 : 9;
   }
   if (unit.type === 'villager') {
-    if (unit.state === 'work') return 14 + Math.floor((unit.animT || 0) * 6) % 4;
+    // A pause at a door, a shift at a depleted mine, or a hand-in
+    // must never borrow the overhead tool swing from construction.
+    if (unit.job?.phase === 'deliver') return unit.job.carriedAmount > 0 ? 18 : 0;
+    if (unit.state === 'work') {
+      if (unit.job?.kind === 'workplace') return 0;
+      if (unit.workAction === 'farm' || unit.workAction === 'forage') {
+        return [0, 17, 16, 17][Math.floor(unit.animT * 3) % 4];
+      }
+      const rate = unit.workAction === 'build' ? 4 : 5;
+      return 14 + Math.floor((unit.animT || 0) * rate) % 4;
+    }
     if (combatReady) return 9;
   }
   return 0;
