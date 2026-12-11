@@ -1,11 +1,11 @@
-import { frontierProfile, facadeFacing, collapseDrop, frontierExtent, assembly } from './frontier.js';
+import { frontierProfile, collapseDrop, frontierExtent, assembly } from './frontier.js';
 // Powder smoke, muzzle flash, projectiles, blood, dust.
 import { WORLD, BUILDING_TYPES } from '../config.js';
 import { witchScreenFacing, WITCH_WAND_REACH } from '../witch-flight.js';
 import { fortificationAxis, isWallSegmentType, WALL_WALK_ELEVATION } from '../fortifications.js';
 import { rotatedViewHalfExtents } from '../camera.js';
 import { ottomanFacing, ottomanFall, ottomanBuildLine } from './ottoman-village.js';
-import { getOttomanFrame, bdFortViewAngle, englishCastleMuzzle, getBuildingPresentation, getHogwartsBuildingFacing, getFacadeFireColumns } from './buildings.js';
+import { facadeFacing, getOttomanFrame, bdFortViewAngle, englishCastleMuzzle, getBuildingPresentation, getHogwartsBuildingFacing, getFacadeFireColumns } from './buildings.js';
 let camera = { x: 0, y: 0, zoom: 1 };
 let cw = 0, ch = 0;
 function setEffectsCamera(c) { camera = c; }
@@ -1844,7 +1844,7 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
   const visualScale = BUILDING_TYPES[building.type]?.visualScale || 1;
   const nation = building.nation || world.sides?.[building.side]?.nation;
   const frame = nation === 'ottoman' && getOttomanFrame(building);
-  if (frame?.sites.length) {
+  if (frame?.sites?.length) {
     drawOttomanFire(ctx, world, building, frame, intensity, seed, level, visualScale);
     return;
   }

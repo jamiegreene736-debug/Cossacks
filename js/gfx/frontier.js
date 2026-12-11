@@ -23,9 +23,6 @@ export function frontierExtent(building) {
     : building.type === 'castle' ? 300 : 190;
 }
 
-export function facadeFacing(rotation, view) {
-  return Math.cos((rotation || 0) + (view || 0)) < -0.001 ? -1 : 1;
-}
 
 const clamp = x => Math.min(1, Math.max(0, x));
 export const assembly = progress => clamp((progress - 0.035) / 0.92);

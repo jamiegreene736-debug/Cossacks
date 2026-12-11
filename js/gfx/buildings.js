@@ -1,4 +1,4 @@
-import { FRONTIER, assembly, drawAssembly, drawCollapse, facadeFacing } from './frontier.js';
+import { FRONTIER, assembly, drawAssembly, drawCollapse } from './frontier.js';
 // Settlement art: buildings, foundations, farms and resource nodes as
 // painted terrain pieces on the same board the troops stand on.
 // Building stamps are baked once per (type|side|nation|variant) and then
@@ -6651,7 +6651,7 @@ export function getFacadeFireColumns(building, nation) {
   return sprite?.groundShadow?.columns;
 }
 
-function facadeFacing(rotation, cameraRotation) {
+export function facadeFacing(rotation, cameraRotation) {
   return Math.cos((rotation || 0) + (cameraRotation || 0)) < -0.001 ? -1 : 1;
 }
 
@@ -9270,7 +9270,7 @@ function drawBuilding(building, world, fieldMill = null, outlines = null, marked
       : building.type === 'wall_stairs' ? -68
       : -building.h * 0.82 - 10;
     const y = ground && nation === 'ottoman'
-      ? ground.top - 11 + (building.complete || nation === 'starwars' ? 0 : Math.max(0,
+      ? ground.top - 11 + (building.complete ? 0 : Math.max(0,
         (ground.depth * .5 - ground.top) * (ottomanBuildLine(building.progress) - .22) - 20))
       : ground
       ? (building.complete || nation === 'starwars' ? ground.top : bdConstructionSheetTop(building, nation,
