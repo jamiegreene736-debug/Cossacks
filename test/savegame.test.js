@@ -91,8 +91,8 @@ test('a campaign round trip preserves economy, AI, camera and entity references'
   assert.deepEqual(restored.commander.planCursor, { house: 4 });
   assert.equal(restored.commander.resourceCursor, 11);
   assert.equal(restored.world.mode, 'allied');
-  assert.deepEqual(restored.world.sides.map(side => side.team), [0, 1, 0, 1, 0]);
-  assert.deepEqual(restored.commanders.map(savedCommander => savedCommander.side), [1, 2, 3, 4]);
+  assert.deepEqual(restored.world.sides.map(side => side.team), [0, 1, 0, 1, 0, 1]);
+  assert.deepEqual(restored.commanders.map(savedCommander => savedCommander.side), [1, 2, 3, 4, 5]);
   assert.deepEqual(restoredMillWorker.job, {
     kind: 'gather', targetId: field.id, phase: 'deliver', resourceType: 'food',
     dropoffId: mill.id, carriedAmount: 10,

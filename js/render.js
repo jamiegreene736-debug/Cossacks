@@ -1,3 +1,4 @@
+import { buildPirateSprites, piratePose } from './gfx/pirate-crew.js';
 // Rendering: procedural sprite atlases plus selected production building art,
 // terrain and corpse-decal canvases, camera transform, effects, and minimap.
 
@@ -84,7 +85,7 @@ const SCALE = 4; // sprite atlas oversampling — 4 keeps figures crisp at 2.4x 
 
 // Reserved side colours. These appear nowhere else in the world, so side
 // identity survives even a mirror matchup (England vs England).
-const SIDE_RIM = ['#3E78B8', '#B8483E', '#4FAE8B', '#C67A2F', '#7365D6'];
+const SIDE_RIM = ['#3E78B8', '#B8483E', '#4FAE8B', '#C67A2F', '#7365D6', '#168477'];
 const PRODUCTION_WORKER = Object.freeze({
   w: 38, h: 44, ax: 19, ay: 36.5, sourceW: 384, sourceH: 448,
 });
@@ -823,6 +824,7 @@ export function getFactionCharacterFrameSources(unitType, worker = Boolean(UNIT_
 
 
 function buildNationSprites(nationKey, side = 0) {
+  if (nationKey === 'pirates') return buildPirateSprites();
   // The painters read an optional `rim` (side colour) and `headgear` off nat.
   const nat = { ...NATIONS[nationKey], rim: SIDE_RIM[side] };
   const out = {};
@@ -1421,6 +1423,35 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const elevation = unitElevation(u, alpha);
   const ix = u.px + (u.x - u.px) * alpha - Math.sin(rotation) * elevation;
   const iy = u.py + (u.y - u.py) * alpha - Math.cos(rotation) * elevation;
+  if (sp.pirate) {
+    const face = u.moving && Number.isFinite(u.visualFacing) ? u.visualFacing : u.facing;
+    const fallback = (face >= 0) !== viewMirrorsHorizontalFacing(rotation) ? 1 : -1;
+    const dir = u.state === 'work' && Number.isFinite(u.workAngle)
+      ? (Math.cos(u.workAngle + rotation) >= 0 ? 1 : -1)
+      : regimentViewFacing(u, rotation, fallback, !u.moving && Number.isFinite(u.performanceWindup));
+    context.save();
+    context.translate(ix,iy);
+    context.rotate(-rotation);
+    context.scale(dir,1);
+    const age = worldTime - (u.raisedAt ?? -Infinity);
+    if (!outline && age < 1.35) {
+      const p = Math.max(0, age/1.35);
+      context.strokeStyle = 'rgba(101,255,203,' + (1-p) + ')';
+      context.lineWidth = 2;
+      context.beginPath();
+      context.ellipse(0,0,sp.w*p*.47,sp.w*p*.19,0,0,Math.PI*2);
+      context.stroke();
+      context.globalAlpha *= Math.min(1,p*3+.1);
+      context.translate(0,(1-p)**3*sp.ay*.48);
+    }
+    if (!outline && u.inspiredUntil > worldTime) {
+      context.fillStyle = '#ffe88d';
+      context.fillRect(-6, -5-(worldTime*17+u.id)%14, 1.6, 2.5);
+    }
+    drawPoseImage(context, sp.getPose(piratePose(u,worldTime)), -sp.ax,-sp.ay,sp.w,sp.h,outline);
+    context.restore();
+    return;
+  }
   const witchVisual = isBroomWitch(u) ? getWitchFlightVisual(u, alpha) : null;
   const starWars = Object.hasOwn(FACTION_CHARACTER_ART_SPECS.starwars.unitRows, unitType);
   const circus = Object.hasOwn(FACTION_CHARACTER_ART_SPECS.nightmare_circus.unitRows, unitType);
@@ -1644,6 +1675,7 @@ export function draw(
 
   const buildingReach = b => {
     const nation = b.nation || world.sides[b.side]?.nation;
+    if (nation === 'pirates') return 490;
     if (nation === 'england' && ['castle', 'tower', 'town_center'].includes(b.type)) return 450;
     return circusProfile(b, nation)?.height || (nation === 'ottoman' ? 410 : frontierExtent(b));
   };

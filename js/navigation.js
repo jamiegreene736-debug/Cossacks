@@ -509,6 +509,16 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7,
   return [];
 }
 
+// A ghost hull skims water but still has to steer around walls and towns.
+// Inherit the live clock, obstacle revisions and arrays, keeping a separate
+// navigation cache so ground troops never borrow a water crossing.
+const sailingMaps = new WeakMap();
+export function travelMap(world, unit) {
+  if (!world.river || unit.type !== 'phantom_ship') return world;
+  if (!sailingMaps.has(world)) sailingMaps.set(world, Object.assign(Object.create(world), { river: false }));
+  return sailingMaps.get(world);
+}
+
 export function assignUnitPath(world, unit, goalX, goalY) {
   if (!unit?.alive || unit.wallMount || unit.wallTravel || unit.wallAscent) return false;
   // A sealed or crowded frontage should not trigger a full-map A* search on
@@ -517,7 +527,7 @@ export function assignUnitPath(world, unit, goalX, goalY) {
     && Math.hypot(goalX - unit.navigationFailedX, goalY - unit.navigationFailedY) < 3
     && Math.hypot(unit.x - unit.navigationFailedFromX, unit.y - unit.navigationFailedFromY) < 3
     && world.time < unit.navigationRetryAt) return false;
-  const path = findUnitPath(world, unit.x, unit.y, goalX, goalY, unit.radius + 2);
+  const path = findUnitPath(travelMap(world, unit), unit.x, unit.y, goalX, goalY, unit.radius + 2);
   unit.navigationPath = path;
   unit.navigationIndex = 0;
   unit.navigationGoalX = goalX;

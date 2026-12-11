@@ -274,8 +274,8 @@ export function clearSettlementDeposits(world, { castleConflictsOnly = false } =
   })).filter(court => court.radius > 0);
   if (castleConflictsOnly && !courts.length) return;
   // Keep the mill's field entrances clear when natural deposits are seeded.
-  const plots = buildings.filter(b => b.nation === 'starwars' && b.type === 'mill')
-    .flatMap(mill => getMillFieldSlots(mill).map(p => ({ ...p, type: 'farm', nation: 'starwars' })))
+  const plots = buildings.filter(b => ['starwars', 'pirates'].includes(b.nation) && b.type === 'mill')
+    .flatMap(mill => getMillFieldSlots(mill).map(p => ({ ...p, type: 'farm', nation: mill.nation })))
     .filter(plot => buildings.every(b => !structuresOverlap(plot, b, 14)));
   for (const node of world.resources) {
     if (!node.alive || node.amount <= 0) continue;
@@ -369,8 +369,14 @@ export function initializeEconomy(world) {
         }
       }
     }
-    if (side.nation === 'starwars') {
-      const landmarks = [
+    if (side.nation === 'starwars' || side.nation === 'pirates') {
+      // A crescent of workshops leaves the west road open to the river.
+      const landmarks = side.nation === 'pirates' ? [
+        ['castle', 130, -560], ['tower', -620, -240], ['mill', 560, -260],
+        ['house', -300, -285], ['lumber_camp', -385, 50], ['mine', 350, -40],
+        ['barracks', -305, 355], ['stable', 45, 425], ['foundry', 415, 340],
+        ['marketplace', 710, 175], ['dairy_barn', 700, 505],
+      ] : [
         ['house', -300, -190],
         ['mill', 405, -280],
         ['lumber_camp', -415, 45],
@@ -1244,7 +1250,12 @@ export function queueUnit(world, building, unitType, count = 1, options = {}) {
   }
   const side = world.sides[building.side];
   let queued = 0;
-  const wanted = Math.max(1, Math.min(50, count | 0));
+  if (unitType === 'kraken' && (isPeaceTime(world) || world.time < (side.nextKraken || 0)
+    || world.units.some(u => u.alive && u.side === building.side && u.type === 'kraken')
+    || world.buildings.some(b => b.alive && b.side === building.side && b.queue?.some(q => q.type === 'kraken')))) {
+    return { ok: false, queued: 0, message: 'Only one Kraken may answer the call after the truce.' };
+  }
+  const wanted = unitType === 'kraken' ? 1 : Math.max(1, Math.min(50, count | 0));
   for (let i = 0; i < wanted; i++) {
     if (!populationSpace(side, unitType)) break;
     if (!options.free && !spendResources(side, def.cost)) break;
@@ -1392,7 +1403,7 @@ function applyRallyOrder(world, building, unit) {
   const side = world.sides[building.side];
   // CPU production stores a rally marker. Recompute its facing and the
   // current perimeter when the recruit actually leaves the queue.
-  const cpuMuster = side.controller === 'ai' && side.nation === 'ottoman'
+  const cpuMuster = side.controller === 'ai' && usesExteriorMuster(side.nation)
     && building.autoMuster && unit.type !== 'villager';
   if (!explicit || cpuMuster) {
     const town = unit.type !== 'villager' && usesExteriorMuster(side.nation)
@@ -2189,6 +2200,11 @@ function spawnFromQueue(world, building, unitType) {
     && !pointBlocksVillager(world, x, y, clearance);
   const exit = validExit ? { x, y } : productionFront(world, building, clearance, 24);
   const unit = world.spawnUnit(building.side, unitType, exit?.x ?? x, exit?.y ?? y);
+  if (unitType === 'kraken') {
+    unit.raisedAt = world.time;
+    side.nextKraken = world.time + 180;
+    world.events.push({ side: 0, text: 'The Skull Keep has summoned the Kraken!', tone: 'danger' });
+  }
   applyRallyOrder(world, building, unit);
   if (UNIT_TYPES[unitType].worker) {
     world.events.push({

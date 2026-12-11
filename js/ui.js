@@ -1,3 +1,4 @@
+import { PIRATE_PORT } from './gfx/pirate-village.js';
 // DOM HUD and contextual command cards.
 
 import {
@@ -197,6 +198,8 @@ function updateNationPreview() {
   $('preview-name').textContent = player.name;
   $('preview-blurb').textContent = player.blurb;
   $('preview-enemy').textContent = NATIONS[enemyKey].name;
+  $('scenario-allies').textContent = player.name + ' + Hogwarts' + (selectedNation === 'england' ? ' + StarWars' : '');
+  $('scenario-rivals').textContent = [enemyKey, 'nightmare_circus', 'pirates'].map(key => NATIONS[key].name).join(' + ');
   $('preview-crest').textContent = player.name[0];
   $('preview-crest').style.background = player.coat;
 }
@@ -261,7 +264,8 @@ export function showBattleHud(world) {
     .filter((_side, sideIndex) => world.sides[sideIndex]?.team !== localTeam)
     .map(side => NATIONS[side.nation].name);
   const rivalTeamLabel = rivals.join(' + ');
-  $('hud-enemy-nation').textContent = rivalTeamLabel;
+  $('hud-enemy-nation').textContent = rivals.map(name => name === NATIONS.pirates.name ? 'Pirates'
+    : name === NATIONS.nightmare_circus.name ? 'Circus' : name.replace(' Empire','')).join(' + ');
   $('hud-enemy-nation').title = rivalTeamLabel;
   const difficulty = CPU_DIFFICULTIES[world.difficulty] || CPU_DIFFICULTIES[DEFAULT_CPU_DIFFICULTY];
   const rivalRoleLabel = `${difficulty.name} CPU rival team`;
@@ -521,7 +525,9 @@ function renderInspection(world, { entity, group, members }) {
   lastEconomyCards = null;
   $('formation-buttons').classList.add('hidden');
   $('command-grid').replaceChildren();
-  setText($('sel-title'), group ? members.length + ' × ' + (def.short || def.label) : def.short || def.label);
+  const pirateSite = building && nation === NATIONS.pirates && PIRATE_PORT[entity.type];
+  const title = def.short || def.label;
+  setText($('sel-title'), group ? members.length + ' × ' + title : pirateSite ? pirateSite.name + ' · ' + title : title);
   setText($('sel-info'), relation + ' · ' + nation.name + status);
   setText($('sel-detail'), group ? 'In this group · ' + health + ' for inspected unit' : health);
   setText($('command-context'), 'Inspection only');
@@ -530,6 +536,21 @@ function renderInspection(world, { entity, group, members }) {
   note.textContent = building ? def.description : group
     ? 'Count includes nearby troops of the same type and side. Click open ground to close.'
     : 'Double-click this unit to count its type in the group. Click open ground to close.';
+  if (pirateSite) {
+    const recruits = getTrainableUnitTypes('pirates', entity.type);
+    if (recruits.length) note.textContent = 'Trains ' + recruits.map(type => UNIT_TYPES[type].label).join(', ') + '.';
+  } else if (!building && nation === NATIONS.pirates && !group) {
+    note.textContent = ({
+      pirate_captain: 'Nearby crew deal 15% more damage. Multiple captains do not stack.',
+      siege_crab: 'Armored claws deal quadruple damage to buildings.',
+      phantom_ship: 'Floats across open water and fires explosive broadsides.',
+      kraken: 'Strikes groups with its tentacles. Only one can be summoned at a time.',
+      undead_cavalry: 'Spectral riders deal extra damage on the charge.',
+      cursed_musketeer: 'Fires balefire at range.',
+      skeleton_pirate: 'The fleet has a 15% chance to raise fallen enemy troops as skeletons if there is room.',
+      deckhand: 'Gathers supplies and builds the pirate settlement.',
+    })[entity.unitType] || note.textContent;
+  }
   $('command-grid').appendChild(note);
 }
 
@@ -903,8 +924,8 @@ function updateObjective(world) {
     titleText = 'Muster the first regiment';
     body = 'Select a completed military building and train soldiers in batches.';
   } else {
-    titleText = 'Break the rival empire';
-    body = 'Build an army at massive scale and destroy the enemy Town Center.';
+    titleText = 'Defeat the rival alliance';
+    body = 'Build an army at massive scale and destroy every enemy Town Center.';
   }
   const title = $('objective-title');
   const text = $('objective-text');
@@ -1036,7 +1057,7 @@ export function showEnd(world) {
   const victory = world.winner === playerTeam(world);
   $('end-title').textContent = victory ? 'Rainbow Over the Empire' : world.winner === -2 ? 'Mutual Ruin' : 'The Realm Has Fallen';
   $('end-verdict').textContent = victory
-    ? 'Both rival towns are broken. Your allied settlements command the field beneath a sudden rainbow.'
+    ? 'All rival towns have fallen. Your allied settlements command the field beneath a sudden rainbow.'
     : 'Your team Town Centers have fallen. Rebuild the plan and return stronger.';
   const player = world.sides[0];
   const seconds = world.time | 0;

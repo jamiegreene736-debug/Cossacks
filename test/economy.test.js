@@ -40,9 +40,9 @@ test('an allied England start has Hogwarts and StarWars beside the player', () =
   assert.equal(world.mode, 'allied');
   assert.deepEqual(WORLD, { w: 9600, h: 6000 });
   assert.equal(world.units.length, 0);
-  assert.equal(townCenters.length, 5);
-  assert.deepEqual(townCenters.map(building => building.side), [0, 1, 2, 3, 4]);
-  assert.deepEqual(world.sides.map(side => side.team), [0, 1, 0, 1, 0]);
+  assert.equal(townCenters.length, 6);
+  assert.deepEqual(townCenters.map(building => building.side), [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual(world.sides.map(side => side.team), [0, 1, 0, 1, 0, 1]);
   for (const [a, b] of [[0, 2], [0, 4], [2, 4], [1, 3]]) {
     assert.ok(
       Math.hypot(townCenterBySide(a).x - townCenterBySide(b).x, townCenterBySide(a).y - townCenterBySide(b).y) > 2000,
@@ -50,7 +50,7 @@ test('an allied England start has Hogwarts and StarWars beside the player', () =
     );
   }
   assert.deepEqual(townCenters.map(townCenter => townCenter.queue[0].type), [
-    'villager', 'villager', 'wizard_worker', 'circus_worker', 'starwars_mechanic',
+    'villager', 'villager', 'wizard_worker', 'circus_worker', 'starwars_mechanic', 'deckhand',
   ]);
   assert.ok(world.buildings.some(building => building.side === 2 && building.type === 'castle'));
   assert.ok(world.buildings.some(building => building.side === 4 && building.type === 'castle'));
@@ -799,7 +799,7 @@ test('mass-unit combat stepping remains stable with more than one thousand soldi
   assert.ok(world.units.every(unit => Number.isFinite(unit.x) && Number.isFinite(unit.y)));
 });
 
-test('destroying both rival Town Centers decides the allied match', () => {
+test('destroying all three rival Town Centers decides the allied match', () => {
   const world = makeWorld();
   const firstRivalTownCenter = world.buildings.find(building => building.side === 1);
   const secondRivalTownCenter = world.buildings.find(building => building.side === 3);
@@ -811,6 +811,10 @@ test('destroying both rival Town Centers decides the allied match', () => {
   assert.equal(world.winner, -1);
 
   damage(world, secondRivalTownCenter, secondRivalTownCenter.maxHp + 1, null);
+  advance(world, 1.1);
+  assert.equal(world.state, 'running');
+  const hall = world.buildings.find(b => b.side === 5 && b.type === 'town_center');
+  damage(world, hall, hall.maxHp + 1, null);
   advance(world, 1.1);
   assert.equal(world.state, 'ended');
   assert.equal(world.winner, 0);

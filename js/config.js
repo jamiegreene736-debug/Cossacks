@@ -212,6 +212,12 @@ export const NATIONS = {
     blurb: 'An allied galactic frontier town of moisture engineers, robed travelers, and luminous defenders.',
     mults: {},
   },
+  pirates: {
+    name: 'Undead Pirate Empire', adjective: 'Undead Pirate', playable: false,
+    coat: '#163835', trim: '#79ffd4', skin: '#e5d4af', roof: '#315654', headgear: 'tricorn',
+    blurb: 'The drowned fleet sails across the river and raises fallen foes to join its crew.',
+    mults: {},
+  },
   nightmare_circus: {
     name: 'Nightmare Circus', adjective: 'Nightmare Circus', playable: false,
     coat: '#7f151d', trim: '#d6c7a5', skin: '#c9a184', roof: '#241e24',
@@ -359,6 +365,47 @@ export const UNIT_TYPES = {
     reload: 9.5, dmg: 48, acc: 1, splash: 34,
     meleeDmg: 2, meleeRate: 1.6, chase: 0,
     cost: { wood: 70, gold: 105 }, trainTime: 12, pop: 5,
+  },
+  deckhand: {
+    label: 'Undead Deckhands', short: 'Undead Deckhand', hp: 38, speed: 54, radius: 5,
+    worker: true, projectileKind: 'balefire', range: 160, acquire: 0, reload: 6, dmg: 5, acc: .27,
+    meleeDmg: 2, meleeRate: 1.5, chase: 0, cost: { food: 50 }, trainTime: 6, pop: 1,
+  },
+  skeleton_pirate: {
+    label: 'Skeleton Pirates', short: 'Skeleton Pirate', hp: 36, speed: 51, radius: 5,
+    range: 0, acquire: 210, reload: 0, dmg: 0, acc: 0, meleeDmg: 8, meleeRate: 1, chase: 175,
+    cost: { food: 18, wood: 12 }, trainTime: 2.6, pop: 1,
+  },
+  cursed_musketeer: {
+    label: 'Cursed Musketeers', short: 'Cursed Musketeer', hp: 34, speed: 46, radius: 5,
+    projectileKind: 'balefire', range: 190, acquire: 275, reload: 4.2, dmg: 11, acc: .4,
+    meleeDmg: 4, meleeRate: 1.3, chase: 0, cost: { food: 28, gold: 18 }, trainTime: 3.2, pop: 1,
+  },
+  pirate_captain: {
+    label: 'Pirate Captains', short: 'Pirate Captain', hp: 88, speed: 48, radius: 6,
+    range: 0, acquire: 225, reload: 0, dmg: 0, acc: 0, meleeDmg: 15, meleeRate: 1.15, chase: 190,
+    cost: { food: 60, gold: 65 }, trainTime: 9, pop: 3,
+  },
+  undead_cavalry: {
+    label: 'Undead Cavalry', short: 'Undead Cavalry', hp: 68, speed: 108, radius: 7,
+    range: 0, acquire: 340, reload: 0, dmg: 0, acc: 0, meleeDmg: 12, meleeRate: .92, chase: 260,
+    cost: { food: 55, gold: 44 }, trainTime: 5.5, pop: 2,
+  },
+  siege_crab: {
+    label: 'Giant Siege Crabs', short: 'Giant Siege Crab', hp: 185, speed: 34, radius: 13,
+    range: 0, acquire: 300, reload: 0, dmg: 0, acc: 0, meleeDmg: 19, meleeRate: 1.6, chase: 280,
+    cost: { food: 60, wood: 50, gold: 60 }, trainTime: 12, pop: 5,
+  },
+  phantom_ship: {
+    label: 'Phantom Ships', short: 'Phantom Ship', hp: 108, speed: 44, radius: 13,
+    projectileKind: 'broadside', range: 490, minRange: 75, acquire: 545, reload: 8, dmg: 43,
+    acc: .92, splash: 34, meleeDmg: 3, meleeRate: 1.6, chase: 0,
+    cost: { wood: 100, gold: 105 }, trainTime: 16, pop: 6,
+  },
+  kraken: {
+    label: 'Krakens', short: 'The Kraken', hp: 460, speed: 39, radius: 15,
+    range: 0, acquire: 390, reload: 0, dmg: 0, acc: 0, meleeDmg: 42, meleeRate: 1.9, chase: 390,
+    cost: { food: 150, gold: 160 }, trainTime: 25, pop: 10,
   },
   starwars_sentinel: {
     label: 'StarWars Sentinels', short: 'Sentinel', hp: 34, speed: 46, radius: 5,
@@ -590,6 +637,13 @@ const DEFAULT_TRAINING_ROSTER = Object.freeze({
 });
 
 export const NATION_TRAINING_ROSTERS = Object.freeze({
+  pirates: Object.freeze({
+    town_center: Object.freeze(['deckhand']),
+    barracks: Object.freeze(['skeleton_pirate', 'cursed_musketeer', 'pirate_captain']),
+    stable: Object.freeze(['undead_cavalry']),
+    foundry: Object.freeze(['siege_crab', 'phantom_ship']),
+    castle: Object.freeze(['kraken', 'phantom_ship', 'pirate_captain']),
+  }),
   hogwarts: Object.freeze({
     town_center: Object.freeze(['wizard_worker', 'witch_worker', 'moaning_myrtle']),
     barracks: Object.freeze(['wizard_duelist', 'witch_duelist']),

@@ -98,6 +98,8 @@ const FX_SIM_DT = 1 / 30;           // sim.js fixed step; used to back-extrapola
 
 const SPECIAL_PROJECTILE_VISUALS = Object.freeze({
   arcane: Object.freeze({ shape: 'bolt', core: '#eefcff', shell: '#5ab6ff', trail: 26 }),
+  balefire: Object.freeze({ shape: 'orb', core: '#fcffe2', shell: '#32ff93', trail: 28 }),
+  broadside: Object.freeze({ shape: 'discharge', core: '#e7ffea', shell: '#1bedad', trail: 41 }),
   spectral: Object.freeze({ shape: 'bolt', core: '#e3ffff', shell: '#62e3e8', trail: 26 }),
   nightmare: Object.freeze({ shape: 'nightmare', core: '#ffd8c8', shell: '#7b1824', trail: 34 }),
   cotton_candy: Object.freeze({ shape: 'spun_sugar', core: '#fff8f1', shell: '#d88dae', trail: 34 }),
@@ -1918,7 +1920,7 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
   const facade = sprite?.facade;
   if (facade && (facade.sites || fireSites[facade.artKey])) {
     const scale = getBuildingPresentation(building.type, undefined, nation).visualScale;
-    const facing = nation === 'starwars' || nation === 'england' ? facadeFacing(building.rotation, camera.rotation)
+    const facing = nation === 'starwars' || nation === 'pirates' || nation === 'england' ? facadeFacing(building.rotation, camera.rotation)
       : getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation);
     ctx.save();
     ctx.translate(building.x, building.y);
@@ -2166,7 +2168,7 @@ function drawEffects(ctx, world, alpha) {
       const r = ((Math.atan2(vy, vx) * ROT_K + 16.5) | 0) & ROT_MASK;
       if (p.kind === 'arcane' || p.kind === 'spectral'
           || p.kind === 'nightmare' || p.kind === 'cotton_candy'
-          || p.kind === 'plasma' || p.kind === 'ion') {
+          || p.kind === 'plasma' || p.kind === 'ion' || p.kind === 'balefire' || p.kind === 'broadside') {
         const distance = Math.max(1, Math.hypot(vx, vy));
         const nx = vx / distance, ny = vy / distance;
         const visual = SPECIAL_PROJECTILE_VISUALS[p.kind];

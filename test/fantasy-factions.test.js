@@ -122,12 +122,12 @@ test('the world catalogue represents 193 UN members and two observer states exac
   assert.equal(countryParkVariant('CH'), 4, 'Switzerland uses the alpine garden family');
 });
 
-test('the authored allied story launches England, Hogwarts, and StarWars against both enemy realms', () => {
+test('the authored allied story launches England, Hogwarts, and StarWars against three enemy realms', () => {
   const world = factionWorld('JP');
   assert.deepEqual(world.sides.map(side => side.nation), [
-    'england', 'ottoman', 'hogwarts', 'nightmare_circus', 'starwars',
+    'england', 'ottoman', 'hogwarts', 'nightmare_circus', 'starwars', 'pirates',
   ]);
-  assert.deepEqual(world.sides.map(side => side.team), [0, 1, 0, 1, 0]);
+  assert.deepEqual(world.sides.map(side => side.team), [0, 1, 0, 1, 0, 1]);
   assert.equal(world.mode, 'allied');
   assert.equal(world.worldCountry, 'JP');
 
@@ -597,7 +597,7 @@ test('world-country identity and fantasy units survive save and resume', () => {
     x: 2600, y: 1600, zoom: 0.8,
   });
   assert.deepEqual(snapshot.summary.allyNations, ['hogwarts', 'starwars']);
-  assert.deepEqual(snapshot.summary.enemyNations, ['ottoman', 'nightmare_circus']);
+  assert.deepEqual(snapshot.summary.enemyNations, ['ottoman', 'nightmare_circus', 'pirates']);
   const restored = restoreGameSnapshot(snapshot).world;
   assert.equal(restored.worldCountry, 'OM');
   assert.equal(restored.units.find(unit => unit.id === myrtle.id).unitType, 'moaning_myrtle');

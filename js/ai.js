@@ -97,7 +97,7 @@ export class Commander {
     const frontier = side.nation === 'starwars';
     // A new order replaces the job, including any cargo already harvested.
     // Leave these villagers on their route until the receiver credits it.
-    const carrying = worker => (frontier || side.nation === 'ottoman') && worker.job?.carriedAmount > 0;
+    const carrying = worker => (frontier || side.nation === 'pirates' || side.nation === 'ottoman') && worker.job?.carriedAmount > 0;
     const work = (worker, resource) => {
       if (frontier) return seekResourceWork(world, worker, resource);
       const workplace = buildingsOf(world, this.side, null, true)
@@ -279,13 +279,39 @@ export class Commander {
     const needsWorkers = workers.length + queuedWorkers < this.profile.villagerTarget;
     const reserveFoodForWorkers = needsWorkers && Number.isFinite(workerFoodReserve)
       && side.resources.food < workerFoodReserve * 3;
-    for (const building of buildingsOf(world, this.side, null, true)) {
+    const facilities = buildingsOf(world, this.side, null, true);
+    // Keep the last ten berths free for the first summon, even if the fleet
+    // would otherwise fill every house before the opening truce expires.
+    const reserveKraken = nation === 'pirates' && !side.nextKraken
+      && facilities.some(b => b.type === 'castle') && !military.some(u => u.type === 'kraken')
+      && !facilities.some(b => b.queue.some(q => q.type === 'kraken'));
+    for (const building of facilities) {
       const trains = getTrainableUnitTypes(nation, building.type)
         .filter(unitType => !UNIT_TYPES[unitType]?.worker);
       if (trains.length === 0 || building.type === 'town_center'
           || building.queue.length >= this.profile.productionQueueLimit) continue;
       if (building.type === 'castle' && isPeaceTime(world)) continue;
-      if (building.type === 'barracks') {
+      if (nation === 'pirates') {
+        // Cycle by successful orders, not army size. A batch of four must
+        // not lock a shipyard into producing only one of its two crews.
+        const cursor = building.musterIndex || 0;
+        const callKraken = building.type === 'castle' && world.time >= (side.nextKraken || 0)
+          && !military.some(u => u.type === 'kraken') && !building.queue.some(q => q.type === 'kraken');
+        const cycle = building.type === 'barracks'
+          ? ['skeleton_pirate', 'cursed_musketeer', 'skeleton_pirate', 'cursed_musketeer', 'pirate_captain']
+          : trains.filter(type => type !== 'kraken');
+        const type = callKraken ? 'kraken' : cycle[cursor % cycle.length];
+        if (reserveFoodForWorkers && UNIT_TYPES[type].cost.food) continue;
+        let count = building.type === 'stable' ? this.profile.productionBatch.stable
+          : UNIT_TYPES[type].pop === 1 ? this.profile.productionBatch.barracks : 1;
+        if (reserveKraken && !callKraken) {
+          const berths = side.popCap - side.population - side.queuedPopulation - UNIT_TYPES.kraken.pop;
+          count = Math.min(count, Math.floor(berths / UNIT_TYPES[type].pop));
+          if (count <= 0) continue;
+        }
+        if (!queueUnit(world, building, type, count).ok) continue;
+        if (!callKraken) building.musterIndex = cursor + 1;
+      } else if (building.type === 'barracks') {
         const preferred = trains[(military.length + building.queue.length) % trains.length];
         const unitType = [preferred, ...trains].find(type => hasResources(side, UNIT_TYPES[type].cost));
         if (!unitType || (reserveFoodForWorkers && UNIT_TYPES[unitType].cost?.food)) continue;
@@ -310,7 +336,7 @@ export class Commander {
       if (tc) {
         const rally = homeGuardRallyPoint(tc, dir, { world });
         setRallyPoint(building, rally.x, rally.y);
-        if (nation === 'ottoman') building.autoMuster = true;
+        if (nation === 'ottoman' || nation === 'pirates') building.autoMuster = true;
       }
     }
   }
@@ -382,6 +408,16 @@ export class Commander {
       this.profile.maxWaveSize,
       Math.max(minimumWave, Math.floor(ready.length * this.profile.waveFraction)),
     );
+    // Guarantee a mixed vanguard even when hundreds of older recruits are waiting.
+    if (tc.nation === 'pirates') {
+      let front = 0;
+      for (const type of ['kraken', 'pirate_captain', 'phantom_ship', 'siege_crab']) {
+        const i = ready.findIndex(unit => unit.type === type);
+        if (i < 0) continue;
+        [ready[front], ready[i]] = [ready[i], ready[front]];
+        front++;
+      }
+    }
     const wave = ready.slice(0, waveSize);
     const center = centroid(wave);
     const enemyTc = nearestHostileTownCenter(world, this.side, center.x, center.y);
