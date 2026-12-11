@@ -1,7 +1,7 @@
 // Fit a freehand perimeter to the ground, keeping full gate-sized modules
 // wherever possible. Share a short leftover span across the final two pieces.
 import { BUILDING_TYPES } from './config.js';
-import { FORTIFICATION_ENDPOINT_PICK_DISTANCE } from './fortifications.js';
+import { FORTIFICATION_ENDPOINT_PICK_DISTANCE, nearestFriendlyFortificationEndpoint } from './fortifications.js';
 import { structureObstacleFrame } from './obstacles.js';
 import { getResourceVisualProfile } from './resource-visuals.js';
 
@@ -93,16 +93,47 @@ function fitSections(points, closed) {
   });
 }
 
-export function wallEnclosure(world, side, path, travel) {
-  if (travel < wall.w) return null;
-  const start = path[0];
+// Ignore pointer jitter as the cursor crosses the raised wall face.
+// Keep deliberate bends outside the snap zone and pin the actual sockets.
+function pinnedPath(path, start, end) {
+  let i = 1, j = path.length - 2;
+  while (i <= j && distance(start, path[i]) <= FORTIFICATION_ENDPOINT_PICK_DISTANCE) i++;
+  while (j >= i && distance(end, path[j]) <= FORTIFICATION_ENDPOINT_PICK_DISTANCE) j--;
+  return [start, ...path.slice(i, j + 1), end];
+}
+
+export function wallEnclosure(world, side, path, travel, connection) {
+  const start = connection || path[0], last = path.at(-1);
+  const target = nearestFriendlyFortificationEndpoint(world, side, last.x, last.y);
+  const span = distance(start, last);
+  const join = target && distance(start, target) > 3.5
+    && (connection || span > FORTIFICATION_ENDPOINT_PICK_DISTANCE);
+  if (!join && travel < wall.w) return null;
   let area = 0;
   for (let i = 1; i < path.length; i++) {
     area += (path[i - 1].x - start.x) * (path[i].y - start.y)
       - (path[i - 1].y - start.y) * (path[i].x - start.x);
   }
-  const closed = distance(start, path.at(-1)) <= FORTIFICATION_ENDPOINT_PICK_DISTANCE
-    && Math.abs(area) > travel * wall.h;
+  // A full loop can finish a little short at village zoom. A narrow
+  // retraced stroke must still cancel, and two distinct sockets take priority.
+  const closeRadius = Math.max(FORTIFICATION_ENDPOINT_PICK_DISTANCE, Math.min(1.5 * wall.w, travel * 0.1));
+  const closed = !join && span <= closeRadius && Math.abs(area) > travel * wall.h;
+  if (closed) {
+    // Release may come several samples after the cursor has passed the
+    // starting post. Stop at the closest approach, avoiding a doubled tail.
+    let nearest = path.length - 1;
+    for (let i = nearest - 1; i > 0 && distance(path[i], start) <= closeRadius; i--) {
+      if (distance(path[i], start) < distance(path[nearest], start)) nearest = i;
+    }
+    path = path.slice(0, nearest + 1);
+  }
+  if (join || (closed && connection)) {
+    const route = pinnedPath(path, start, join ? target : start);
+    const sections = fitSections(perimeterPoints(route, false), closed);
+    if (!sections.length) return null;
+    return { closed, joined: !!join, sections, blockers: new Set() };
+  }
+  if (connection) return null;
   const town = world.buildings.find(b => b.alive && b.side === side && b.type === 'town_center');
   const aroundTown = town && Math.abs(area) > travel * 2
     && path.every(p => distance(p, town) < 900 && distance(p, town) > wall.w);

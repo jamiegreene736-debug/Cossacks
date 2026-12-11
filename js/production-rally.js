@@ -55,21 +55,34 @@ export function rallyRecruit(world, building, unit, rally) {
   const clearance = unit.radius + 2;
   const formation = !openGround(world, spot(-1, 0), clearance)
     && !openGround(world, spot(1, 0), clearance) ? 'column' : 'line';
-  const occupied = world.units.filter(other => other !== unit && other.alive && !other.wallMount)
-    .map(other => ({
-      x: Number.isFinite(other.orderX) ? other.orderX : other.x,
-      y: Number.isFinite(other.orderY) ? other.orderY : other.y,
-      radius: other.radius,
-    }));
+  // Index both settled troops and reserved destinations once per recruit.
+  // Each candidate then checks only circles that reach its cell.
+  const cell = 64, columns = Math.ceil(WORLD.w / cell);
+  const occupied = new Map();
+  for (const other of world.units) {
+    if (other === unit || !other.alive || other.wallMount) continue;
+    const x = Number.isFinite(other.orderX) ? other.orderX : other.x;
+    const y = Number.isFinite(other.orderY) ? other.orderY : other.y;
+    const radius = unit.radius + other.radius + 5;
+    const slot = { x, y, radius };
+    const right = Math.floor((x + radius) / cell), bottom = Math.floor((y + radius) / cell);
+    for (let row = Math.floor((y - radius) / cell); row <= bottom; row++) {
+      for (let col = Math.floor((x - radius) / cell); col <= right; col++) {
+        const key = row * columns + col;
+        if (!occupied.has(key)) occupied.set(key, []);
+        occupied.get(key).push(slot);
+      }
+    }
+  }
   const arrivalFacing = Math.abs(fx) > .1 ? Math.sign(fx) : sideFrontDirection(world, building.side);
   let routeAttempts = 0;
   for (const [file, row] of rallyOffsets(formation)) {
     if (rally.fx !== undefined && row * spacing.depth < -42) continue;
     const point = spot(file, row);
     if (!openGround(world, point, clearance)) continue;
-    // Include a little arrival tolerance so a settled soldier keeps its file.
-    if (occupied.some(other => Math.hypot(other.x - point.x, other.y - point.y)
-      < unit.radius + other.radius + 5)) continue;
+    const key = Math.floor(point.y / cell) * columns + Math.floor(point.x / cell);
+    if (occupied.get(key)?.some(other => Math.hypot(other.x - point.x, other.y - point.y)
+      < other.radius)) continue;
     applyMoveOrder([unit], point.x, point.y, formation, { arrivalFacing });
     if (assignUnitPath(world, unit, point.x, point.y)) return;
     // Bound pathfinding when a clicked waypoint lies inside sealed walls.

@@ -102,3 +102,61 @@ test('a genuine building collision marks the object and rejects the loop without
   assert.equal(world.sides[0].resources.stone, stone);
   assert.ok(!world.buildings.some(b => b.type === 'wall'));
 });
+
+test('a single village loop closes a section short or beyond the starting point', () => {
+  for (const count of [63, 67]) {
+    const world = createWorld({ playerNation: 'england', startMode: 'unlimited' });
+    const order = ring(world, 560, 1, count).build();
+    assert.ok(order.ok && order.closed, order.message);
+    checkClosed(order.buildings);
+  }
+});
+
+test('one stroke pins both ends across a long, uneven gap in either direction', () => {
+  for (const reverse of [false, true]) {
+    const world = createWorld({ playerNation: 'england', startMode: 'unlimited' });
+    world.resources = [];
+    const left = createBuilding(0, 'wall', 1456, 2400, true);
+    const right = createBuilding(0, 'wall', 2175, 2480, false, { orientation: 0.3 });
+    world.buildings.push(left, right);
+    const ends = [fortificationEndpoints(left)[1], fortificationEndpoints(right)[0]];
+    const path = [{ x: 1514, y: 2390 }, { x: 1545, y: 2420 }, { x: 1780, y: 2330 },
+      { x: 2100, y: 2450 }, { x: 2120, y: 2470 }];
+    if (reverse) { path.reverse(); ends.reverse(); }
+    const args = [world, 0, path[0].x, path[0].y, path.at(-1).x, path.at(-1).y];
+    const preview = planWallRun(...args, 'horizontal', path);
+    const result = placeWallRun(...args, world.units, 'horizontal', path);
+    assert.ok(result.ok && result.joined, result.message);
+    assert.deepEqual(result.segments, preview.segments);
+    assert.ok(result.buildings.length > 5);
+    let point = ends[0];
+    for (const section of result.buildings) {
+      const [a, b] = fortificationEndpoints(section);
+      assert.ok(Math.hypot(point.x - a.x, point.y - a.y) < 0.001);
+      point = b;
+    }
+    assert.ok(Math.hypot(point.x - ends[1].x, point.y - ends[1].y) < 0.001);
+  }
+});
+
+test('a blocked connection spends nothing and low stone queues the exact remainder', () => {
+  const world = createWorld({ playerNation: 'england', startMode: 'unlimited' });
+  world.sides[0].unlimitedResources = false;
+  world.sides[0].resources.stone = 50;
+  world.resources = [];
+  const left = createBuilding(0, 'wall', 1456, 2400, true);
+  const right = createBuilding(0, 'gate', 2152, 2400, true);
+  const house = createBuilding(0, 'house', 1860, 2400, true);
+  world.buildings.push(left, right, house);
+  const draw = () => placeWallRun(world, 0, 1500, 2400, 2100, 2400, world.units);
+  const blocked = draw();
+  assert.equal(blocked.ok, false);
+  assert.ok(blocked.blockers.includes(house));
+  assert.equal(world.sides[0].resources.stone, 50);
+  world.buildings.pop();
+  const result = draw();
+  assert.equal(result.buildings.length, 2);
+  assert.equal(world.sides[0].resources.stone, 0);
+  assert.equal(result.buildings[1].queuedWall.length, 5);
+  assert.deepEqual(fortificationEndpoints(result.pending.at(-1))[1], fortificationEndpoints(right)[0]);
+});

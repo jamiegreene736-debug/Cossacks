@@ -1157,7 +1157,8 @@ function clearDrum(unit, drum, radius, frames) {
 export function resolveUnitFortificationCollision(unit, fortifications, worldTime, world) {
   let resolved = false;
   for (const wall of fortifications) {
-    if (!wall.alive || !(wall.complete || (isWallSegmentType(wall.type) && wall.progress >= 0.24))) continue;
+    if (!wall.alive || !(isWallSegmentType(wall.type)
+      ? wall.complete || wall.progress >= 0.24 : wall.type === 'gate' && wall.complete)) continue;
     // A builder can be inside a foundation when it becomes solid. Leave the
     // unit just beyond the route planner's inclusive two-unit clearance.
     const clearance = unit.radius + 2.05;

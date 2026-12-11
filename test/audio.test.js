@@ -74,7 +74,7 @@ test('command and projectile profiles use physical layers instead of one beep', 
 
 test('frequent feedback surfaces stay free of pitched beep oscillators', () => {
   for (const method of [
-    'command', 'unitReady', 'buildingPlaced', 'buildingComplete',
+    'command', 'buildingPlaced', 'buildingComplete',
     'work', 'updateMovementSounds',
   ]) {
     assert.equal(
@@ -452,4 +452,19 @@ test('group orders have one reply, rapid movement still sounds and repeated clic
   sound.muted = true;
   sound.command('move', infantry);
   assert.equal(nodes.length, before);
+});
+
+test('finishing a military training queue is silent and still rallies the soldier', async t => {
+  const { createWorld, step } = await import('../js/sim.js');
+  const { createBuilding } = await import('../js/economy.js');
+  const { sfx } = await import('../js/audio.js');
+  const world = createWorld({});
+  const barracks = createBuilding(0, 'barracks', 1400, 2400, true);
+  world.buildings.push(barracks);
+  barracks.queue.push({ type: 'musk', remaining: 0 });
+  const sounds = ['noiseBurst', 'tone', 'command'].map(name => t.mock.method(sfx, name, () => {}));
+  step(world, 1 / 30);
+  const recruit = world.units.find(u => u.type === 'musk' && u.side === 0);
+  assert.ok(recruit && Number.isFinite(recruit.orderX));
+  assert.ok(sounds.every(sound => !sound.mock.callCount()));
 });

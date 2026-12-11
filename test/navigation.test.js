@@ -322,3 +322,34 @@ for (const [name, angle, direction, open] of [
     }
   });
 }
+
+test('large AI groups plan in batches without dropping orders or delaying player orders', () => {
+  const world = navigationWorld();
+  addWallRun(world);
+  const march = (side, i) => {
+    const unit = spawnUnit(world, side, 'musk', 730 + i % 15 * 20, 1470 - Math.floor(i / 15) * 20);
+    Object.assign(unit, { orderX: unit.x, orderY: 1750, state: 'move' });
+    return unit;
+  };
+  const guards = Array.from({ length: 75 }, (_, i) => march(1, i));
+  const player = march(0, 80);
+  step(world, 1 / 30);
+  assert.ok(player.navigationPath?.length);
+  const waiting = guards.filter(u => !u.navigationPath?.length);
+  assert.ok(waiting.length > 0 && waiting.length < guards.length);
+  assert.ok(waiting.every(u => !u.moving && u.orderY === 1750));
+  for (let i = 0; i < 5; i++) step(world, 1 / 30);
+  assert.ok(guards.every(u => u.navigationPath?.length && u.y < 1600));
+});
+
+test('a rotated wall becoming solid pushes idle troops across a spatial cell boundary', () => {
+  const world = navigationWorld();
+  const wall = createBuilding(0, 'wall', 1030, 1538, false, { orientation: Math.PI / 4 });
+  world.buildings.push(wall);
+  const unit = spawnUnit(world, 0, 'musk', 1022, 1534);
+  step(world, 1 / 30);
+  assert.equal(unit.x, 1022);
+  wall.progress = 0.24;
+  step(world, 1 / 30);
+  assert.equal(pointInsideFortification(wall, unit.x, unit.y, unit.radius + 2), false);
+});
