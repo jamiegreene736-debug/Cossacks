@@ -235,7 +235,7 @@ export function drawHogwartsStation(ctx, station, worldTime = 0, cameraRotation 
   }, worldTime);
   ctx.restore();
 
-  const hall = () => drawStationHall(ctx, angle, project);
+  const hall = () => drawStationHall(ctx, angle, project, worldTime);
 
   const art = getProductionArt('hogsmeadePlatform');
   const canopy = () => {

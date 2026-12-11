@@ -89,7 +89,12 @@ A battle can put thousands of units on the field, so:
   foliage is not upsampled from a 1:1 intermediate. Production
   sprites load once, then use lazy scale/damage/depletion variants. Civilian
   and military production frames bake into the same left/right unit atlas at battle start.
-  The English Town Center's waving flag is the only live architectural overlay.
+  Village overlays reuse the cached artwork and textures. Hogwarts window
+  lights, clock hands, running water and hearth smoke follow the cropped
+  facade. Its construction and fire animations use the same local frame.
+  When changing a cutout, update the threshold in BD_HOGWARTS_GROUND, then
+  check lamp and fire positions in hogwarts-village.js and hogwarts-damage.js.
+  Keep placement widths stable because the simulator uses them for navigation.
 - Work done **per unit per frame** must stay at about one `drawImage`. Per-unit
   gradients, shadow ellipses, `save`/`restore` churn, `ctx.filter` or
   `ctx.shadowBlur` in the hot loop are regressions.

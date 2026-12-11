@@ -24,12 +24,12 @@ function makeShopWorld() {
   return { world, shop };
 }
 
-test('the 3D Printing Shop is universal, substantial, and uses one production art source', async () => {
+test('the 3D Printing Shop is universal with a dedicated wizard village facade', async () => {
   for (const nation of Object.keys(NATIONS)) {
     assert.equal(canNationBuildBuilding(nation, 'printer_shop'), true);
     assert.deepEqual(
       getBuildingProductionArtSpec(nation, 'printer_shop'),
-      { key: 'universalPrinterShop' },
+      { key: nation === 'hogwarts' ? 'hogwartsPrinterShop' : 'universalPrinterShop' },
     );
   }
 
