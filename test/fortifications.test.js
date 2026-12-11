@@ -15,7 +15,11 @@ import {
 import { OPENING_PEACE_SECONDS } from '../js/truce.js';
 
 function makeWorld() {
-  const world = createWorld({ playerNation: 'england', enemyNation: 'ottoman' });
+  // Fixed settlement for the hand-authored snap and construction coordinates.
+  const world = createWorld({ sides: [
+    { nation: 'england', startPosition: { x: 820, y: 2100 } },
+    { nation: 'ottoman' },
+  ] });
   world.time = OPENING_PEACE_SECONDS;
   return world;
 }
@@ -101,12 +105,13 @@ test('dragged wall runs place the longest affordable contiguous prefix', () => {
 
 test('one wall order can wind across the map for more than 256 connected sections', () => {
   const path = [{ x: 650, y: 700 }];
-  for (let row = 0; row < 5; row++) {
+  // Snake down the west bank without crossing the river.
+  for (let row = 0; row < 8; row++) {
     const direction = row % 2 === 0 ? 1 : -1;
-    const x = direction === 1 ? 5950 : 650;
+    const x = direction === 1 ? 3860 : 650;
     const y = 700 + 640 * row;
     path.push({ x, y });
-    if (row === 4) break;
+    if (row === 7) break;
     for (let turn = 1; turn <= 16; turn++) {
       const angle = Math.PI * turn / 16;
       path.push({ x: x + direction * 320 * Math.sin(angle), y: y + 320 * (1 - Math.cos(angle)) });

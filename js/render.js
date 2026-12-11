@@ -4,6 +4,7 @@
 import { structureObstacleFrame } from './obstacles.js';
 import { affectedResourceTrees, wallClearingFootprint } from './wall-clearing.js';
 import { WORLD, NATIONS, UNIT_TYPES, BUILDING_TYPES } from './config.js';
+import { bridgeProps, drawBridgeTower, drawCurrent } from './gfx/river.js';
 import {
   buildTerrain, drawTerrain, drawTree, buildMinimapTerrain, visitVisibleTerrainTrees,
   drawTerrainTree, drawTreeShadow, syncWallClearings, visitWallTrees, minimapBoard,
@@ -340,7 +341,7 @@ export function startBattle(world) {
   bdResetCaches();   // drop baked building stamps from the previous battle
   resetSettlementPathCache();
   cachedViewKey = previousViewKey = '';
-  buildTerrain();
+  buildTerrain(world.river);
   buildDecalStamps(world);
   nextDecalFadeRepaintAt = 0;
   rebuildBattleDecals(world);
@@ -351,7 +352,7 @@ export function startBattle(world) {
   setCompositeRefs({ mmTerrain });
   setCompositeTrampleLayer(getTrampleCanvas());
   syncWallClearings(world);
-  buildMinimapBase(minimapBoard(mmCanvas.width, mmCanvas.height));
+  buildMinimapBase(minimapBoard(mmCanvas.width, mmCanvas.height), world.river);
   const townCenter = world.buildings.find(building => building.side === 0 && building.type === 'town_center');
   camera.x = townCenter?.x || 660;
   camera.y = townCenter?.y || WORLD.h / 2;
@@ -1652,11 +1653,12 @@ export function draw(
     }
   }
 
-  if (syncWallClearings(world)) buildMinimapBase(minimapBoard(mmCanvas.width, mmCanvas.height));
+  if (syncWallClearings(world)) buildMinimapBase(minimapBoard(mmCanvas.width, mmCanvas.height), world.river);
   const marked = wallTreePreview(world, placementPreview);
   const blockers = isWallSegmentType(placementPreview?.type) && !placementPreview.cancelOnRelease
     ? placementPreview.blockers : null;
   drawVillageGround(world, decalView, rotation);
+  if (world.river) drawCurrent(ctx, visibleWorld, world.time, rotation);
   for (const building of visibleBuildings) {
     if (building.type === STATION_TYPE || building.type === STATION_CONSTRUCTOR_TYPE) drawStationGround(ctx, building);
     else if (building.type === 'gate' && building.complete) drawGateThreshold(ctx, building);
@@ -1724,6 +1726,13 @@ export function draw(
   for (const destruction of world.destructions || []) {
     if (circleIntersectsBounds(destruction, visibleWorld, buildingReach(destruction))) {
       queueSceneItem('collapse', destruction, depthAt(destruction.x, destruction.y));
+    }
+  }
+  if (world.river) {
+    for (const prop of bridgeProps) {
+      if (circleIntersectsBounds(prop, visibleWorld, 135)) {
+        queueSceneItem(prop.tower ? 'bridgeTower' : 'lantern', prop, depthAt(prop.x, prop.y));
+      }
     }
   }
   const lanterns = getVisibleSettlementLanterns(world, visibleWorld, rotation);
@@ -1798,6 +1807,12 @@ export function draw(
         break;
       case 'resource': drawResourceNode(entity, marked?.resources.get(entity), blockers?.includes(entity)); break;
       case 'terrainTree': drawTerrainTree(ctx, entity, rotation, marked?.scenery.has(entity)); break;
+      case 'bridgeTower': {
+        const paint = g => drawBridgeTower(g, entity, rotation, world.time);
+        paint(ctx);
+        buildingOutlines.cover(ctx, entity.x - 125, entity.y - 125, 250, 250, paint);
+        break;
+      }
       case 'lantern': drawSettlementLantern(ctx, entity, world.time, rotation); break;
       case 'crop': drawFarmForeground(entity, support); break;
       case 'trainCar':

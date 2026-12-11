@@ -27,6 +27,7 @@ import {
 } from './obstacles.js';
 import { resolveWorkerAction } from './worker-animation.js';
 import { sfx } from './audio.js';
+import { riverReserve } from './river.js';
 import { assignVillagerPath, clearVillagerPath, findUnitPath, pointBlocksVillager } from './navigation.js';
 import { isPeaceTime } from './truce.js';
 import { areHostileSides, sideFrontDirection } from './teams.js';
@@ -230,6 +231,18 @@ function seedMapResources(world) {
   // Rich central belts pull both teams into the middle, while the extra woods
   // keep four economies from exhausting their opening lumber too quickly.
   const cy = WORLD.h / 2;
+  if (world.river) {
+    for (const dir of [-1, 1]) {
+      const bank = WORLD.w / 2 + dir * 630;
+      addResourceCluster(world, 'wood', bank, cy - dir * 920, 30000, 104, 'oak_copse');
+      addResourceCluster(world, 'wood', bank, cy + dir * 860, 28000, 98, 'pine_stand');
+      addResourceCluster(world, 'wood', bank + dir * 640, cy - dir * 390, 22000, 84, 'birch_grove');
+      addResourceCluster(world, 'gold', bank - dir * 156, cy - dir * 360, 20000, 67);
+      addResourceCluster(world, 'stone', bank + dir * 68, cy + dir * 380, 20000, 67);
+      addResourceCluster(world, 'food', bank - dir * 155, cy + dir * 610, 11000, 58, 'apple_orchard');
+    }
+    return;
+  }
   addResourceCluster(world, 'wood', WORLD.w / 2, cy - 730, 30000, 104, 'oak_copse');
   addResourceCluster(world, 'wood', WORLD.w / 2, cy - 355, 28000, 98, 'birch_grove');
   addResourceCluster(world, 'wood', WORLD.w / 2, cy + 355, 28000, 98, 'pine_stand');
@@ -270,6 +283,7 @@ export function clearSettlementDeposits(world, { castleConflictsOnly = false } =
     if (castleConflictsOnly && clearsCourts(node.x, node.y)) continue;
     const open = (x, y) => x >= node.radius && y >= node.radius
       && x <= WORLD.w - node.radius && y <= WORLD.h - node.radius
+      && (!world.river || !riverReserve(x, y, node.radius * 1.5))
       && !nearVillageRail(world, x, y, node.radius * 1.4 + 36)
       && clearsCourts(x, y)
       && buildings.every(b => distanceToStructure(b, x, y) >= node.radius
@@ -575,8 +589,15 @@ export function validatePlacement(world, side, type, x, y, options = {}, fittedW
   };
   const reject = (message, blocker) => ({ ok: false, message, ...placement, blocker });
   const frame = structureObstacleFrame(candidate);
-  if (frame && nearVillageRail(world, candidate.x, candidate.y,
-    24 + (frame.radius || Math.hypot(frame.halfLength, frame.halfThickness)))) {
+  const reach = frame ? frame.radius || Math.hypot(frame.halfLength, frame.halfThickness) : 0;
+  if (world.river && frame) {
+    const yard = type === STATION_TYPE || type === STATION_CONSTRUCTOR_TYPE
+      ? Math.max(...structureCorners(candidate).map(p => Math.hypot(p.x - frame.x, p.y - frame.y))) : 0;
+    if (riverReserve(frame.x, frame.y, Math.max(reach, yard, castleCourtRadius(candidate, world.sides)))) {
+      return reject('Keep the river and bridge approaches clear.');
+    }
+  }
+  if (frame && nearVillageRail(world, candidate.x, candidate.y, 24 + reach)) {
     return reject('Keep the Hogwarts Express line clear.');
   }
   if (hostWall) {

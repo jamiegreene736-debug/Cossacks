@@ -2,7 +2,7 @@
 
 import { WALL_BODY_WIDTH, GATE_BODY_WIDTH, WALL_STAIR_GEOMETRY } from './fortification-dimensions.js';
 
-export const WORLD = { w: 6600, h: 4200 };
+export const WORLD = { w: 9600, h: 6000 };
 export const SIM_STEP = 1 / 30;
 export const MAX_POPULATION = 1200;
 
@@ -33,14 +33,14 @@ const RIVAL_TEAM_ID = 1;
 
 export const TEAM_START_SLOTS = Object.freeze({
   player: Object.freeze([
-    Object.freeze({ x: 820, y: 0.50 }),
-    Object.freeze({ x: 2140, y: 0.22 }),
-    Object.freeze({ x: 2140, y: 0.78 }),
+    Object.freeze({ x: 1920, y: 0.50 }),
+    Object.freeze({ x: 3130, y: 0.21 }),
+    Object.freeze({ x: 3130, y: 0.79 }),
   ]),
   rival: Object.freeze([
-    Object.freeze({ x: WORLD.w - 820, y: 0.50 }),
-    Object.freeze({ x: WORLD.w - 2140, y: 0.78 }),
-    Object.freeze({ x: WORLD.w - 2140, y: 0.22 }),
+    Object.freeze({ x: WORLD.w - 1920, y: 0.50 }),
+    Object.freeze({ x: WORLD.w - 3130, y: 0.79 }),
+    Object.freeze({ x: WORLD.w - 3130, y: 0.21 }),
   ]),
 });
 
@@ -48,7 +48,7 @@ export function defaultStartPositionForSlot(team, slot) {
   const rival = team === RIVAL_TEAM_ID;
   const starts = rival ? TEAM_START_SLOTS.rival : TEAM_START_SLOTS.player;
   const start = starts[slot] || {
-    x: rival ? WORLD.w - 820 : 820,
+    x: rival ? WORLD.w - 1920 : 1920,
     y: Math.min(0.86, 0.20 + slot * 0.16),
   };
   return { x: start.x, y: WORLD.h * start.y };

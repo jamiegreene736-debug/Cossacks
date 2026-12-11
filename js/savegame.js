@@ -27,7 +27,7 @@ const WORLD_ARRAYS = [
 ];
 const WORLD_VALUES = [
   'time', 'winner', 'checkT', 'speed', 'killLog', 'sides', 'difficulty', 'navigationVersion',
-  'worldCountry', 'startMode',
+  'worldCountry', 'startMode', 'river',
 ];
 
 function encodeNumber(value) {
@@ -202,6 +202,8 @@ export function restoreGameSnapshot(snapshot) {
     enemyNation: data.sides[1].nation,
     difficulty,
     worldCountry: data.worldCountry,
+    // Original campaigns can have whole settlements in the new riverbed.
+    river: data.river === true,
     sides: data.sides,
   });
 

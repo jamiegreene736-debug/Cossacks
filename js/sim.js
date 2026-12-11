@@ -10,6 +10,7 @@ import {
   WORLD, NATIONS, UNIT_TYPES, BUILDING_TYPES, defaultStartPositionForSlot,
   normalizeCpuDifficulty, PIKE_VS_CAV, CAV_CHARGE_BONUS, SQUARE_VS_CAV,
 } from './config.js';
+import { crossesWater } from './river.js';
 import { circusProfile } from './gfx/circus-buildings.js';
 import { normalizeWorldCountry } from './countries.js';
 import { advanceCharacterGait } from './character-animation.js';
@@ -172,7 +173,7 @@ function routeAroundParkedAllies(world, unit) {
   });
   const localWorld = {
     time: world.time, sides: world.sides, buildings: world.buildings, resources: world.resources.concat(obstacles),
-    navigationVersion: world.navigationVersion,
+    river: world.river, navigationVersion: world.navigationVersion,
   };
   const path = findUnitPath(localWorld, unit.x, unit.y, unit.orderX, unit.orderY, unit.radius + 2, 256);
   const end = path.at(-1);
@@ -190,6 +191,16 @@ function setMovementFacing(unit, directionX, dt) {
   const current = Number.isFinite(unit.visualFacing) ? unit.visualFacing : target;
   const blend = Math.min(1, Math.max(0.18, dt * 12));
   unit.visualFacing = current + (target - current) * blend;
+}
+
+// Retreat, collision recovery and crowd separation can bypass the planner.
+// Retain motion along the bank when a push would otherwise enter the water.
+function keepOnLand(u, x, y) {
+  const pad = u.radius + 2;
+  if ((x === u.x && y === u.y) || !crossesWater(x, y, u.x, u.y, pad)) return;
+  if (!crossesWater(x, y, u.x, y, pad)) u.y = y;
+  else if (!crossesWater(x, y, x, u.y, pad)) u.x = x;
+  else { u.x = x; u.y = y; }
 }
 
 function clampPos(u) {
@@ -260,6 +271,7 @@ export function createWorld(opts) {
     speed: 1, killLog: {},
     difficulty: normalizeCpuDifficulty(opts?.difficulty),
     startMode: opts?.startMode === 'unlimited' ? 'unlimited' : 'standard',
+    river: opts?.river !== false,
     navigationVersion: 0,
     sepGrid: new FlatGrid(20, WORLD.w, WORLD.h),
     tgtGrid: new FlatGrid(64, WORLD.w, WORLD.h),
@@ -1171,6 +1183,7 @@ export function step(world, dt) {
       if (!u.wallMount && !u.wallAscent && !u.wallTravel) {
         resolveUnitFortificationCollision(u, blockingFortifications, world.time, world);
         resolveUnitStructureCollision(u, nearbyGroundBuildings(world, u));
+        if (world.river) keepOnLand(u, u.px, u.py);
       }
     }
   }
@@ -1222,6 +1235,7 @@ export function step(world, dt) {
     resolveUnitFortificationCollision(u, blockingFortifications, world.time, world);
     resolveUnitStructureCollision(u, nearbyGroundBuildings(world, u));
     clampPos(u);
+    if (world.river) keepOnLand(u, u.px, u.py);
     if (touchesParkedAlly && (u.type === 'gun' || u.type === 'starwars_pulse_cannon')
       && u.state === 'move' && world.time >= (u.formationRetryAt || 0)
       && Math.hypot(u.x - u.px, u.y - u.py) < u.speed * dt * 0.2

@@ -3,6 +3,7 @@
 // result back into natural-looking waypoints around walls and settlement props.
 
 import { resourceObstacleDiscs } from './resource-visuals.js';
+import { crossesWater, WEST, EAST, NORTH, SOUTH } from './river.js';
 import { WORLD } from './config.js';
 import { fortificationAxis, gateGroundDrums, isGatePassable, lineHitsFortificationMasonry } from './fortifications.js';
 import {
@@ -95,6 +96,7 @@ export function nearbyGroundBuildings(world, unit) {
 }
 
 export function pointBlocksGround(world, x, y, clearance = 7) {
+  if (world.river && crossesWater(x, y, x, y, clearance)) return true;
   if (x < clearance || y < clearance || x > WORLD.w - clearance || y > WORLD.h - clearance) return true;
   const candidates = clearance <= PADDED_CLEARANCE ? localCell(world, x, y) : world;
   for (const building of candidates.buildings) {
@@ -111,6 +113,7 @@ export function pointBlocksGround(world, x, y, clearance = 7) {
 }
 
 export function segmentBlocksGround(world, x0, y0, x1, y1, clearance = 7) {
+  if (world.river && crossesWater(x0, y0, x1, y1, clearance)) return true;
   const sameCell = Math.floor(x0 / LOCAL_CELL) === Math.floor(x1 / LOCAL_CELL)
     && Math.floor(y0 / LOCAL_CELL) === Math.floor(y1 / LOCAL_CELL);
   const candidates = clearance <= PADDED_CLEARANCE && sameCell ? localCell(world, x0, y0) : world;
@@ -191,7 +194,7 @@ function nearestNavigableNode(world, x, y, clearance) {
   const originBlocked = pointBlocksGround(world, x, y, clearance);
   let best = -1;
   let bestDistance = Infinity;
-  for (let radius = 0; radius <= 6; radius++) {
+  for (let radius = 0; radius <= (world.river ? 10 : 6); radius++) {
     for (let row = oy - radius; row <= oy + radius; row++) {
       for (let col = ox - radius; col <= ox + radius; col++) {
         if (col < 0 || row < 0 || col >= COLS || row >= ROWS) continue;
@@ -285,6 +288,10 @@ function occupancyGrid(world, clearance) {
       }
     }
   };
+  if (world.river) {
+    mark((WEST + EAST) / 2, (NORTH + SOUTH) / 2, (EAST - WEST) / 2 + clearance,
+      (SOUTH - NORTH) / 2 + clearance, (x, y) => crossesWater(x, y, x, y, clearance));
+  }
   for (const b of cache.shapes) {
     const f = structureObstacleFrame(b, clearance);
     const extent = obstacleExtent(world, b, f, clearance);
@@ -367,6 +374,13 @@ function gateGridLinks(world, gates, clearance) {
   return links;
 }
 
+// A formation may request hundreds of paths in a single tick. Each search
+// runs synchronously and returns independent world points. Reuse the grid
+// buffers instead of allocating over a megabyte for each marching soldier.
+const cameFrom = new Int32Array(NODE_COUNT);
+const scores = new Float64Array(NODE_COUNT);
+const closed = new Uint8Array(NODE_COUNT);
+
 export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7, maxExpanded = NODE_COUNT) {
   const start = { x: startX, y: startY };
   let goal = { x: goalX, y: goalY };
@@ -409,9 +423,7 @@ export function findUnitPath(world, startX, startY, goalX, goalY, clearance = 7,
   if (startNode < 0 || goalNode < 0) return [];
   if (pointBlocksGround(world, goalX, goalY, clearance)) goal = worldPoint(goalNode);
   const open = new MinHeap();
-  const cameFrom = new Int32Array(NODE_COUNT);
-  const scores = new Float64Array(NODE_COUNT);
-  const closed = new Uint8Array(NODE_COUNT);
+  closed.fill(0);
   const { blocked, edges, links } = occupancyGrid(world, clearance);
   const crossedGates = new Map();
   cameFrom.fill(-1);

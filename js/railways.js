@@ -1,3 +1,4 @@
+import { riverReserve } from './river.js';
 import { BUILDING_TYPES, WORLD } from './config.js';
 import { circuitLength, circuitPoint, nearVillageRail, LOOP_HALF_STRAIGHT, STATION_TRACK_OFFSETS, TRACK_LENGTH } from './railway-geometry.js';
 import { structuresOverlap } from './obstacles.js';
@@ -153,7 +154,8 @@ export function validateTrackPlacement(world, side, x, y, options = {}) {
   const outside = trackEndpoints(candidate)
     .some(point => point.x < 20 || point.y < 20 || point.x > WORLD.w - 20 || point.y > WORLD.h - 20);
   if (outside) return { ...snapped, ok: false, message: 'Keep rail segments inside the map boundary.' };
-  if (nearVillageRail(world, candidate.x, candidate.y, TRACK_LENGTH / 2 + 32)
+  if ((world.river && riverReserve(candidate.x, candidate.y, TRACK_LENGTH / 2 + 20))
+    || nearVillageRail(world, candidate.x, candidate.y, TRACK_LENGTH / 2 + 32)
     || !buildingFootprintClear(world, side, candidate)) {
     return { ...snapped, ok: false, message: 'The rail bed needs a clear connected path.' };
   }

@@ -57,7 +57,7 @@ test('terrain keeps photographic material detail through inspection zoom', async
 
 test('terrain composition lights the ground before upright scenery', async () => {
   const source = await readFile(new URL('../js/gfx/terrain.js', import.meta.url), 'utf8');
-  const build = source.slice(source.lastIndexOf('function buildTerrain()'));
+  const build = source.slice(source.lastIndexOf('function buildTerrain('));
 
   const meadow = build.indexOf('paintMeadowTexture(g, S)');
   const relief = build.indexOf('paintGrassRelief(g, S)');
@@ -75,7 +75,7 @@ test('terrain composition lights the ground before upright scenery', async () =>
   assert.ok(litter < boardLighting && boardLighting < grain, 'ground incidents must share the board lighting');
   assert.ok(grain < scenery, 'ground grain must not muddy upright trees and rock facets');
   assert.ok(litter < build.indexOf('paintParcel(g, p)'), 'meadow debris must be underneath farms');
-  assert.ok(litter < build.indexOf('paintStream(g, stream, seed + 5)'), 'grass cannot overprint the river or bridge');
+  assert.ok(litter < build.indexOf('paintRiver(g, drawTerrainPebble, drawCountryVegetation)'), 'grass cannot overprint the river or bridge');
 });
 
 test('flock selection follows the local turf-to-straw material field', async () => {
