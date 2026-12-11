@@ -9,12 +9,12 @@ import { createBuilding, validatePlacement } from '../js/economy.js';
 import { BANKS, BRIDGES, MID, NORTH, SOUTH, crossesWater, riverReserve } from '../js/river.js';
 import { findUnitPath, pointBlocksGround, segmentBlocksGround } from '../js/navigation.js';
 
-test('England can expand west and all five settlements and their deposits start on dry land', () => {
+test('England can expand west and all six settlements and their deposits start on dry land', () => {
   const w = createWorld();
   const { x, y } = w.sides[0].startPosition;
   assert.ok(x > 1800 && y === WORLD.h / 2);
   assert.equal(validatePlacement(w, 0, 'house', x - 600, y).ok, true);
-  assert.equal(w.sides.length, 5);
+  assert.equal(w.sides.length, 6);
   for (const item of [...w.resources, ...w.buildings]) {
     assert.ok(!riverReserve(item.x, item.y, item.radius), item.type);
   }

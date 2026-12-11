@@ -1,3 +1,4 @@
+import { productionFront } from './production-rally.js';
 // Battle simulation: unit behavior, combat, morale, projectiles, particles.
 // Runs at a fixed 30hz step; rendering interpolates between steps.
 //
@@ -27,7 +28,7 @@ import {
   isGatePassable, isWallSegmentType, updateWallAssignment,
 } from './fortifications.js';
 import {
-  NAV_CELL, assignUnitPath, clearUnitPath, findUnitPath, nearbyGroundBuildings, pointBlocksGround, segmentBlocksGround,
+  NAV_CELL, travelMap, assignUnitPath, clearUnitPath, findUnitPath, nearbyGroundBuildings, pointBlocksGround, segmentBlocksGround,
 } from './navigation.js';
 import {
   distanceToStructure, nearestPointOutsideStructure, resolveUnitStructureCollision,
@@ -41,8 +42,12 @@ import {
 import { trainImpacts, updatePassengers } from './train-passengers.js';
 import { getTrainCarriagePoses, stepTrains } from './railways.js';
 
+function isMounted(unit) {
+  return unit.type === 'cav' || unit.type === 'undead_cavalry';
+}
+
 function hasAttackPoses(unit) {
-  return unit.nation === 'nightmare_circus' || unit.nation === 'starwars';
+  return unit.nation === 'pirates' || unit.nation === 'nightmare_circus' || unit.nation === 'starwars';
 }
 
 const PARTICLE_CAP = 900;
@@ -249,6 +254,10 @@ export function createWorld(opts) {
       nation, team: 0, controller: 'ai',
       label: 'Allied town', startPosition: defaultStartPositionForSlot(0, index + 2),
     })),
+    ...(![playerNation, enemyNation, ...allyNations, enemyAllyNation].includes('pirates') ? [{
+      nation: 'pirates', team: RIVAL_TEAM, controller: 'ai',
+      label: 'Undead Pirate Empire', startPosition: defaultStartPositionForSlot(RIVAL_TEAM, 2),
+    }] : []),
   ];
   const sides = Array.isArray(opts?.sides) && opts.sides.length >= 2
     ? opts.sides.map((side, sideIndex) => ({
@@ -347,6 +356,8 @@ export function damage(world, victim, amount, attacker) {
   if (!victim.alive) return false;
   if (victim.entityKind === 'building' && BUILDING_TYPES[victim.type]?.peacefulCivic) return false;
   if (isPeaceTime(world) && isHostilePair(attacker, victim)) return false;
+  if (attacker?.inspiredUntil > world.time && attacker.nation === 'pirates') amount *= 1.15;
+  if (victim.type === 'siege_crab') amount *= .8;
   victim.hp -= amount;
   if (amount > 0 && victim.complete && isWallSegmentType(victim.type)) {
     igniteBuilding(victim);
@@ -357,7 +368,8 @@ export function damage(world, victim, amount, attacker) {
     }
   }
   if (amount > 0 && victim.entityKind === 'building' && victim.hp > 0
-    && (victim.nation || world.sides[victim.side].nation) === 'england' && britishLots[victim.type]) {
+    && (((victim.nation || world.sides[victim.side].nation) === 'england' && britishLots[victim.type])
+      || victim.nation === 'pirates')) {
     sfx.structureHit(victim.type, victim.x, victim.y);
     if (victim.complete && !victim.ignited && victim.hp <= victim.maxHp * .66) igniteBuilding(victim);
   }
@@ -442,7 +454,23 @@ function kill(world, entity, attacker = null) {
   s.alive--; s.losses++;
   onUnitKilled(world, u);
   if (Number.isInteger(attacker?.side) && areHostileSides(world, attacker.side, u.side)) {
-    world.sides[attacker.side].kills++;
+    const faction = world.sides[attacker.side];
+    faction.kills++;
+    if (faction.nation === 'pirates' && u.type !== 'villager' && !isPeaceTime(world)
+      && faction.population + faction.queuedPopulation < faction.popCap
+      && Math.random() < .15) {
+      // A defender may have fallen on a rampart or over the river. Find
+      // solid land before raising a ground unit, without overwriting the victim.
+      let grave = u;
+      if (pointBlocksGround(world, u.x, u.y, 7)) {
+        const hall = world.buildings.find(b => b.alive && b.id === faction.townCenterId);
+        grave = hall && productionFront(world, hall, 7, 24);
+      }
+      if (grave) {
+        const risen = spawnUnit(world, attacker.side, 'skeleton_pirate', grave.x, grave.y);
+        risen.raisedAt = world.time;
+      }
+    }
   }
   world.pendingDecals.push({
     kind: u.type === 'gun' ? 'wreck' : 'corpse',
@@ -522,7 +550,8 @@ function fireSpecialBolt(world, u, target, distance, accMul = 1) {
   // The emitter flash is painted in the release pose. Register the first
   // frame of its trail to that same point in the rotating view.
   const frontier = u.nation === 'starwars';
-  const sourceElevation = unitElevation(u) + (witch ? WITCH_WAND_HEIGHT
+  const sourceElevation = unitElevation(u) + (u.nation === 'pirates' ? u.type === 'phantom_ship' ? 23 : 29
+    : witch ? WITCH_WAND_HEIGHT
     : frontier ? u.projectileKind === 'ion' ? 29 : u.type === 'villager' ? 26 : 28 : 13);
   const targetElevation = unitElevation(target) + (isBroomWitch(target) ? WITCH_RIDER_CHEST : 0);
   const wandHeading = witch ? Math.atan2(ny, nx) : undefined;
@@ -541,9 +570,9 @@ function fireSpecialBolt(world, u, target, distance, accMul = 1) {
     elevation: sourceElevation, previousElevation: sourceElevation, previousProgress: 0,
     sx: muzzleX, sy: muzzleY, x: muzzleX, y: muzzleY, px: muzzleX, py: muzzleY,
     tx, ty, t: 0, dur: Math.min(0.78, Math.max(0.22, distance / 520)), arc: 0,
-    dmg: u.dmg, splash: u.splash || 0, target, hit, attackerId: u.id,
+    dmg: u.dmg, splash: u.splash || 0, target, hit, attackerId: u.id, sourceSide: u.side,
   });
-  if (!frontier) flash(world, muzzleX, muzzleY, u.projectileKind === 'cotton_candy', sourceElevation, wandHeading);
+  if (!frontier && u.nation !== 'pirates') flash(world, muzzleX, muzzleY, u.projectileKind === 'cotton_candy', sourceElevation, wandHeading);
   sfx.specialShot(u.projectileKind, u.x);
 }
 
@@ -556,7 +585,7 @@ function impactSpecialBolt(world, projectile) {
   if (projectile.splash <= 0) return;
   world.tgtGrid.forEach(projectile.tx, projectile.ty, projectile.splash, index => {
     const unit = world.active[index];
-    if (!unit?.alive || unit === projectile.target || areAlliedSides(world, unit.side, attacker?.side)) return;
+    if (!unit?.alive || unit === projectile.target || areAlliedSides(world, unit.side, attacker?.side ?? projectile.sourceSide)) return;
     const distance = Math.hypot(unit.x - projectile.tx, unit.y - projectile.ty);
     if (distance <= projectile.splash) {
       damage(world, unit, projectile.dmg * (1 - 0.65 * distance / projectile.splash), attacker);
@@ -574,7 +603,7 @@ export function launchBuildingTorch(world, u, building, amount, usesReload = fal
   const nx = dx / distance;
   const ny = dy / distance;
   const visualY = u.y - (u.wallElevation || 0);
-  const startReach = u.type === 'cav' ? 12 : 8;
+  const startReach = isMounted(u) ? 12 : 8;
   const projectile = {
     kind: 'torch', frontier: u.nation === 'starwars', sx: u.x + nx * startReach, sy: visualY + ny * startReach - 9,
     x: u.x + nx * startReach, y: visualY + ny * startReach - 9,
@@ -589,7 +618,7 @@ export function launchBuildingTorch(world, u, building, amount, usesReload = fal
   u.torchT = 0.48;
   u.fireT = Math.max(u.fireT, 0.18);
   u.facing = dx >= 0 ? 1 : -1;
-  sfx.torchThrow(u.x, u.type === 'cav');
+  sfx.torchThrow(u.x, isMounted(u));
   return projectile;
 }
 
@@ -772,6 +801,7 @@ function updateUnit(world, u, dt, routes) {
     passengerFire(world, u);
     return;
   }
+  const ground = travelMap(world, u);
   const animateAttack = hasAttackPoses(u);
   if (animateAttack) u.performanceWindup = null;
 
@@ -901,7 +931,7 @@ function updateUnit(world, u, dt, routes) {
       let rate = 1;
       if (u.formation === 'square') rate = 0.75;
       const cannonWorker = u.unitType === 'woman_villager';
-      if (u.type !== 'gun' && !cannonWorker && fireBlocked(world, u, t, d)) {
+      if (u.type !== 'gun' && u.type !== 'phantom_ship' && !cannonWorker && fireBlocked(world, u, t, d)) {
         // rear rank: mostly hold fire, sometimes shoot past shoulders
         if (Math.random() < 0.2) fireMusket(world, u, t, d, 0.7);
         else u.reload = 0.6 + Math.random() * 0.9;
@@ -961,7 +991,7 @@ function updateUnit(world, u, dt, routes) {
       && Math.abs(u.navigationFailedX - u.orderX) < 0.01
       && Math.abs(u.navigationFailedY - u.orderY) < 0.01;
     if (!u.navigationPath?.length && !routeAlreadyFailed
-      && segmentBlocksGround(world, u.x, u.y, u.orderX, u.orderY, u.radius + 2)) {
+      && segmentBlocksGround(ground, u.x, u.y, u.orderX, u.orderY, u.radius + 2)) {
       // Spread large AI deployments over several ticks. Leave the order
       // intact for the next tick, without walking into an unplanned obstacle.
       if (world.sides[u.side]?.controller === 'ai' && !u.job && !u.wallOrder
@@ -975,7 +1005,7 @@ function updateUnit(world, u, dt, routes) {
       let waypoint = u.navigationPath[u.navigationIndex];
       if (u.navigationVersion !== world.navigationVersion) {
         u.navigationVersion = world.navigationVersion;
-        if (segmentBlocksGround(world, u.x, u.y, waypoint.x, waypoint.y, u.radius + 2)) {
+        if (segmentBlocksGround(ground, u.x, u.y, waypoint.x, waypoint.y, u.radius + 2)) {
           if (!assignUnitPath(world, u, u.navigationGoalX, u.navigationGoalY)) {
             u.orderX = NaN;
             u.orderY = NaN;
@@ -990,7 +1020,7 @@ function updateUnit(world, u, dt, routes) {
       // as the next leg is clear instead of pushing forever against that unit.
       const next = u.navigationPath[u.navigationIndex + 1];
       if (next && Math.hypot(u.x - waypoint.x, u.y - waypoint.y) < NAV_CELL
-        && !segmentBlocksGround(world, u.x, u.y, next.x, next.y, u.radius + 2)) {
+        && !segmentBlocksGround(ground, u.x, u.y, next.x, next.y, u.radius + 2)) {
         waypoint = next;
         u.navigationIndex++;
       }
@@ -1004,7 +1034,7 @@ function updateUnit(world, u, dt, routes) {
   // A chase has a moving destination and no formation orderX. Follow its
   // waypoints between ticks just as a ground order does, including corners.
   if (shouldEngageTarget && Number.isFinite(destX)
-    && segmentBlocksGround(world, u.x, u.y, destX, destY, u.radius + 2)) {
+    && segmentBlocksGround(ground, u.x, u.y, destX, destY, u.radius + 2)) {
     const goalMoved = !Number.isFinite(u.navigationGoalX)
       || Math.hypot(u.navigationGoalX - destX, u.navigationGoalY - destY) > 18;
     if (goalMoved || u.navigationVersion !== world.navigationVersion || !u.navigationPath) {
@@ -1040,10 +1070,10 @@ function updateUnit(world, u, dt, routes) {
         let nextX = oldX + nx * travel;
         let nextY = oldY + ny * travel;
         const clearance = u.radius + 2;
-        const startsBlocked = pointBlocksGround(world, oldX, oldY, clearance);
+        const startsBlocked = pointBlocksGround(ground, oldX, oldY, clearance);
         if (!startsBlocked && (
-          pointBlocksGround(world, nextX, nextY, clearance)
-          || segmentBlocksGround(world, oldX, oldY, nextX, nextY, clearance)
+          pointBlocksGround(ground, nextX, nextY, clearance)
+          || segmentBlocksGround(ground, oldX, oldY, nextX, nextY, clearance)
         )) {
           const routeX = Number.isFinite(u.orderX) ? u.orderX : destX;
           const routeY = Number.isFinite(u.orderY) ? u.orderY : destY;
@@ -1059,8 +1089,8 @@ function updateUnit(world, u, dt, routes) {
               nextY = oldY + wy / wd * rerouteTravel;
             }
           }
-          if (!waypoint || pointBlocksGround(world, nextX, nextY, clearance)
-            || segmentBlocksGround(world, oldX, oldY, nextX, nextY, clearance)) {
+          if (!waypoint || pointBlocksGround(ground, nextX, nextY, clearance)
+            || segmentBlocksGround(ground, oldX, oldY, nextX, nextY, clearance)) {
             nextX = oldX;
             nextY = oldY;
           }
@@ -1075,7 +1105,7 @@ function updateUnit(world, u, dt, routes) {
       u.moving = movedDistance > 0.001;
       if (u.moving) u.animT += dt;
       setMovementFacing(u, nx, dt);
-      if (u.type === 'cav') u.charge = Math.min(1, u.charge + dt / 1.4);
+      if (isMounted(u)) u.charge = Math.min(1, u.charge + dt / 1.4);
     } else if (!Number.isNaN(u.orderX)) {
       const hasNextWaypoint = u.navigationPath?.length
         && u.navigationIndex < u.navigationPath.length - 1;
@@ -1092,7 +1122,7 @@ function updateUnit(world, u, dt, routes) {
         if (u.state === 'move') u.state = 'idle';
       }
     }
-  } else if (u.type === 'cav') {
+  } else if (isMounted(u)) {
     u.charge = Math.max(0, u.charge - dt * 2);
   }
 }
@@ -1102,16 +1132,28 @@ function meleeStrike(world, u, t) {
   u.meleeCd = u.meleeRate * (0.85 + Math.random() * 0.3);
   u.fireT = 0.12;
   let dmg = u.meleeDmg * (0.8 + Math.random() * 0.4);
-  if (u.type === 'pike' && t.type === 'cav') dmg *= PIKE_VS_CAV;
-  if (u.type === 'cav') {
+  if (u.type === 'pike' && isMounted(t)) dmg *= PIKE_VS_CAV;
+  if (isMounted(u)) {
     dmg *= 1 + CAV_CHARGE_BONUS * u.charge;
-    if (t.formation === 'square' && t.type !== 'cav') dmg *= SQUARE_VS_CAV;
+    if (t.formation === 'square' && !isMounted(t)) dmg *= SQUARE_VS_CAV;
     u.charge = Math.max(0, u.charge - 0.5);
   }
-  if (t.entityKind === 'building') {
+  if (u.type === 'kraken' || u.type === 'siege_crab') {
+    // Claws crush fortifications. A tentacle slam strikes the ranks
+    // surrounding its actual target once, never the Kraken's own crew.
+    if (u.type === 'kraken' && t.entityKind !== 'building') {
+      world.tgtGrid.forEach(t.x, t.y, 55, i => {
+        const other = world.active[i];
+        if (other?.alive && other !== t && areHostileSides(world, u.side, other.side)
+          && Math.hypot(other.x - t.x, other.y - t.y) < 55) damage(world, other, dmg * .5, u);
+      });
+    }
+    sfx.specialImpact('broadside', u.x);
+    damage(world, t, t.entityKind === 'building' ? dmg * 4 : dmg, u);
+  } else if (t.entityKind === 'building') {
     launchBuildingTorch(world, u, t, dmg);
   } else {
-    sfx.melee(u.x, u.type === 'cav' || t.type === 'cav');
+    sfx.melee(u.x, isMounted(u) || isMounted(t));
     damage(world, t, dmg, u);
   }
 }
@@ -1123,7 +1165,7 @@ function stepBuildingFires(world, dt) {
     if (intensity <= 0) continue;
     // These facades already emit roof smoke and embers in view space.
     const nation = building.nation || world.sides[building.side].nation;
-    if (circusProfile(building, nation) || (nation === 'england' && britishLots[building.type])) continue;
+    if (nation === 'pirates' || circusProfile(building, nation) || (nation === 'england' && britishLots[building.type])) continue;
     building.fireEmitT = (building.fireEmitT || 0) - dt;
     if (building.fireEmitT > 0) continue;
     building.fireEmitT = 0.22 - intensity * 0.11 + Math.random() * 0.07;
@@ -1184,6 +1226,18 @@ export function step(world, dt) {
   world.sepGrid.build(active);
   world.tgtGrid.build(active);
 
+  // Refresh the captain's non-stacking damage bonus four times a second.
+  if (!isPeaceTime(world) && Math.floor(world.time * 4) !== Math.floor((world.time - dt) * 4)) {
+    for (const captain of active) {
+      if (captain.type !== 'pirate_captain' || captain.state === 'flee') continue;
+      world.tgtGrid.forEach(captain.x, captain.y, 140, i => {
+        const mate = active[i];
+        if (mate.side === captain.side && mate !== captain && mate.type !== 'villager'
+          && Math.hypot(mate.x - captain.x, mate.y - captain.y) <= 140) mate.inspiredUntil = world.time + .3;
+      });
+    }
+  }
+
   stepEconomy(world, dt);
   stepBuildingFires(world, dt);
 
@@ -1210,7 +1264,7 @@ export function step(world, dt) {
       stepWitchFlight(u, dt);
       if (!u.wallMount && !u.wallAscent && !u.wallTravel) {
         resolveGroundContact(world, u);
-        if (world.river) keepOnLand(u, u.px, u.py);
+        if (world.river && u.type !== 'phantom_ship') keepOnLand(u, u.px, u.py);
       }
     }
   }
@@ -1261,7 +1315,7 @@ export function step(world, dt) {
     });
     resolveGroundContact(world, u);
     clampPos(u);
-    if (world.river) keepOnLand(u, u.px, u.py);
+    if (world.river && u.type !== 'phantom_ship') keepOnLand(u, u.px, u.py);
     if (touchesParkedAlly && (u.type === 'gun' || u.type === 'starwars_pulse_cannon')
       && u.state === 'move' && world.time >= (u.formationRetryAt || 0)
       && Math.hypot(u.x - u.px, u.y - u.py) < u.speed * dt * 0.2
@@ -1303,7 +1357,7 @@ export function step(world, dt) {
     if (p.t >= p.dur) {
       if (p.kind === 'tower') impactTowerShot(world, p);
       else if (p.kind === 'torch') impactTorch(world, p);
-      else if (['arcane', 'spectral', 'nightmare', 'cotton_candy', 'plasma', 'ion'].includes(p.kind)) {
+      else if (['arcane', 'spectral', 'nightmare', 'cotton_candy', 'plasma', 'ion', 'balefire', 'broadside'].includes(p.kind)) {
         impactSpecialBolt(world, p);
       }
       else explodeShell(world, p);

@@ -121,6 +121,8 @@ export function commandSoundProfile(kind = 'move') {
 
 export function specialProjectileProfile(kind) {
   return {
+    balefire: { body: 189, end: 72, snap: 1750, volume: .086, whisper: true },
+    broadside: { body: 87, end: 39, snap: 930, volume: .16, heavy: true },
     plasma: { body: 1850, end: 520, snap: 3900, volume: 0.105, twang: true },
     ion: { body: 620, end: 110, snap: 2450, volume: 0.22, twang: true, heavy: true },
     arcane: { body: 1568, end: 2350, snap: 5200, volume: 0.08, chime: true },

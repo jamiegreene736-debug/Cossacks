@@ -2,11 +2,21 @@
 
 A browser-based real-time strategy game about building an 18th-century
 settlement into an empire and fielding armies at *Cossacks* scale. In the default
-English start, England, Hogwarts and StarWars face the Ottoman Empire and
-Nightmare Circus on a 9,600 × 6,000 battlefield. Three stone bridges cross
+English start, England, Hogwarts and StarWars face the Ottoman Empire,
+Nightmare Circus and the Undead Pirate Empire on a 9,600 × 6,000 battlefield. Three stone bridges cross
 the central river. Troops can march abreast across each deck or take the
 long way around the north or south end. The minimap marks all three spans.
-Older campaigns keep their original passable terrain when loaded.
+Older campaigns keep their original terrain and lineups when loaded.
+
+[Watch the pirate port, construction and a staged battle](docs/images/undead-pirate-empire.mp4)
+
+The pirate port stands on the northeast bank. Shipwreck Hall trains deckhands,
+the Crooked Anchor recruits skeletons, musketeers and captains, and the
+shipyard launches amphibious Phantom Ships and armored siege crabs. Undead
+cavalry ride from the stables. Skull Keep can call one Kraken after the
+ten-minute truce. Captains give nearby crew a non-stacking 15% damage bonus.
+Pirate kills have a 15% chance to raise a fallen enemy soldier as a skeleton
+when population space permits. Click a pirate or building to inspect it.
 
 The game has no runtime dependencies or build step. Military troops, effects,
 sound, and the Ottoman settlement are generated procedurally with plain HTML,
@@ -65,7 +75,7 @@ and start. The gate begins selected. The local inspection uses a separate sessio
   weapons remain explicit-order only. Women villagers wheel out a compact
   cannon whose direct hit instantly defeats a soldier; civilians and buildings
   receive its ordinary damage instead.
-- Destroy both rival Town Centers while protecting your team's towns. A sudden
+- Destroy all rival Town Centers while protecting your team's towns. A sudden
   rainbow breaks over the battlefield when your team wins.
 - Choose any of 195 countries for the World Park identity. The catalogue uses
   the 193 UN member states and two permanent observer states; five detailed

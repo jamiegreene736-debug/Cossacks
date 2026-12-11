@@ -153,6 +153,19 @@ function getProductionFrameSlice(sourceW, sourceFrame, frameXBounds, destW) {
 }
 
 const ART_URLS = Object.freeze({
+  pirate_barracks: new URL('../../assets/buildings/pirate-barracks.webp', import.meta.url).href,
+  pirate_castle: new URL('../../assets/buildings/pirate-castle.webp', import.meta.url).href,
+  pirate_dairy_barn: new URL('../../assets/buildings/pirate-dairy_barn.webp', import.meta.url).href,
+  pirate_foundry: new URL('../../assets/buildings/pirate-foundry.webp', import.meta.url).href,
+  pirate_house: new URL('../../assets/buildings/pirate-house.webp', import.meta.url).href,
+  pirate_lumber_camp: new URL('../../assets/buildings/pirate-lumber_camp.webp', import.meta.url).href,
+  pirate_marketplace: new URL('../../assets/buildings/pirate-marketplace.webp', import.meta.url).href,
+  pirate_mill: new URL('../../assets/buildings/pirate-mill.webp', import.meta.url).href,
+  pirate_mine: new URL('../../assets/buildings/pirate-mine.webp', import.meta.url).href,
+  pirate_stable: new URL('../../assets/buildings/pirate-stable.webp', import.meta.url).href,
+  pirate_tower: new URL('../../assets/buildings/pirate-tower.webp', import.meta.url).href,
+  pirate_town_center: new URL('../../assets/buildings/pirate-town_center.webp', import.meta.url).href,
+
   universalPrinterShop: new URL('../../assets/buildings/universal-3d-printing-shop.png', import.meta.url).href,
   printedCollectibles: new URL('../../assets/items/printed-collectibles.png', import.meta.url).href,
   englishTownCenter: new URL('../../assets/buildings/english-town-center.png', import.meta.url).href,

@@ -8,6 +8,10 @@ import { structureObstacleFrame } from './obstacles.js';
 import { clearUnitPath, pointBlocksGround } from './navigation.js';
 
 const UNIT_FORMATION_FOOTPRINT = Object.freeze({
+  phantom_ship: Object.freeze({ across: 86, depth: 72 }),
+  kraken: Object.freeze({ across: 72, depth: 60 }),
+  siege_crab: Object.freeze({ across: 52, depth: 42 }),
+  undead_cavalry: Object.freeze({ across: 38, depth: 28 }),
   villager: Object.freeze({ across: 16, depth: 15 }),
   musk: Object.freeze({ across: 22, depth: 18 }),
   pike: Object.freeze({ across: 22, depth: 18 }),
@@ -146,7 +150,7 @@ export function applyMoveOrder(units, dx, dy, formation, options = {}) {
 }
 
 export function usesExteriorMuster(nation) {
-  return nation === 'starwars' || nation === 'ottoman';
+  return nation === 'pirates' || nation === 'starwars' || nation === 'ottoman';
 }
 
 // Use the outside of the home settlement, including buildings added during
