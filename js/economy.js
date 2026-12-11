@@ -12,7 +12,7 @@ import { clearWallFoundations } from './wall-clearing.js';
 import { getResourceVisualProfile } from './resource-visuals.js';
 import { countryParkVariant } from './countries.js';
 import { productionFront, rallyRecruit } from './production-rally.js';
-import { applyMoveOrder, homeGuardRallyPoint } from './formations.js';
+import { applyMoveOrder, homeGuardRallyPoint, usesExteriorMuster } from './formations.js';
 import {
   assignInfantryToWall, dismountWallUnits, fortificationAxis, fortificationFrame,
   fitWallGap, fortificationsOverlap, fortificationsShareEndpoint, isWallSegmentType,
@@ -1332,6 +1332,7 @@ export function setRallyPoint(building, x, y, target = null, onWall = false) {
   const durableTarget = validRallyTarget(building, target) ? target : null;
   building.rallyOnWall = Boolean(onWall && durableTarget?.complete
     && (isFortificationType(durableTarget.type) || durableTarget.type === 'wall_stairs'));
+  building.autoMuster = false;
   building.rallyX = building.rallyOnWall ? x : durableTarget?.x ?? x;
   building.rallyY = building.rallyOnWall ? y : durableTarget?.y ?? y;
   building.rallyTargetId = durableTarget?.id ?? null;
@@ -1367,8 +1368,13 @@ function rallyDestination(unit, target, x, y) {
 
 function applyRallyOrder(world, building, unit) {
   const explicit = Number.isFinite(building.rallyX) && Number.isFinite(building.rallyY);
-  if (!explicit) {
-    const town = unit.type !== 'villager' && world.sides[building.side].nation === 'starwars'
+  const side = world.sides[building.side];
+  // CPU production stores a rally marker. Recompute its facing and the
+  // current perimeter when the recruit actually leaves the queue.
+  const cpuMuster = side.controller === 'ai' && side.nation === 'ottoman'
+    && building.autoMuster && unit.type !== 'villager';
+  if (!explicit || cpuMuster) {
+    const town = unit.type !== 'villager' && usesExteriorMuster(side.nation)
       && getTownCenter(world, building.side);
     const rally = town ? homeGuardRallyPoint(town, sideFrontDirection(world, building.side), { world })
       : productionFront(world, building, 14, 72) || { x: unit.x, y: unit.y };
@@ -1549,14 +1555,27 @@ function resourceMatchesBoost(boost, resourceType) {
     || (boost === 'mineral' && (resourceType === 'gold' || resourceType === 'stone'));
 }
 
-function isResourceDropoff(building, side, resourceType, nation) {
-  if (nation === 'starwars' && building?.type === 'lumber_camp') return false;
-  if (!building?.alive || !building.complete || building.side !== side) return false;
+function ottomanHaul(world, worker) {
+  return world.sides[worker.side]?.nation === 'ottoman' && worker.job?.autoGather;
+}
+
+function isResourceDropoff(building, worker, resourceType, haul = false) {
+  if (worker.nation === 'starwars' && building?.type === 'lumber_camp') return false;
+  if (!building?.alive || !building.complete || building.side !== worker.side) return false;
+  if (haul) return building.type === 'town_center' || building.type === 'mill';
   return building.type === 'town_center'
     || RESOURCE_DROPOFF_TYPES[resourceType]?.includes(building.type);
 }
 
-function findResourceDropoff(world, worker, source, resourceType) {
+function findResourceDropoff(world, worker, source, resourceType, haul = ottomanHaul(world, worker)) {
+  if (haul) {
+    // A nearer mill behind a sealed curtain cannot accept a load. Validate
+    // the approach, and consider the next closest receiver if it is blocked.
+    const receivers = world.buildings.filter(b => isResourceDropoff(b, worker, resourceType, true))
+      .map(b => ({ b, point: nearestPoint(world,b,worker) }))
+      .sort((a,b) => a.point.distance-b.point.distance || a.b.id-b.b.id);
+    return receivers.find(({point}) => canReachJob(world,worker,point))?.b || null;
+  }
   if (source?.type === 'farm') {
     const mill = completedMillForField(world, source);
     if (mill) return mill;
@@ -1565,7 +1584,7 @@ function findResourceDropoff(world, worker, source, resourceType) {
   let nearest = null;
   let nearestDistance = Infinity;
   for (const building of world.buildings) {
-    if (!isResourceDropoff(building, worker.side, resourceType, worker.nation)) continue;
+    if (!isResourceDropoff(building, worker, resourceType)) continue;
     const distance = Math.max(0, Math.hypot(worker.x - building.x, worker.y - building.y)
       - building.radius);
     if (distance >= nearestDistance) continue;
@@ -1796,8 +1815,16 @@ function advanceBuildQueue(world, worker, origin = null) {
   return false;
 }
 
+function canReachJob(world, worker, point) {
+  if (isBroomWitch(worker) || Math.hypot(point.x-worker.x, point.y-worker.y) <= 6) return true;
+  const path = findUnitPath(world, worker.x, worker.y, point.x, point.y, worker.radius + 2);
+  const end = path.at(-1);
+  return end && Math.hypot(end.x-point.x, end.y-point.y) <= (point.arrivalDistance || 5);
+}
+
 export function seekResourceWork(world, worker, requested = null) {
   const frontier = world.sides[worker.side].nation === 'starwars';
+  const haul = world.sides[worker.side].nation === 'ottoman';
   // Mills supply food through their attached fields. Mines and lumber camps
   // also offer renewable work directly, including a workplace just completed.
   const candidates = [];
@@ -1810,25 +1837,26 @@ export function seekResourceWork(world, worker, requested = null) {
     const distance = Math.max(0, Math.hypot(target.x - worker.x, target.y - worker.y) - target.radius);
     candidates.push({ target, distance, workplace });
   }
-  // Frontier workers collect real loads first. Renewable employment keeps
+  // Frontier and Ottoman workers collect real loads first. Renewable employment keeps
   // a settlement productive when all matching deposits are exhausted.
-  candidates.sort((a, b) => (frontier && a.workplace !== b.workplace
+  candidates.sort((a, b) => ((frontier || haul) && a.workplace !== b.workplace
     ? (a.workplace ? 1 : -1) : a.distance - b.distance || a.target.id - b.target.id));
+  const receiver = haul && findResourceDropoff(world, worker, null, null, true);
   for (const { target, workplace } of candidates) {
-    if (!workplace && !findResourceDropoff(world, worker, target, target.resourceType)) continue;
+    if (!workplace && !(haul ? receiver : findResourceDropoff(world, worker, target, target.resourceType))) continue;
     const point = target.type === 'farm' ? getFieldWorkPoint(target, worker.id)
       : nearestPoint(world, target, worker);
-    if (!isBroomWitch(worker) && Math.hypot(point.x - worker.x, point.y - worker.y) > 6) {
-      const path = findUnitPath(world, worker.x, worker.y, point.x, point.y, worker.radius + 2);
-      const end = path.at(-1);
-      if (!end || Math.hypot(end.x - point.x, end.y - point.y) > (point.arrivalDistance || 5)) continue;
-    }
+    if (!canReachJob(world, worker, point)) continue;
     if (assignGatherers(world, [worker], target)) {
       if (requested && workplace) worker.job.resourceType = requested;
       worker.job.autoGather = true;
-      if (frontier) {
+      if (frontier || haul) {
         worker.state = 'move';
         worker.workAction = null;
+      }
+      if (haul) {
+        worker.orderX = point.x;
+        worker.orderY = point.y;
       }
       return true;
     }
@@ -1877,13 +1905,22 @@ function updateWorkers(world, dt) {
         resetDelivery(worker);
       } else {
         const resourceType = worker.job.resourceType || jobTarget?.resourceType;
+        if (worker.job.retryAt > world.time) continue;
         let dropoff = findTarget(world, worker.job.dropoffId);
-        if (!resourceType || !isResourceDropoff(dropoff, worker.side, resourceType, worker.nation)) {
+        if (!resourceType || !isResourceDropoff(dropoff, worker, resourceType, ottomanHaul(world, worker))) {
           dropoff = resourceType
             ? findResourceDropoff(world, worker, jobTarget, resourceType) : null;
           if (dropoff) worker.job.dropoffId = dropoff.id;
         }
         if (!dropoff) {
+          if (ottomanHaul(world, worker)) {
+            worker.state = 'idle';
+            worker.orderX = worker.orderY = NaN;
+            worker.workAction = null;
+            clearVillagerPath(worker);
+            worker.job.retryAt = world.time + 2;
+            continue;
+          }
           endResourceJob(world, worker);
           continue;
         }
@@ -1989,7 +2026,7 @@ function updateWorkers(world, dt) {
       target.hp = Math.max(target.hp, target.maxHp * target.progress);
       if (target.progress >= 1) {
         completeBuilding(world, target);
-        if (worker.nation === 'starwars' && !advanceBuildQueue(world, worker, target)) {
+        if ((worker.nation === 'starwars' || worker.nation === 'ottoman') && !advanceBuildQueue(world, worker, target)) {
           seekResourceWork(world, worker);
         }
       }

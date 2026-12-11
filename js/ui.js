@@ -12,7 +12,7 @@ import {
   MARKET_TRADE_INPUT, MARKET_TRADE_OUTPUT,
 } from './economy.js';
 import { formatPeaceTime, isPeaceTime } from './truce.js';
-import { isPlayerTeam, playerTeam } from './teams.js';
+import { areAlliedSides, isPlayerTeam, playerTeam } from './teams.js';
 import { getVillagerStatus } from './villager-status.js';
 
 import { passengers, TRAIN_SEATS, villageTrain } from './train-passengers.js';
@@ -401,9 +401,9 @@ function formatHourly(value) {
 }
 
 let hudTime = 0;
-export function updateHud(world, selection) {
+export function updateHud(world, selection, inspection = null) {
   const now = performance.now();
-  if (now - hudTime < 200) return;
+  if (now - hudTime < 200 && !inspection && !lastSelectionKey.startsWith('inspect/')) return;
   hudTime = now;
   const player = world.sides[localSide] || world.sides[0];
   const villagerStatus = getVillagerStatus(world, localSide);
@@ -443,6 +443,17 @@ export function updateHud(world, selection) {
     if (event.side === localSide) toast(event.text, event.tone);
   }
 
+  if (inspection) {
+    const { entity, members, group } = inspection;
+    const key = ['inspect',entity.id,group,members.length,Math.ceil(entity.hp),
+      Math.floor((entity.progress || 0)*100)].join('/');
+    if (lastSelectionKey !== key) {
+      renderInspection(world, inspection);
+      lastSelectionKey = key;
+    }
+    updateObjective(world);
+    return;
+  }
   const hasLiveEconomy = selection.length === 0 || selection.some(entity => entity.type === 'villager'
     || (entity.entityKind === 'building'
       && (entity.resourceType || BUILDING_TYPES[entity.type].boost || BUILDING_TYPES[entity.type].market)));
@@ -496,6 +507,28 @@ function refreshEconomyCards(grid, panel, economy, showActual) {
   lastEconomyCards = signature;
   grid.replaceChildren();
   return true;
+}
+
+function renderInspection(world, { entity, group, members }) {
+  const building = entity.entityKind === 'building';
+  const def = building ? BUILDING_TYPES[entity.type] : UNIT_TYPES[entity.unitType || entity.type];
+  const nation = NATIONS[world.sides[entity.side].nation];
+  const relation = areAlliedSides(world,localSide,entity.side) ? 'Ally' : 'Enemy';
+  const status = building && !entity.complete ? ' · ' + Math.floor(entity.progress*100) + '% built' : '';
+  const health = Math.ceil(entity.hp) + ' / ' + entity.maxHp + (building ? ' integrity' : ' HP');
+  lastEconomyCards = null;
+  $('formation-buttons').classList.add('hidden');
+  $('command-grid').replaceChildren();
+  setText($('sel-title'), group ? members.length + ' × ' + def.short : def.short || def.label);
+  setText($('sel-info'), relation + ' · ' + nation.name + status);
+  setText($('sel-detail'), group ? 'In this group · ' + health + ' for inspected unit' : health);
+  setText($('command-context'), 'Inspection only');
+  const note = document.createElement('div');
+  note.className = 'inspection-note';
+  note.textContent = building ? def.description : group
+    ? 'Count includes nearby troops of the same type and side. Click open ground to close.'
+    : 'Double-click this unit to count its type in the group. Click open ground to close.';
+  $('command-grid').appendChild(note);
 }
 
 function renderSelection(world, selection) {
