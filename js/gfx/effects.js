@@ -1918,7 +1918,7 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
   const facade = sprite?.facade;
   if (facade && (facade.sites || fireSites[facade.artKey])) {
     const scale = getBuildingPresentation(building.type, undefined, nation).visualScale;
-    const facing = nation === 'starwars' ? facadeFacing(building.rotation, camera.rotation)
+    const facing = nation === 'starwars' || nation === 'england' ? facadeFacing(building.rotation, camera.rotation)
       : getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation);
     ctx.save();
     ctx.translate(building.x, building.y);
@@ -1960,7 +1960,7 @@ function drawBuildingFires(ctx, world) {
   const extent = rotatedViewHalfExtents(camera, cw, ch);
   const visible = b => {
     const nation = b.nation || world.sides?.[b.side]?.nation;
-    const pad = nation === 'ottoman' || nation === 'hogwarts' ? 440 : frontierProfile(b) ? frontierExtent(b) : 160;
+    const pad = nation === 'england' || nation === 'ottoman' || nation === 'hogwarts' ? 440 : frontierProfile(b) ? frontierExtent(b) : 160;
     const reach = circusProfile(b, nation)?.height || 0;
     return Math.abs(b.x - camera.x) <= extent.x + Math.max(b.w, reach) + pad
       && Math.abs(b.y - camera.y) <= extent.y + Math.max(b.h, reach) + pad;
@@ -1970,7 +1970,7 @@ function drawBuildingFires(ctx, world) {
     if (!building.complete) {
       const nation = building.nation || world.sides?.[building.side]?.nation;
       if (!frontierProfile(building) && !circusProfile(building, nation) && !(nation === 'ottoman' && getOttomanFrame(building))
-        && !(nation === 'hogwarts' && getFacadeDamageSprite(building, nation)?.facade)) continue;
+        && !getFacadeDamageSprite(building, nation)?.facade) continue;
     }
     const health = Math.max(0, building.hp / Math.max(1, building.maxHp));
     const suppression = building.repairing ? Math.min(0.9, (building.repairProgress || 0) * 0.9) : 0;

@@ -24,7 +24,7 @@ const lights = {
 
 const gardenLamps = [[.296,.732], [.566,.75], [.61,.30]];
 let glow;
-function lamp(g, x, y, r, opacity) {
+export function lamp(g, x, y, r, opacity) {
   if (!glow) {
     glow = document.createElement('canvas');
     glow.width = glow.height = 64;
@@ -160,12 +160,12 @@ export function drawRisingCourses(g, sprite, p, time, id, levitate = true) {
   const y = top + h * (1 - rise);
   g.save();
   g.beginPath();
-  g.moveTo(left, top + h);
+  g.moveTo(left, sprite.y + sprite.h);
   for (let i = 0; i < count; i++) {
     const lip = y + courseOffset(i, id, rise);
     g.lineTo(left + i * step, lip); g.lineTo(left + (i + 1) * step, lip);
   }
-  g.lineTo(left + w, top + h); g.closePath(); g.clip();
+  g.lineTo(left + w, sprite.y + sprite.h); g.closePath(); g.clip();
   g.drawImage(sprite.c, sprite.x, sprite.y, sprite.w, sprite.h);
   g.restore();
   if (!levitate || rise <= 0 || rise >= 1) return;

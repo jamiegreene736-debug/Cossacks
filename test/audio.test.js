@@ -295,7 +295,7 @@ test('siege ambience ignores stale, friendly, idle, villager, and out-of-range a
 
 test('siege sound scheduling is layered, rate-limited, and silenced when muted', () => {
   const building = {
-    id: 40, entityKind: 'building', side: 0, x: 500, y: 400, radius: 60,
+    id: 40, ignited: true, entityKind: 'building', side: 0, x: 500, y: 400, radius: 60,
     hp: 420, maxHp: 1000, alive: true, complete: true, lastHostileUnitDamageAt: 99,
   };
   const attacker = {

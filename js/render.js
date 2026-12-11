@@ -1642,6 +1642,7 @@ export function draw(
 
   const buildingReach = b => {
     const nation = b.nation || world.sides[b.side]?.nation;
+    if (nation === 'england' && ['castle', 'tower', 'town_center'].includes(b.type)) return 450;
     return circusProfile(b, nation)?.height || (nation === 'ottoman' ? 410 : frontierExtent(b));
   };
   visibleBuildings.length = 0;

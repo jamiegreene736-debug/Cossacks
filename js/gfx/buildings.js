@@ -10,6 +10,7 @@ import {
   TOWER_RISE, ottomanBase, ottomanFacing, ottomanWidth, drawOttomanTower, finishOttomanFacade,
   ottomanFireSites, drawOttomanSite, drawOttomanCollapse, ottomanBuildLine,
 } from './ottoman-village.js';
+import { britishLots, britishSites, towerRise, finishBritishArt, drawBritishLife, drawHoist } from './british-village.js';
 import { drawVillageLife, drawRisingCourses, constructionHeight } from './hogwarts-village.js';
 import { bakeScorch, drawFallingMasonry } from './hogwarts-damage.js';
 import { drawHogwartsShadow, registerHogwartsShadow, resetHogwartsShadows } from './hogwarts-shadows.js';
@@ -6285,7 +6286,7 @@ export function getBuildingProductionArtSpec(nation, type, variant = 0) {
     return parks[variant % parks.length];
   }
   if (type === 'playground') return { key: nation === 'hogwarts' ? 'hogwartsPlayground' : 'worldPlayground' };
-  if (type === 'printer_shop') return { key: nation === 'hogwarts' ? 'hogwartsPrinterShop' : 'universalPrinterShop' };
+  if (type === 'printer_shop') return { key: (nation === 'hogwarts' || nation === 'england') ? 'hogwartsPrinterShop' : 'universalPrinterShop' };
   if (type === 'school' || type === 'pool' || type === 'beach') {
     return nation === 'ottoman' ? BD_OTTOMAN_BUILDING_ART[type] : BD_HOGWARTS_BUILDING_ART[type];
   }
@@ -6415,8 +6416,7 @@ const BD_NATION_PRESENTATION_SCALE = Object.freeze({
   // Role-specific factors keep allied settlements readable beside normal-size
   // workers while preventing the castle and Town Center from swallowing the
   // battlefield.
-  // The English house doorways occupy about a quarter of the painted width.
-  // At this scale their openings are roughly 40 world units tall.
+  // Retain the original English housing lot for pathfinding and placement.
   england: Object.freeze({ house: 1.42 }),
   hogwarts: Object.freeze({
     default: 0.90,
@@ -6451,7 +6451,7 @@ const BD_NATION_PRESENTATION_SCALE = Object.freeze({
 
 // Ground registration for the English fortress master. The side bastions
 // reach the canvas edges. Their contact lines span the bottom quarter.
-const ENGLISH_CASTLE_ART = Object.freeze({ width: 1327, height: 1185, baseV: 0.87 });
+const ENGLISH_CASTLE_ART = Object.freeze({ width: 1327, height: 1185, baseV: britishLots.castle[1] });
 
 function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null) {
   if (!def) return null;
@@ -6465,7 +6465,8 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
     ? 1 : Math.max(1, (def.visualScale || 1) * nationScale);
   const circus = nation === 'nightmare_circus' && CIRCUS_BUILDINGS[type];
   const frontier = nation === 'starwars' && FRONTIER[type];
-  const villageWidth = circus?.width || frontier?.width || (nation === 'ottoman' && ottomanWidth(type));
+  const british = nation === 'england' && britishLots[type];
+  const villageWidth = british?.[0] || circus?.width || frontier?.width || (nation === 'ottoman' && ottomanWidth(type));
   const artWidth = villageWidth ? villageWidth / visualScale : def.w * profile.artWidthScale;
   const minimumHumanHeights = BD_NATION_MINIMUM_HUMAN_HEIGHTS[nation]?.[type]
     ?? BD_MINIMUM_HUMAN_HEIGHTS[type] ?? 0;
@@ -6499,9 +6500,8 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
     nation,
     artWidth,
     displayArtWidth: artWidth * visualScale,
-    // The Circus canvas overhangs the original timber frame. Keep aisles
-    // and worker access identical for existing villages and AI placement.
-    footprintWidth: circus ? def.w * profile.artWidthScale * visualScale : artWidth * visualScale,
+    // Preserve existing worker access when a painted facade changes width.
+    footprintWidth: circus || british ? def.w * profile.artWidthScale * visualScale : artWidth * visualScale,
     groundRadius,
     minimumHumanHeights,
     minimumDisplayHeight,
@@ -6518,6 +6518,13 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
 function bdBuildingGroundProfile(building, nation, presentation) {
   const circus = circusProfile(building, nation);
   if (circus) return circus;
+  if (nation === 'england' && britishLots[building.type]) {
+    const sprite = getFacadeDamageSprite(building, nation);
+    if (!sprite?.facade) return null;
+    const { top, h, w } = sprite.facade;
+    const scale = presentation.visualScale;
+    return { top: top * scale, depth: (top + h) * 2 * scale, width: w * scale, centerX: 0, centerY: 0 };
+  }
   const model = nation === 'starwars' && FRONTIER[building.type];
   if (model) {
     const height = presentation.groundRadius * 2 * model.h / model.w;
@@ -6572,7 +6579,7 @@ function getProductionBuildingVisibleSize(type, nation, naturalWidth, naturalHei
   const presentation = getBuildingPresentation(type, def, nation);
   const model = nation === 'starwars' && FRONTIER[type];
   const aspect = model ? model.h / model.w : source.height / source.width
-    + (nation === 'ottoman' && type === 'tower' ? TOWER_RISE : 0);
+    + (type === 'tower' ? nation === 'england' ? towerRise : nation === 'ottoman' ? TOWER_RISE : 0 : 0);
   // The maker shop is a square cutout. Keep its original wide lot for
   // placement and route finding, with room for the outdoor display.
   const displayWidth = Math.max(
@@ -6655,9 +6662,11 @@ export function getHogwartsBuildingFacing(type, placementRotation = 0, cameraRot
 }
 
 export function getFacadeDamageSprite(building, nation) {
-  if (!(nation === 'starwars' ? FRONTIER[building.type] : nation === 'hogwarts' && BD_HOGWARTS_GROUND[building.type])) return null;
+  if (!(nation === 'england' && britishLots[building.type])
+    && !(nation === 'starwars' && FRONTIER[building.type])
+    && !(nation === 'hogwarts' && BD_HOGWARTS_GROUND[building.type])) return null;
   const variant = bdVisualVariant(building, nation);
-  const hp = building.hp / Math.max(1, building.maxHp);
+  const hp = building.complete === false ? 1 : building.hp / Math.max(1, building.maxHp);
   return bdBuildingSprite(building.type, BUILDING_TYPES[building.type], building.side,
     nation, NATIONS[nation].roof, variant, hp < 0.30 ? 2 : hp < 0.66 ? 1 : 0, 0);
 }
@@ -6693,7 +6702,7 @@ function bdApplyBuildingArtTransform(g, building, nation, presentation, cameraRo
     g.scale(ottomanFacing(building.rotation, cameraRotation) * scale, scale);
     return;
   }
-  if (presentation?.groundRadius || circusProfile(building, nation)) {
+  if (presentation?.groundRadius || circusProfile(building, nation) || (nation === 'england' && britishLots[building.type])) {
     const facing = facadeFacing(building.rotation, cameraRotation);
     g.scale(facing * scale, scale);
     return;
@@ -7092,6 +7101,8 @@ const BD_FLUES = {
   hogwartsLumberCamp: [0.234, 0.061], hogwartsFoundry: [0.225, 0.021],
   hogwartsPrinterShop: [0.221, 0.043], hogwartsBarracks: [0.230, 0.020],
   hogwartsBeach: [0.764, 0.187],
+  englishMansion: [.742,.116], englishSpookyHouse: [.592,.154], englishLumberCamp: [.867,.202],
+  englishMarketplace: [.769,.206], englishBarracks: [.235,.031],
   englishHouse: [0.833, 0.029], englishCottage: [0.182, 0.052],
   englishTownhouse: [0.300, 0.013], englishFoundry: [0.572, 0.017],
   englishGabledHouse: [0.651, 0.031], englishAshlarHouse: [0.723, 0.030],
@@ -7136,12 +7147,15 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const imageW = visible.unscaledWidth;
   const imageH = visible.unscaledHeight;
   const circus = nation === 'nightmare_circus' && CIRCUS_BUILDINGS[type];
-  const registration = nation === 'hogwarts' && getHogwartsBuildingGroundProfile(type, artKey);
-  const baseV = circus?.baseV || registration?.baseV || (artKey === 'englishCastle' && ENGLISH_CASTLE_ART.baseV)
+  const british = nation === 'england' && britishLots[type];
+  const registration = british ? { baseV: british[1] }
+    : nation === 'hogwarts' && getHogwartsBuildingGroundProfile(type, artKey);
+  const baseV = circus?.baseV || registration?.baseV
     || (nation === 'ottoman' && ottomanBase(type))
     || (nation === 'starwars' && FRONTIER[type]?.base);
+  const frontier = nation === 'starwars' && FRONTIER[type];
   const sites = frontierFireSites[artKey];
-  const projected = circus || nation === 'hogwarts' || sites;
+  const projected = british || circus || nation === 'hogwarts' || frontier;
   const bottom = baseV ? (1 - baseV) * imageH : def.h * 0.48 + 8;
   const left = -imageW / 2;
   const top = bottom - imageH;
@@ -7150,13 +7164,18 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const boxBottom = bottom + Math.max(24, imageH * 0.17);
   // Projected casts are separate terrain stamps. The facade atlas only needs
   // its antialiased fringe, even when a narrow tower casts a long shadow.
-  const box = projected ? [left - 2, top - 2, imageW + 4, imageH + 4]
+  const yard = british && ['town_center', 'english_mansion', 'house', 'english_townhouse',
+    'english_cottage', 'mill', 'lumber_camp', 'marketplace', 'foundry'].includes(type);
+  const box = projected ? [left - 2, top - 2, imageW + 4, imageH + (yard ? 15 : 4)]
     : [boxLeft, top - 18, boxRight - boxLeft, boxBottom - (top - 18)];
 
   const frame = nation === 'ottoman' && baseV ? {left, top, w:imageW, h:imageH} : null;
-  const facade = (registration || sites) && { artKey, left, top, w: imageW, h: imageH, sites };
+  const facade = (registration || frontier) && { artKey, left, top, w: imageW, h: imageH,
+    sites: british ? britishSites[artKey] : sites };
   const sprite = bdBake(box, BD_SCALE, function (g) {
-    if (frame && type === 'tower') {
+    if (british) {
+      finishBritishArt(g, image, facade);
+    } else if (frame && type === 'tower') {
       drawOttomanTower(g, image, source, left, top, imageW, imageH, bdRnd(seed));
     } else g.drawImage(
       image,
@@ -7194,13 +7213,17 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
       g.restore();
     }
 
-    bdProductionYard(g, type, nation, imageW, frame ? bottom * .77 : bottom, seed);
+    if (!british || yard) bdProductionYard(g, type, nation, imageW, frame ? bottom * .77 : bottom, seed);
   });
   if (frame) sprite.ottoman = frame;
   if (projected) {
     if (facade) sprite.facade = facade;
-    sprite.groundShadow = registerHogwartsShadow(image, source, left, top, imageW, imageH, type, !!sites);
-    if (sites) facade.courses = sprite.groundShadow.courses;
+    // Measure the finished profile when the top storeys or sails differ from the master.
+    sprite.groundShadow = british && (type === 'tower' || type === 'mill')
+      ? registerHogwartsShadow(sprite.c, { x: 0, y: 0, width: sprite.c.width, height: sprite.c.height },
+        sprite.x, sprite.y, sprite.w, sprite.h, type)
+      : registerHogwartsShadow(image, source, left, top, imageW, imageH, type, !!frontier);
+    if (frontier) facade.courses = sprite.groundShadow.courses;
     if (artKey === 'hogwartsPlayground') sprite.playCourt = { left, top, width: imageW };
   }
   if (artKey === 'englishDairyBarn') {
@@ -7361,7 +7384,8 @@ export function drawHogwartsGroundShadows(g, buildings, world, cameraRotation) {
     const nation = building.nation || world.sides[building.side]?.nation;
     const circus = circusProfile(building, nation);
     const frontier = nation === 'starwars' && FRONTIER[type];
-    if ((!circus && !frontier && nation !== 'hogwarts') || !building.alive || isFortificationType(type) || type === 'wall_stairs' || type === 'farm') continue;
+    const british = nation === 'england' && britishLots[type];
+    if ((!circus && !frontier && !british && nation !== 'hogwarts') || !building.alive || isFortificationType(type) || type === 'wall_stairs' || type === 'farm') continue;
     const def = BUILDING_TYPES[type];
     if (!def) continue;
     const hp = building.hp / Math.max(1, building.maxHp);
@@ -7370,8 +7394,8 @@ export function drawHogwartsGroundShadows(g, buildings, world, cameraRotation) {
       building.complete ? hp < 0.30 ? 2 : hp < 0.66 ? 1 : 0 : 0, 0);
     if (!sprite?.groundShadow) continue;
     const presentation = getBuildingPresentation(type, def, nation);
-    const registered = circus || frontier || getHogwartsBuildingGroundProfile(building);
-    const facing = circus || frontier ? facadeFacing(building.rotation, cameraRotation)
+    const registered = british || circus || frontier || getHogwartsBuildingGroundProfile(building);
+    const facing = british || circus || frontier ? facadeFacing(building.rotation, cameraRotation)
       : getHogwartsBuildingFacing(type, building.rotation, cameraRotation);
     const lightRotation = registered ? cameraRotation : cameraRotation - (building.rotation || 0);
     g.save();
@@ -8368,7 +8392,7 @@ function bdResourceSprite(res) {
  * communicate continuous progress without creating a cache per percentage.
  */
 function ottomanSprite(building) {
-  const hp = building.hp / Math.max(1, building.maxHp);
+  const hp = building.complete === false ? 1 : building.hp / Math.max(1, building.maxHp);
   return bdBuildingSprite(building.type, BUILDING_TYPES[building.type], building.side, 'ottoman',
     NATIONS.ottoman.roof, bdVisualVariant(building, 'ottoman'),
     !building.complete ? 0 : hp < .30 ? 2 : hp < .66 ? 1 : 0, 0);
@@ -8731,17 +8755,21 @@ function drawFoundation(building, nation, worldTime, world, fieldMill = null, g 
   const constructionArt = artSpec ? getProductionArt(artSpec.construction) : null;
   if (sprite?.facade) {
     const { top, h } = sprite.facade;
+    const british = nation === 'england';
     // Retain the dug site and supply piles only until the first courses set.
     const footing = p < .30 && getProductionArt('hogwartsFoundation');
     if (footing) {
       const width = sprite.facade.w;
       g.save();
       g.globalAlpha *= bdClamp((.30 - p) * 6, 0, 1);
-      g.drawImage(footing, -width / 2, top + h - width * .86, width, width * 490 / 512);
+      if (british) {
+        const depth = Math.min(width * .62, (top + h) * 2.6);
+        g.drawImage(footing, -width / 2, -depth / 2, width, depth);
+      } else g.drawImage(footing, -width / 2, top + h - width * .86, width, width * 490 / 512);
       g.restore();
     }
     const welding = nation === 'starwars';
-    drawRisingCourses(g, sprite, p, worldTime || 0, building.id, !welding);
+    drawRisingCourses(g, sprite, p, worldTime || 0, building.id, !welding && !british);
     if (welding) {
       drawWelders(g, sprite, p, worldTime || 0, building.id);
       return;
@@ -8749,7 +8777,12 @@ function drawFoundation(building, nation, worldTime, world, fieldMill = null, g 
     if (p < .97) {
       g.save();
       g.globalAlpha *= bdClamp((.97 - p) * 8, 0, 1);
-      bdDrawConstructionScaffold(g, building, top, top + h - 4, p);
+      g.save();
+      if (british) g.globalAlpha *= .83;
+      bdDrawConstructionScaffold(g, building, top, top + h - 4, p,
+        british ? sprite.facade.w * .81 : building.w);
+      g.restore();
+      if (british) drawHoist(g, sprite.facade, p, worldTime || 0, building.id);
       g.restore();
     }
     return;
@@ -9078,12 +9111,18 @@ function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMi
     (nat && nat.roof) || BMAT.SLATE, variant, damageStage, animFrame);
   drawOccludingStamp(s, outlines, marked);
 
-  if (s?.dairyPen && building.alive) drawDairyHerd(ctx, s.dairyPen, building.id, worldTime);
+  if (s?.dairyPen && building.alive && !building.ignited) drawDairyHerd(ctx, s.dairyPen, building.id, worldTime);
 
   if (s?.facade && building.alive && !building.ignited && damageStage < 2) {
-    if (nation === 'starwars') drawFrontierLife(ctx, s.facade, building.id, worldTime || 0, camera.zoom);
-    else drawVillageLife(ctx, s.facade, building.id, worldTime || 0, camera.zoom,
-      getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation));
+    if (nation === 'england' && s.facade.artKey.startsWith('english')) {
+      drawBritishLife(ctx, s.facade, building.id, worldTime || 0, camera.zoom,
+        facadeFacing(building.rotation, camera.rotation));
+    } else if (nation === 'starwars') {
+      drawFrontierLife(ctx, s.facade, building.id, worldTime || 0, camera.zoom);
+    } else {
+      drawVillageLife(ctx, s.facade, building.id, worldTime || 0, camera.zoom,
+        getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation));
+    }
   }
 
   if (s?.flue && building.alive && damageStage < 2 && !((s.facade || nation === 'nightmare_circus') && building.ignited)) {
@@ -9092,7 +9131,7 @@ function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMi
 
   bdDrawWizardPlaygroundChildren(ctx, building, worldTime || 0, s?.playCourt);
 
-  if (s?.flag) bdDrawWavingBritishFlag(ctx, worldTime || 0, s.flag);
+  if (s?.flag && !building.ignited) bdDrawWavingBritishFlag(ctx, worldTime || 0, s.flag);
 
   // Live overlay: the training queue. Kept OUT of the bake because it changes
   // every tick. Drawn in the reserved UI parchment/gold family so it never
@@ -9364,6 +9403,10 @@ function drawBuilding(building, world, fieldMill = null, outlines = null, marked
     const circus = circusProfile(building, nation);
     const y = circus && !building.complete
       ? circus.depth / 2 - circus.height * circusLift(building.progress).scaffold - 17
+      : ground && nation === 'england'
+      ? ground.top - 12 + (building.complete ? 0 : (ground.depth / 2 - ground.top)
+        * Math.max(0, .8 - 1.08 * building.progress) - (15 + ground.width * .05)
+        * bdClamp((1 - building.progress) * 8, 0, 1))
       : ground && nation === 'ottoman'
       ? ground.top - 11 + (building.complete ? 0 : Math.max(0,
         (ground.depth * .5 - ground.top) * (ottomanBuildLine(building.progress) - .22) - 20))

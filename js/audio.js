@@ -236,6 +236,7 @@ export class Soundscape {
     this.meleeCooldown = 0;
     this.cannonCooldown = 0;
     this.collapseCooldown = 0;
+    this.structureHitCooldown = 0;
     this.commandCooldown = 0;
   }
 
@@ -564,6 +565,8 @@ export class Soundscape {
     const attack = Math.min(duration * 0.25, options.attack ?? 0.002);
     gain.gain.setValueAtTime(0.0001, time);
     gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, options.volume ?? 0.05), time + attack);
+    // Give sustained textures a short plateau and overlap their releases.
+    if (options.sustain) gain.gain.setValueAtTime(options.volume, time + duration * options.sustain);
     gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
     source.connect(filter).connect(gain);
     this.route(gain, options.bus || this.effects, options.pan || 0, options.reverb || 0);
@@ -680,20 +683,34 @@ export class Soundscape {
     });
   }
 
-  torchImpact(x) {
-    if (!this.ctx || this.muted) return;
+  torchImpact(x, y) {
+    if (this.structureHitCooldown > 0) return;
+    const bus = this.siegeBus(x, y, .32);
+    if (!bus) return;
+    this.structureHitCooldown = .09;
     const time = this.ctx.currentTime;
     const pan = this.spatialPan(x);
-    const level = this.spatialLevel(x);
-    this.noiseBurst(time, 0.11, {
-      filterType: 'lowpass', filter: 980, volume: 0.12 * level, pan, reverb: 0.14,
-    });
-    this.noiseBurst(time + 0.015, 0.2, {
-      filter: 3900, q: 1.2, volume: 0.075 * level, pan, reverb: 0.2,
-    });
-    this.tone(76, time, 0.24, {
-      endFrequency: 42, volume: 0.045 * level, pan, reverb: 0.16,
-    });
+    this.noiseBurst(time, .11, { filterType: 'lowpass', filter: 980, volume: .12, pan, bus });
+    this.noiseBurst(time + .015, .2, { filter: 3900, q: 1.2, volume: .075, pan, bus });
+    this.tone(76, time, .24, { endFrequency: 42, volume: .045, pan, bus });
+  }
+
+  structureHit(type, x, y) {
+    if (this.structureHitCooldown > 0) return;
+    const bus = this.siegeBus(x, y, .65);
+    if (!bus) return;
+    this.structureHitCooldown = .16;
+    const timber = ['mill', 'lumber_camp', 'dairy_barn', 'english_cottage', 'marketplace'].includes(type);
+    const now = this.ctx.currentTime, pan = this.spatialPan(x);
+    const pitch = .91 + Math.random() * .18;
+    this.tone((timber ? 173 : 104) * pitch, now, .17,
+      { type: 'triangle', endFrequency: timber ? 82 : 43, volume: .094, bus, pan });
+    this.noiseBurst(now, .19, { filter: timber ? 1620 : 870, q: .62, volume: .16, bus, pan });
+    for (let i = 0; i < 3; i++) {
+      this.noiseBurst(now + .09 + i * .103 + Math.random() * .045, timber ? .04 : .09,
+        { filter: (timber ? 3100 : 1250) * pitch + Math.random() * 920,
+          q: timber ? 1.9 : .75, volume: .06 / (i + 1), bus, pan });
+    }
   }
 
   cannonFire(x) {
@@ -829,19 +846,19 @@ export class Soundscape {
     if (!bus) return;
     const time = this.ctx.currentTime;
     const pan = this.spatialPan(x);
-    const level = Math.min(1.35, 0.72 + Math.max(0.2, severity) * 0.62
+    const level = Math.min(1.35, Math.sqrt(severity) * 1.26
       + Math.log2(Math.max(1, attackers)) * 0.08);
-    const duration = 0.72 + Math.random() * 0.42;
+    const duration = 1.02 + Math.random() * .14;
 
     // Two overlapping noise bands form a continuous flame bed: low turbulent
     // air below, dry timber hiss above. Short randomized pops keep it alive.
     this.noiseBurst(time, duration, {
       filterType: 'lowpass', filter: 460 + Math.random() * 180, q: 0.28,
-      volume: 0.052 * level, pan, bus,
+      attack: .14, sustain: .7, volume: .071 * level, pan, bus,
     });
     this.noiseBurst(time + 0.025, duration * 0.78, {
       filter: 1250 + Math.random() * 650, q: 0.52,
-      volume: 0.034 * level, pan, bus,
+      attack: .095, sustain: .68, volume: .028 * level, pan, bus,
     });
     const crackles = 2 + Math.min(3, Math.floor(severity * 5));
     for (let index = 0; index < crackles; index++) {
@@ -917,21 +934,23 @@ export class Soundscape {
     }
   }
 
-  buildingDestroyed(_type, x, wallY) {
-    if (!this.ctx || this.muted || this.collapseCooldown > 0) return;
-    const local = Number.isFinite(wallY);
-    const bus = local ? this.siegeBus(x, wallY, 1) : this.effects;
-    if (local && !bus) return;
-    this.collapseCooldown = 0.16;
-    const time = this.ctx.currentTime;
-    const pan = this.spatialPan(x);
-    const level = local ? 1 : this.spatialLevel(x);
-    this.tone(62, time, 0.85, { endFrequency: 24, volume: 0.42 * level, pan, bus, reverb: local ? 0 : 0.34 });
-    this.noiseBurst(time, 0.72, { filterType: 'lowpass', filter: 920, volume: 0.38 * level, pan, bus, reverb: local ? 0 : 0.28 });
-    for (let index = 0; index < 6; index++) {
-      const delay = 0.08 + index * 0.075 + Math.random() * 0.05;
-      this.noiseBurst(time + delay, 0.07, { filter: 520 + Math.random() * 1700, q: 0.8, volume: 0.075 * level, pan, bus, reverb: local ? 0 : 0.2 });
-      this.tone(95 + Math.random() * 90, time + delay, 0.12, { type: 'triangle', endFrequency: 58, volume: 0.04 * level, pan, bus, reverb: local ? 0 : 0.12 });
+  buildingDestroyed(type, x, y) {
+    if (this.collapseCooldown > 0) return;
+    const bus = this.siegeBus(x, y, 1.55);
+    if (!bus) return;
+    this.collapseCooldown = .16;
+    const time = this.ctx.currentTime, pan = this.spatialPan(x);
+    const mass = type === 'castle' || type === 'town_center' ? 1 : type === 'tower' ? .86 : .68;
+    // Supports crack, then the roof hits its rubble bed late in the 1.45s fall.
+    this.tone(76, time, .85, { endFrequency: 24, volume: .33 * mass, pan, bus });
+    this.noiseBurst(time, .72, { filterType: 'lowpass', filter: 920, volume: .33 * mass, pan, bus });
+    this.noiseBurst(time + .76, .68, { filterType: 'lowpass', filter: 540, attack: .09, volume: .42 * mass, pan, bus });
+    this.tone(90, time + .84, .49, { endFrequency: 31, volume: .29 * mass, pan, bus });
+    for (let i = 0; i < 9; i++) {
+      const delay = .08 + i * .145 + Math.random() * .08;
+      this.noiseBurst(time + delay, .10, { filter: 520 + Math.random() * 1700, q: .8, volume: .095 * mass, pan, bus });
+      if (i % 2 === 0) this.tone(95 + Math.random() * 90, time + delay, .12,
+        { type: 'triangle', endFrequency: 58, volume: .045 * mass, pan, bus });
     }
   }
 
@@ -1057,9 +1076,9 @@ export class Soundscape {
       let nearestDistance = active
         ? Math.hypot(active.x - this.listenerX, active.y - this.listenerY) : FIRE_HEARING_RADIUS;
       for (const building of world.buildings || []) {
-        if (!building.alive || !building.complete || !building.ignited) continue;
+        if (!building.alive || !building.ignited) continue;
         const distance = Math.hypot(building.x - this.listenerX, building.y - this.listenerY);
-        if (distance >= nearestDistance) continue;
+        if (distance >= FIRE_HEARING_RADIUS || (this.activeSiege?.building.ignited && distance >= nearestDistance)) continue;
         nearestDistance = distance;
         this.activeSiege = {
           building, attackers: 1, severity: Math.max(0.3, 1 - building.hp / building.maxHp),
@@ -1076,9 +1095,12 @@ export class Soundscape {
     const siege = this.activeSiege;
     if (!siege?.building.alive || (siege.ambientOnly && !siege.building.ignited)
       || !siegeSoundLevel(siege.building.x, siege.building.y, this.listenerX, this.listenerY)) return;
-    if (this.siegeFireCooldown <= 0) {
-      this.buildingFire(siege.building.x, siege.severity, siege.attackers, siege.building.y);
-      this.siegeFireCooldown = 0.56 + Math.random() * 0.34;
+    if (this.siegeFireCooldown <= 0 && siege.building.ignited) {
+      const b = siege.building;
+      const suppression = b.repairing ? Math.min(1, (b.repairProgress || 0) / .72) : 0;
+      const intensity = Math.min(1, .3 + .9 * (1 - b.hp / b.maxHp)) * (1 - suppression);
+      this.buildingFire(b.x, intensity, siege.attackers, b.y);
+      this.siegeFireCooldown = .56 + Math.random() * .12;
     }
     if (!siege.ambientOnly && this.siegeShoutCooldown <= 0) {
       this.siegeShouts(siege.building.x, siege.attackers);
@@ -1197,6 +1219,7 @@ export class Soundscape {
     this.meleeCooldown -= dt;
     this.cannonCooldown -= dt;
     this.collapseCooldown -= dt;
+    this.structureHitCooldown -= dt;
     this.commandCooldown -= dt;
     if (!this.muted && this.musketQueue > 0 && this.musketCooldown <= 0) {
       this.playMusketBurst(this.musketQueue);
