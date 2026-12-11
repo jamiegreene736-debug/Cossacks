@@ -773,6 +773,14 @@ function bdAtPaver(g, paver, paint) {
 }
 
 const BD_PAVING_STYLES = Object.freeze({
+  circus: {
+    key: 'circus', wornMix: 0.09,
+    mortar: () => '#37313a',
+    palette: () => ({
+      base: '#726065', sideTrace: '#b58240',
+      pavers: ['#71636a', '#756562', '#846f65', '#60565c', '#8a776c'],
+    }),
+  },
   ottoman: {
     key: 'ottoman', wornMix: 0.12,
     mortar: () => '#735b45',
@@ -832,6 +840,7 @@ const BD_PAVING_STYLES = Object.freeze({
 });
 
 function bdPavingStyleForNation(nation) {
+  if (nation === 'nightmare_circus') return BD_PAVING_STYLES.circus;
   if (nation === 'ottoman') return BD_PAVING_STYLES.ottoman;
   if (nation === 'hogwarts') return BD_PAVING_STYLES.hogwarts;
   return nation === 'starwars' ? BD_PAVING_STYLES.starwars : BD_PAVING_STYLES.brick;
@@ -984,7 +993,9 @@ function bdPassGroundApron(g, cx, cy, rx, sideHex, options) {
   for (let index = 0; index < layout.pavers.length; index++) {
     const paver = layout.pavers[index];
     bdAtPaver(g, paver, function () {
-      const clay = style.key === 'ottoman' && paver.kind === 'border'
+      const clay = style.key === 'circus' && paver.kind === 'border'
+        ? paver.ringIndex ? '#775344' : index % 5 === 0 ? '#d3a253' : '#793a38'
+        : style.key === 'ottoman' && paver.kind === 'border'
         ? paver.ringIndex ? '#bb784e' : index % 4 === 0 ? '#dfc58f' : '#39696b'
         : paver.kind === 'border'
         ? bdLawful(bdMix(paverPalette[paver.tone], palette.sideTrace || sideHex || paverBase, 0.10))
@@ -7147,7 +7158,7 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const boxLeft = left - 18;
   const boxRight = imageW * 0.5 + imageH * 0.38 + 10;
   const boxBottom = bottom + Math.max(24, imageH * 0.17);
-  // Hogwarts casts are separate terrain stamps. The facade atlas only needs
+  // Hogwarts and Circus casts are separate terrain stamps. The facade atlas only needs
   // its antialiased fringe, even when a narrow tower casts a long shadow.
   const box = terrainShadow ? [left - 2, top - 2, imageW + 4, imageH + 4]
     : [boxLeft, top - 18, boxRight - boxLeft, boxBottom - (top - 18)];
@@ -8660,7 +8671,7 @@ function bdCircusSite(g, building, sprite, profile) {
   const scale = BUILDING_TYPES[building.type].visualScale;
   const width = profile.width / scale, height = profile.height / scale;
   const bottom = profile.depth / (2 * scale), top = bottom - height;
-  const { shell, scaffold, rigging } = circusLift(building.progress);
+  const { shell, scaffold, rigging, rise } = circusLift(building.progress);
   const deck = bottom - height * scaffold;
   const span = width * 0.91;
   g.save();
@@ -8678,9 +8689,13 @@ function bdCircusSite(g, building, sprite, profile) {
   if (!rigging) return;
   g.save();
   g.globalAlpha *= rigging;
-  bdDrawConstructionScaffold(g, building, top, bottom, (scaffold - 0.2) / 1.08, span);
+  bdDrawConstructionScaffold(g, building, top, bottom, rise, span);
   const x = span * 0.46 + 6;
   const timber = bdRamp(BMAT.TIMBER);
+  if (shell > 0 && shell < 1) {
+    const course = bottom - height * shell;
+    bdBeam(g, timber, -x, course, x, course, 2.6);
+  }
   bdBeam(g, timber, -x, deck, x + 11, deck, 2.7);
   bdBeam(g, timber, x, deck + 10, x + 9, deck, 1.8);
   const lift = (1 - Math.cos(building.progress * BD_TAU * 4)) / 2;

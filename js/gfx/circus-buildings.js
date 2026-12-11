@@ -50,7 +50,7 @@ const clamp = x => Math.max(0, Math.min(1, x));
 export function circusLift(progress) {
   const rise = clamp((progress - 0.04) / 0.89);
   return {
-    shell: Math.pow(rise, 0.82),
+    rise, shell: Math.pow(rise, 0.82),
     scaffold: clamp(0.20 + rise * 1.08),
     rigging: clamp((1 - progress) / 0.14),
   };

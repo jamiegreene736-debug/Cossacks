@@ -1221,6 +1221,22 @@ function buildParticleTextures() {
   }
   fxTex.fire = bakeFireAtlas();
   fxTex.wallFire = bakeWallFireAtlas();
+  // The stone parapet hides the base of a flame. On fabric and pitched
+  // roofs feather that edge into the canvas once, at atlas resolution.
+  const { tex, cell } = fxTex.wallFire;
+  const veil = fxCanvas(tex.width, tex.height);
+  const vg = fxCtx(veil);
+  vg.drawImage(tex, 0, 0);
+  vg.globalCompositeOperation = 'destination-in';
+  const mask = vg.createLinearGradient(0, 0, 0, tex.height);
+  for (let row = 0; row < FIRE_LEVELS; row++) {
+    mask.addColorStop(row / FIRE_LEVELS, '#fff');
+    mask.addColorStop((row + 0.71) / FIRE_LEVELS, '#fff');
+    mask.addColorStop((row + 0.87) / FIRE_LEVELS, 'transparent');
+  }
+  vg.fillStyle = mask;
+  vg.fillRect(0, 0, tex.width, tex.height);
+  fxTex.circusFire = { tex: veil, cell, frames: fxTex.wallFire.frames };
 
   // ---- projectile ground shadow, indexed by arc height -------------------
   {
@@ -1753,14 +1769,18 @@ function drawCircusFire(ctx, world, building, profile, intensity) {
   ctx.save();
   ctx.translate(building.x, building.y);
   ctx.rotate(-(camera.rotation || 0));
-  ctx.globalAlpha *= Math.max(0, Math.min(1, (1 - p) * 3.5));
+  ctx.globalAlpha *= Math.max(0, Math.min(1, (1 - p) * 3.5, intensity * 3));
   const count = Math.ceil(intensity * profile.sockets.length);
   for (let i = 0; i < count; i++) {
     const point = circusFirePoint(profile, profile.sockets[i], p, completion);
     const phase = fireAnchor(building.fireSeed ?? building.id, i + 37);
     const clock = world.time * (0.82 + phase * 0.25) + phase * 8;
     const diameter = size * (0.78 + phase * 0.36);
-    drawSiegeFlame(ctx, fxTex.wallFire, point.x * facing, point.y, diameter, level, phase, clock, i);
+    drawSiegeFlame(ctx, fxTex.circusFire, point.x * facing, point.y, diameter, level, phase, clock, i);
+  }
+  if (p > 0) {
+    drawWallRubble(ctx, { w: profile.width, h: profile.depth * 0.48, duration: building.duration },
+      { x: facing, y: 0 }, building.fireSeed ?? building.id, intensity, true, building.age);
   }
   // A low, spreading dust front at the moment the outer spans land.
   if (p > 0.42) {
