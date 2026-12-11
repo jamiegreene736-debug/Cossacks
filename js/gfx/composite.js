@@ -1241,31 +1241,28 @@ function cBracketPath(ctx, x0, y0, x1, y1, a) {
 }
 
 function visibleTowerAttackRange(building) {
-  if (!building?.alive || !building.complete || !building.selected || building.type !== 'tower') {
-    return 0;
-  }
-  return BUILDING_TYPES.tower.range;
+  if (!building?.alive || !building.complete || !building.selected) return 0;
+  return BUILDING_TYPES[building.type]?.range || 0;
 }
 
 /**
- * Exact watch-tower attack radius, drawn as a measured artillery plot beneath
+ * Exact defensive building radius, drawn as a measured artillery plot beneath
  * all scenery. The translucent field explains coverage without masking terrain;
  * the animated dashed boundary and cardinal range ticks make the limit precise.
  */
-function drawTowerAttackRanges(ctx, buildings, time) {
+function drawTowerAttackRanges(ctx, buildings, time, preview = null) {
   const z = Math.max(0.25, camera.zoom);
+  const previewRange = preview && !preview.cancelOnRelease ? BUILDING_TYPES[preview.type]?.range : 0;
   let active = false;
-  for (let index = 0; index < buildings.length; index++) {
-    if (visibleTowerAttackRange(buildings[index]) > 0) { active = true; break; }
-  }
-  if (!active) return;
-
-  ctx.save();
-  ctx.lineCap = 'butt';
-  for (let index = 0; index < buildings.length; index++) {
-    const tower = buildings[index];
-    const range = visibleTowerAttackRange(tower);
+  for (let index = previewRange ? -1 : 0; index < buildings.length; index++) {
+    const tower = index < 0 ? preview : buildings[index];
+    const range = index < 0 ? previewRange : visibleTowerAttackRange(tower);
     if (!range) continue;
+    if (!active) {
+      ctx.save();
+      ctx.lineCap = 'butt';
+      active = true;
+    }
 
     ctx.fillStyle = cRgba(C_SIDE_RIM[tower.side] || C_UI.goldDim, 0.055);
     ctx.beginPath(); ctx.arc(tower.x, tower.y, range, 0, Math.PI * 2); ctx.fill();
@@ -1293,7 +1290,7 @@ function drawTowerAttackRanges(ctx, buildings, time) {
       ctx.stroke();
     }
   }
-  ctx.restore();
+  if (active) ctx.restore();
 }
 
 /**

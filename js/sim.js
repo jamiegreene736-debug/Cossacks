@@ -1195,7 +1195,10 @@ export function step(world, dt) {
       p.elevation = p.sourceElevation + (p.targetElevation - p.sourceElevation) * k;
     }
     p.x = p.sx + (p.tx - p.sx) * k;
-    p.y = p.sy + (p.ty - p.sy) * k - Math.sin(Math.PI * k) * p.arc;
+    p.y = p.sy + (p.ty - p.sy) * k;
+    // English castle shots project their vertical arc in the current view.
+    if (p.englishPort !== undefined) p.previousProgress = previousProgress;
+    else p.y -= Math.sin(Math.PI * k) * p.arc;
     if (p.t >= p.dur) {
       if (p.kind === 'tower') impactTowerShot(world, p);
       else if (p.kind === 'torch') impactTorch(world, p);

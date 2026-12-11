@@ -156,7 +156,7 @@ export function createBuilding(side, type, x, y, complete = false, options = {})
     fireT: 0, aimAngle: 0,
     queue: [], printQueue: [], printSequence: 0,
     rallyX: NaN, rallyY: NaN, rallyTargetId: null,
-    reload: Math.random() * (def.reload || 0),
+    reload: type === 'castle' && options.nation === 'england' ? 0 : Math.random() * (def.reload || 0),
     resourceType: def.resource || null,
     amount: def.amount || 0,
     visualVariant: Number.isInteger(options.visualVariant) ? options.visualVariant : null,
@@ -2198,33 +2198,31 @@ function nearestEnemyUnitsInRange(world, building, range, limit) {
   return targets;
 }
 
-function fireCastleVolley(world, castle, def, targets) {
-  const ports = [
-    { x: -54, y: -70 },
-    { x: 0, y: -86 },
-    { x: 54, y: -70 },
-  ];
-  const volley = Math.max(1, def.volley || 1);
-  for (let index = 0; index < volley; index++) {
-    const target = targets[index % targets.length];
-    const port = ports[index % ports.length];
-    const sx = castle.x + port.x;
-    const sy = castle.y + port.y;
-    const scatterRadius = Math.min(def.splash * 0.45, 4 + target.distance * 0.018);
-    const scatterDistance = Math.random() * scatterRadius;
-    const scatterAngle = Math.random() * Math.PI * 2;
-    const tx = target.unit.x + Math.cos(scatterAngle) * scatterDistance;
-    const ty = target.unit.y + Math.sin(scatterAngle) * scatterDistance;
-    const flightDistance = Math.hypot(tx - sx, ty - sy);
-    world.projectiles.push({
-      kind: 'castle', sx, sy, x: sx, y: sy, px: sx, py: sy,
-      tx, ty, t: 0,
-      dur: Math.min(2, Math.max(0.5, flightDistance / 320)),
-      arc: Math.min(96, Math.max(24, flightDistance * 0.16)),
-      dmg: def.attack, splash: def.splash, target: target.unit,
-    });
-  }
-  sfx.cannonFire(castle.x);
+// British guns fire in sequence. Save the next port on the building, so a
+// save mid-volley needs no timers or references to units that may have died.
+const CASTLE_SHOT_INTERVAL = 0.2;
+const CASTLE_PORTS = [[-54, -70], [0, -86], [54, -70]];
+
+function fireCastleShot(world, castle, def, target, index, english) {
+  // The English facade stays upright as the map rotates. Its port is resolved
+  // by the renderer, leaving flight time and impact independent of the camera.
+  const [offsetX, offsetY] = CASTLE_PORTS[index % CASTLE_PORTS.length];
+  const sx = english ? castle.x : castle.x + offsetX;
+  const sy = english ? castle.y : castle.y + offsetY;
+  const scatterRadius = Math.min(def.splash * 0.45, 4 + target.distance * 0.018);
+  const scatterDistance = Math.random() * scatterRadius;
+  const scatterAngle = Math.random() * Math.PI * 2;
+  const tx = target.unit.x + Math.cos(scatterAngle) * scatterDistance;
+  const ty = target.unit.y + Math.sin(scatterAngle) * scatterDistance;
+  const flightDistance = Math.hypot(tx - sx, ty - sy);
+  world.projectiles.push({
+    kind: 'castle', sx, sy, x: sx, y: sy, px: sx, py: sy,
+    tx, ty, t: 0, attackerId: castle.id,
+    ...(english ? { englishPort: index, castleRotation: castle.rotation || 0 } : {}),
+    dur: Math.min(2, Math.max(0.5, flightDistance / 320)),
+    arc: Math.min(96, Math.max(24, flightDistance * 0.16)),
+    dmg: def.attack, splash: def.splash, target: target.unit,
+  });
 }
 
 function updateCastles(world, dt) {
@@ -2232,14 +2230,24 @@ function updateCastles(world, dt) {
   const def = BUILDING_TYPES.castle;
   for (const building of world.buildings) {
     if (!building.alive || !building.complete || building.type !== 'castle') continue;
-    building.reload -= dt;
-    if (building.reload > 0) continue;
-    const targets = nearestEnemyUnitsInRange(
-      world, building, def.range, Math.max(1, def.volley || 1),
-    );
-    if (!targets.length) continue;
-    building.reload = def.reload;
-    fireCastleVolley(world, building, def, targets);
+    const english = (building.nation || world.sides[building.side].nation) === 'england';
+    building.reload = Math.max(0, building.reload - dt);
+    const index = building.nextCastleShot || 0;
+    if (index ? def.reload - building.reload < index * CASTLE_SHOT_INTERVAL : building.reload > 0) continue;
+
+    // Recheck hostility and distance at each discharge, including after a load.
+    const targets = nearestEnemyUnitsInRange(world, building, def.range, def.volley);
+    if (!targets.length) {
+      building.nextCastleShot = 0;
+      continue;
+    }
+    if (!index) building.reload = def.reload;
+    const end = english ? index + 1 : def.volley;
+    for (let i = index; i < end; i++) {
+      fireCastleShot(world, building, def, targets[i % targets.length], i, english);
+    }
+    building.nextCastleShot = end < def.volley ? end : 0;
+    sfx.cannonFire(building.x);
   }
 }
 

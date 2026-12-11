@@ -4,7 +4,7 @@ import { witchScreenFacing, WITCH_WAND_REACH } from '../witch-flight.js';
 import { fortificationAxis, isWallSegmentType, WALL_WALK_ELEVATION } from '../fortifications.js';
 import { rotatedViewHalfExtents } from '../camera.js';
 import { ottomanFacing, ottomanFall, ottomanBuildLine } from './ottoman-village.js';
-import { getOttomanFrame, bdFortViewAngle, getBuildingPresentation, getHogwartsBuildingFacing, getHogwartsFireColumns } from './buildings.js';
+import { getOttomanFrame, bdFortViewAngle, englishCastleMuzzle, getBuildingPresentation, getHogwartsBuildingFacing, getHogwartsFireColumns } from './buildings.js';
 let camera = { x: 0, y: 0, zoom: 1 };
 let cw = 0, ch = 0;
 function setEffectsCamera(c) { camera = c; }
@@ -1522,6 +1522,23 @@ function updateEffectFields(world) {
       if (p.fxSeen === 1) continue;
       p.fxSeen = 1;
       if (p.kind !== 'tower' && p.kind !== 'castle') continue;
+      if (p.englishPort !== undefined) {
+        const rotation = camera.rotation || 0;
+        const muzzle = englishCastleMuzzle(p, rotation);
+        const angle = castleShotAngle(p, muzzle, rotation, 0);
+        // The cloud detaches and drifts after ignition. Keep the flash and
+        // recoiling barrel on the facade itself, even during camera turns.
+        for (let j = -1; j <= 1; j++) {
+          const speed = j ? 24 : 42;
+          fxPush(world, {
+            kind: 'smoke', big: true, x: muzzle.x, y: muzzle.y,
+            vx: Math.cos(angle + j * 0.48) * speed - Math.sin(rotation) * 16,
+            vy: Math.sin(angle + j * 0.48) * speed - Math.cos(rotation) * 16,
+            max: j ? 1.15 : 1.6, size: j ? 10 : 14, grow: j ? 15 : 20,
+          });
+        }
+        continue;
+      }
       const dx = p.tx - p.sx, dy = p.ty - p.sy;
       const castle = p.kind === 'castle';
       const distance = Math.max(1, Math.hypot(dx, dy));
@@ -1897,6 +1914,42 @@ function drawBuildingFires(ctx, world) {
    many particles are alive.
    -------------------------------------------------------------------------- */
 
+// Tangent of the same screen-vertical arc used for the moving roundshot.
+function castleShotAngle(p, muzzle, rotation, progress) {
+  const slope = Math.PI * p.arc * Math.cos(Math.PI * progress);
+  return Math.atan2(p.ty - muzzle.y - Math.cos(rotation) * slope,
+    p.tx - muzzle.x - Math.sin(rotation) * slope);
+}
+
+function drawCastleDischarge(ctx, p, muzzle, rotation, age) {
+  const angle = castleShotAngle(p, muzzle, rotation, 0);
+  ctx.save();
+  ctx.translate(muzzle.x, muzzle.y);
+  ctx.rotate(angle);
+  // Short brass-banded sleeve kicks back into the dark port and runs out.
+  const kick = Math.min(1, age / 0.08) * Math.max(0, 1 - age / 0.42) ** 2;
+  const tip = 12 - kick * 12;
+  ctx.globalAlpha = Math.min(1, (0.46 - age) * 8);
+  ctx.fillStyle = '#211c18';
+  ctx.fillRect(-2, -3.8, tip + 3, 7.6);
+  ctx.fillStyle = '#796552';
+  ctx.fillRect(-2, -2.5, tip + 2, 2);
+  ctx.fillStyle = '#bd9457';
+  ctx.fillRect(tip - 2, -4, 2, 8);
+  ctx.fillStyle = '#110e0b';
+  ctx.beginPath(); ctx.ellipse(tip + 1, 0, 1.4, 3.5, 0, 0, 7); ctx.fill();
+  if (age < 0.22) {
+    const { tex, cell } = fxTex.flash[2];
+    const fade = 1 - age / 0.22;
+    const row = Math.min(FLASH_ALPHAS - 1, Math.floor(Math.sqrt(fade) * FLASH_ALPHAS));
+    const size = 90 + 42 * fade;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = Math.min(1, fade * 3);
+    ctx.drawImage(tex, 0, row * cell, cell, cell, 13 - size / 2, -size / 2, size, size);
+  }
+  ctx.restore();
+}
+
 function drawEffects(ctx, world, alpha) {
   if (!fxTex) return;
   const rotation = camera.rotation || 0, sin = Math.sin(rotation), cos = Math.cos(rotation);
@@ -2005,6 +2058,21 @@ function drawEffects(ctx, world, alpha) {
         iy -= sin * side + cos * lift;
         vx -= cos * wand * dk + sin * dz;
         vy += sin * wand * dk - cos * dz;
+      }
+      if (p.englishPort !== undefined) {
+        const muzzle = englishCastleMuzzle(p, rotation);
+        const prev = p.previousProgress || 0;
+        const k = prev + (p.t / p.dur - prev) * Math.max(0, alpha);
+        const age = k * p.dur;
+        if (age < 0.46) drawCastleDischarge(ctx, p, muzzle, rotation, age);
+        const lift = Math.sin(Math.PI * k) * p.arc;
+        const x = muzzle.x + (p.tx - muzzle.x) * k - sin * lift;
+        const y = muzzle.y + (p.ty - muzzle.y) * k - cos * lift;
+        const heading = castleShotAngle(p, muzzle, rotation, k);
+        const frame = ((heading * ROT_K + 16.5) | 0) & ROT_MASK;
+        const size = 42;
+        ctx.drawImage(bTex, frame * bc, 0, bc, bc, x - size / 2, y - size / 2, size, size);
+        continue;
       }
       const r = ((Math.atan2(vy, vx) * ROT_K + 16.5) | 0) & ROT_MASK;
       if (p.kind === 'arcane' || p.kind === 'spectral'

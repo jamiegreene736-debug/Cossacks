@@ -6669,6 +6669,31 @@ export function getHogwartsFireColumns(building) {
   return sprite?.groundShadow?.columns;
 }
 
+function facadeFacing(rotation, cameraRotation) {
+  return Math.cos((rotation || 0) + (cameraRotation || 0)) < -0.001 ? -1 : 1;
+}
+
+// Painted muzzle centres in the original 1327 × 1185 English castle image.
+// Each flank has two bastion ports and one high gun beside the royal crest.
+const ENGLISH_CASTLE_GUNS = [
+  [[234, 958], [599, 333], [395, 965]],
+  [[1151, 871], [894, 300], [1002, 1016]],
+];
+const castleArtSize = getProductionBuildingVisibleSize('castle', 'england',
+  ENGLISH_CASTLE_ART.width, ENGLISH_CASTLE_ART.height);
+
+export function englishCastleMuzzle(shot, rotation) {
+  const cos = Math.cos(rotation), sin = Math.sin(rotation);
+  const facing = facadeFacing(shot.castleRotation, rotation);
+  const across = (shot.tx - shot.sx) * cos - (shot.ty - shot.sy) * sin;
+  const guns = ENGLISH_CASTLE_GUNS[across * facing >= 0 ? 1 : 0];
+  const [u, v] = guns[shot.englishPort % guns.length];
+  const x = (u / ENGLISH_CASTLE_ART.width - 0.5) * castleArtSize.width * facing;
+  const y = (v / ENGLISH_CASTLE_ART.height - ENGLISH_CASTLE_ART.baseV) * castleArtSize.height;
+  // Invert the camera turn, just as drawBuilding does for the facade.
+  return { x: shot.sx + cos * x + sin * y, y: shot.sy - sin * x + cos * y };
+}
+
 function bdApplyBuildingArtTransform(g, building, nation, presentation, cameraRotation) {
   const scale = presentation?.visualScale || 1;
   if (nation === 'ottoman' && ottomanBase(building.type)) {
@@ -6676,7 +6701,7 @@ function bdApplyBuildingArtTransform(g, building, nation, presentation, cameraRo
     return;
   }
   if (presentation?.groundRadius) {
-    const facing = Math.cos((building.rotation || 0) + (cameraRotation || 0)) < -0.001 ? -1 : 1;
+    const facing = facadeFacing(building.rotation, cameraRotation);
     g.scale(facing * scale, scale);
     return;
   }
