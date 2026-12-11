@@ -426,7 +426,7 @@ export function settlementGroundRevision(world, rotation) {
     const radius = b.alive && castleCourtRadius(b, world.sides);
     if (radius) courts.push({ x: b.x, y: b.y, radius });
   }
-  clearCastleScenery(courts);
+  clearCastleScenery(courts, world.trains);
   const network = buildSettlementPathNetwork(world.buildings, world.sides, rotation, world.resources, visitPathScenery);
   cachedCourtyards = network.nodes.filter(node => !node.site);
   cachedLanterns = buildSettlementLanterns(network);

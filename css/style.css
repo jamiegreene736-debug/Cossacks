@@ -212,6 +212,8 @@ button, select { font: inherit; }
   color: #e6ddc6; text-align: left; background: linear-gradient(#393827, #29291d);
   border: 1px solid #5b5540; border-radius: 3px; cursor: pointer;
 }
+#command-grid:has([data-action="passengers"]) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.command-card[data-action="passengers"] b { white-space: normal; }
 .command-card:hover { border-color: #a69357; background: linear-gradient(#4a462d, #343221); }
 .command-card:disabled {
   opacity: .48; filter: saturate(.55); cursor: not-allowed;

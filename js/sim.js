@@ -35,7 +35,8 @@ import {
   RIVAL_TEAM, areAlliedSides, areHostileEntities, areHostileSides,
   sideFrontDirection, sidePossessiveLabel, teamVictory,
 } from './teams.js';
-import { stepTrains } from './railways.js';
+import { trainImpacts, updatePassengers } from './train-passengers.js';
+import { getTrainCarriagePoses, stepTrains } from './railways.js';
 
 function hasAttackPoses(unit) {
   return unit.nation === 'nightmare_circus' || unit.nation === 'starwars';
@@ -693,6 +694,34 @@ function explodeShell(world, p) {
 
 // ---------- Per-unit behavior ----------
 
+function passengerFire(world, u) {
+  if (isPeaceTime(world) || u.reload > 0) return;
+  // Melee witches use the wizard duelist spell only while riding. Keep
+  // their saved ground stats intact, including on disembarkation.
+  const spell = u.projectileKind === 'arcane' && !u.range ? UNIT_TYPES.wizard_duelist : null;
+  const range = spell?.range || u.range;
+  if (!range || u.unitType === 'woman_villager' || u.unitType === 'villager') return;
+  let target, distance = range;
+  world.tgtGrid.forEach(u.x, u.y, range, index => {
+    const enemy = world.active[index];
+    if (!enemy.alive || !areHostileEntities(world, u, enemy)) return;
+    const d = Math.hypot(enemy.x - u.x, enemy.y - u.y);
+    if (d <= distance && d >= u.minRange) { target = enemy; distance = d; }
+  });
+  if (!target) return;
+  u.facing = target.x > u.x ? 1 : -1;
+  if (isBroomWitch(u)) {
+    u.flightState = 'cast';
+    u.flightHeading = Math.atan2(target.y - u.y, target.x - u.x);
+  }
+  if (spell) {
+    const caster = { ...u, range, reloadTime: spell.reload, dmg: spell.dmg, acc: spell.acc };
+    fireSpecialBolt(world, caster, target, distance);
+    u.reload = caster.reload;
+    u.fireT = caster.fireT;
+  } else fireMusket(world, u, target, Math.max(1, distance));
+}
+
 function updateUnit(world, u, dt) {
   u.reload -= dt;
   u.meleeCd -= dt;
@@ -700,6 +729,12 @@ function updateUnit(world, u, dt) {
   u.torchT = Math.max(0, (u.torchT || 0) - dt);
   u.healthBarT = Math.max(0, (u.healthBarT || 0) - dt);
   u.moving = false;
+  if (u.trainRide?.aboard) {
+    u.animT += dt;
+    if (isBroomWitch(u) && u.fireT <= 0) u.flightState = 'grounded';
+    passengerFire(world, u);
+    return;
+  }
   const animateAttack = hasAttackPoses(u);
   if (animateAttack) u.performanceWindup = null;
 
@@ -763,7 +798,7 @@ function updateUnit(world, u, dt) {
   }
   u.acquireT -= dt;
   if (wallState === 'approaching') u.target = null;
-  if (!peaceActive && wallState !== 'approaching' && u.acquire > 0 && u.acquireT <= 0) {
+  if (!peaceActive && !u.trainRide && wallState !== 'approaching' && u.acquire > 0 && u.acquireT <= 0) {
     u.acquireT = 0.35 + Math.random() * 0.35;
     if (u.orderTarget) {
       u.target = u.orderTarget;
@@ -953,7 +988,9 @@ function updateUnit(world, u, dt) {
       const oldX = u.x, oldY = u.y;
       let movedDistance = 0;
       if (isBroomWitch(u)) {
-        moveBroomWitch(u, nx, ny, sp, md, stopAt, dt, { world });
+        // Brake just inside the waypoint tolerance. Stopping exactly on its
+        // boundary can leave the rider a fraction outside it indefinitely.
+        moveBroomWitch(u, nx, ny, sp, md, u.trainRide ? stopAt - 1 : stopAt, dt, { world });
       } else {
         const travel = sp * dt;
         let nextX = oldX + nx * travel;
@@ -1088,11 +1125,19 @@ export function step(world, dt) {
     }
   }
 
+  const movingTrains = world.trains.map(train => ({
+    train, distance: train.distanceTravelled, before: getTrainCarriagePoses(world, train),
+  }));
+  stepTrains(world, dt);
+  for (const motion of movingTrains) {
+    motion.after = getTrainCarriagePoses(world, motion.train);
+    if (motion.train.loop && world.trains.includes(motion.train)) updatePassengers(world, motion.train, motion.after);
+  }
+
   world.sepGrid.build(active);
   world.tgtGrid.build(active);
 
   stepEconomy(world, dt);
-  stepTrains(world, dt);
   stepBuildingFires(world, dt);
 
   blockingFortifications.length = 0;
@@ -1113,6 +1158,7 @@ export function step(world, dt) {
     const u = active[i];
     if (u.alive) {
       updateUnit(world, u, dt);
+      if (u.trainRide?.aboard) continue;
       stepWitchFlight(u, dt);
       if (!u.wallMount && !u.wallAscent && !u.wallTravel) {
         resolveUnitFortificationCollision(u, blockingFortifications, world.time, world);
@@ -1128,7 +1174,7 @@ export function step(world, dt) {
     let touchesParkedAlly = false;
     world.sepGrid.forEach(u.x, u.y, 20, (j) => {
       const v = active[j];
-      if (v === u || !v.alive || v.wallAscent || v.wallTravel || v.wallMount) return;
+      if (v === u || !v.alive || v.trainRide?.aboard || v.wallAscent || v.wallTravel || v.wallMount) return;
       const dx = u.x - v.x, dy = u.y - v.y;
       // Low broom flight still respects formations, walls and other fliers,
       // but it glides over part of a grounded unit's personal-space circle.
@@ -1174,6 +1220,13 @@ export function step(world, dt) {
       && Math.hypot(u.x - u.orderX, u.y - u.orderY) < 240) {
       u.formationRetryAt = world.time + 2;
       routeAroundParkedAllies(world, u);
+    }
+  }
+
+  // Train strikes are environmental, including during the opening truce.
+  for (const { train, distance, before, after } of movingTrains) {
+    if (train.distanceTravelled > distance) {
+      trainImpacts(world, before, after, unit => damage(world, unit, unit.hp, { type: train.type }));
     }
   }
 

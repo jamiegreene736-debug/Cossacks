@@ -2,6 +2,7 @@
 // road and stream baked into tiles, with depth-sorted woodland canopies.
 import { TEAM_START_SLOTS, WORLD } from '../config.js';
 import { getProductionArt, COUNTRY_TREE_ROOT_X, COUNTRY_TREE_ROOT_Y } from './art-assets.js';
+import { circuitClearance, LOOP_HALF_STRAIGHT } from '../railway-geometry.js';
 import { wallClearingFootprint } from '../wall-clearing.js';
 import { redTreeArt } from './tree-preview.js';
 let terrainCanvas = null;
@@ -95,8 +96,15 @@ export function syncWallClearings(world) {
   return wallClearedTrees.size !== before || (reset && before > 0);
 }
 
-export function clearCastleScenery(courts) {
+export function clearCastleScenery(courts, trains = []) {
   clearedTrees.clear();
+  for (const { loop } of trains) {
+    if (!loop) continue;
+    const w = loop.radius + LOOP_HALF_STRAIGHT + 70, h = loop.radius + 70;
+    visibleTreeIndex?.({ left: loop.x - w, right: loop.x + w, top: loop.y - h, bottom: loop.y + h }, tree => {
+      if (circuitClearance(loop, tree.x, tree.y) < 22 + tree.width * 0.4) clearedTrees.add(tree);
+    });
+  }
   for (const { x, y, radius } of courts) {
     visibleTreeIndex?.({ left: x - radius, right: x + radius, top: y - radius, bottom: y + radius }, tree => {
       if (Math.hypot(tree.x - x, tree.y - y) <= radius + tree.width * 0.5) clearedTrees.add(tree);

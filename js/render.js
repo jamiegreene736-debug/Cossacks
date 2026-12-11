@@ -45,6 +45,7 @@ import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
 import { drawRegimentShadow } from './gfx/regiment-shadows.js';
 import { drawFortificationGroundShadows } from './gfx/fortification-shadows.js';
+import { drawCircuit } from './gfx/rail-track.js';
 import { drawRailwayEntity } from './gfx/railways.js';
 import { drawStationGround } from './gfx/station-ground.js';
 import { drawGateThreshold } from './gfx/gatehouse-ground.js';
@@ -1459,7 +1460,7 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   context.save();
   context.translate(ix, iy);
   context.rotate(-rotation);
-  if (!outline && u.wallElevation > 0 && !witchVisual) {
+  if (!outline && (u.trainRide?.aboard || (u.wallElevation > 0 && !witchVisual))) {
     // Boot contact stays on the paving throughout the climb and over the gate.
     context.fillStyle = 'rgba(36,31,25,.24)';
     context.beginPath(); context.ellipse(0.6, 0.4, 5.3, 1.7, 0, 0, Math.PI * 2); context.fill();
@@ -1479,7 +1480,7 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
     return;
   }
   const pose = sp.getPose(dir, frame);
-  const image = outline || u.wallElevation > 0 ? pose : infantryFrameOnGround(pose);
+  const image = outline || u.trainRide?.aboard || u.wallElevation > 0 ? pose : infantryFrameOnGround(pose);
   if (sp.wizardStride) {
     // The atlas contains the full weight transfer; its planted foot stays on the paving.
     drawPoseImage(context, image, -sp.ax, -sp.ay, sp.w, sp.h, outline);
@@ -1656,6 +1657,9 @@ export function draw(
     else if (building.type === 'gate' && building.complete) drawGateThreshold(ctx, building);
   }
 
+  for (const train of world.trains || []) {
+    if (train.loop) drawCircuit(ctx, train.loop, visibleWorld);
+  }
   sceneItems.length = 0;
   visibleSupports.clear();
   const depthAt = (x, y) => sin * x + cos * y;
@@ -1725,12 +1729,12 @@ export function draw(
   for (const unit of world.units) {
     if (!unit.alive || !circleIntersectsBounds(unit, visibleWorld, 96)) continue;
     sortBuf.push(unit);
-    if (unit.selected && !unit.wallElevation) groundSelection.push(unit);
-    drawWitchFlightShadow(ctx, unit, alpha, rotation);
+    if (unit.selected && !unit.trainRide && !unit.wallElevation) groundSelection.push(unit);
+    if (!unit.trainRide?.aboard) drawWitchFlightShadow(ctx, unit, alpha, rotation);
     const x = unit.px + (unit.x - unit.px) * alpha;
     const y = unit.py + (unit.y - unit.py) * alpha;
     const type = unit.unitType || unit.type;
-    if (!unit.wallElevation && (type === 'musk' || type === 'pike' || type === 'cav')) {
+    if (!unit.trainRide?.aboard && !unit.wallElevation && (type === 'musk' || type === 'pike' || type === 'cav')) {
       const regiment = sprites[unit.side][type];
       const facing = unit.moving && Number.isFinite(unit.visualFacing) ? unit.visualFacing : unit.facing;
       // Facing in world space keeps the shadow fixed when the player turns the camera.
@@ -1739,7 +1743,7 @@ export function draw(
       const pose = regiment.getPose(worldFacing > 0 ? 0 : 1, frame);
       drawRegimentShadow(ctx, pose, regiment, x, y, SCALE);
     }
-    let depth = depthAt(x, y);
+    let depth = depthAt(x, y) + (unit.trainRide?.aboard ? 20 : 0);
     let support = null;
     if (unit.wallElevation > 0) {
       const supportId = unit.wallMount?.wallId || unit.wallTravel?.points[unit.wallTravel.index]?.wallId

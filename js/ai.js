@@ -20,7 +20,7 @@ import { STATION_CONSTRUCTOR_TYPE, TRACK_TYPE } from './railways.js';
 import { assignInfantryToWall, canOccupyWall } from './fortifications.js';
 
 function isMilitaryUnit(unit) {
-  return Boolean(unit?.alive && !UNIT_TYPES[unit.unitType || unit.type]?.worker);
+  return Boolean(unit?.alive && !unit.trainRide && !UNIT_TYPES[unit.unitType || unit.type]?.worker);
 }
 
 function isHomeGuardCandidate(unit) {
@@ -148,7 +148,15 @@ export class Commander {
       const builders = villagers.filter(u => u.job?.targetId === unfinished.id);
       const available = crew.filter(u => u.job?.targetId !== unfinished.id
         && u.job?.phase !== 'deliver' && !u.job?.kind?.startsWith('railway_'));
-      const needed = Math.max(0, this.profile.builderCount - builders.length);
+      // A whole crew can be stranded on the same side of a congested
+      // settlement. Send a closer worker if nobody has a route to the site.
+      const stalled = builders.length && builders.every(u => u.navigationFailedVersion === world.navigationVersion
+        && u.state === 'move' && !u.navigationPath?.length);
+      if (stalled) {
+        const distance = u => Math.hypot(u.x - unfinished.x, u.y - unfinished.y);
+        available.sort((a, b) => distance(a) - distance(b));
+      }
+      const needed = Math.max(stalled ? 1 : 0, this.profile.builderCount - builders.length);
       if (needed) assignBuilders(world, available.slice(0, needed), unfinished);
       return;
     }

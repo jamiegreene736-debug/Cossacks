@@ -39,6 +39,8 @@ import {
   generateHogwartsStation, STATION_CONSTRUCTOR_TYPE, TRACK_LENGTH, TRACK_TYPE,
 } from './railways.js';
 
+import { trainOrder, villageTrain } from './train-passengers.js';
+
 let world = null;
 let commanders = [];
 let endShown = false;
@@ -755,6 +757,9 @@ function applyRemoteCommand(command) {
   if (world.sides[command.side]?.controller !== 'remote-human') return false;
   suppressNetworkCommand = true;
   try {
+    if (command.kind === 'passengers') {
+      return trainOrder(world, command.side, command.trainId, command.action, command.unitIds).ok;
+    }
     if (command.kind === 'move') {
       const units = livingUnitsById(command.unitIds, command.side);
       if (!units.length) return false;
@@ -1690,6 +1695,17 @@ function handleCommand(command) {
     }
     beginPlacement(command.type);
     sfx.command('build');
+    return;
+  }
+  if (command.action === 'passengers') {
+    const train = villageTrain(world, getSelection()[0]);
+    if (!train) return;
+    const result = trainOrder(world, localSide, train.id, command.type);
+    if (result.ok) sendPlayerCommand({
+      kind: 'passengers', side: localSide, trainId: train.id, action: command.type,
+    });
+    ui.toast(result.message, result.ok ? 'good' : 'danger');
+    ui.updateHud(world, getSelection());
     return;
   }
   if (command.action === 'train') {

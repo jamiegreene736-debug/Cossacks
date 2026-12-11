@@ -336,6 +336,7 @@ export function manageRailwayVillagers(commander, villagers) {
     return placeStationConstructor(commander, villagers);
   }
 
+  if (station.villageLine) return false;
   if (!commander.railway.inspectedStationIds.includes(station.id)) {
     return assignStationInspection(commander, station, villagers);
   }

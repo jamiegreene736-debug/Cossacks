@@ -25,6 +25,8 @@ import { clampCameraZoom } from './camera.js';
 import { getWitchFlightVisual, isBroomWitch, unitElevation, WITCH_RIDER_CHEST } from './witch-flight.js';
 import { areHostileSides, isPlayerTeam } from './teams.js';
 
+import { trainOrder, trainStationAt, villageTrain } from './train-passengers.js';
+
 let getWorld = () => null;
 let callbacks = {};
 let selection = [];
@@ -310,7 +312,7 @@ function minimapJump(event) {
 }
 
 export function canPlayerSelectEntity(world, entity) {
-  if (!world || !entity?.alive) return false;
+  if (!world || !entity?.alive || entity.trainRide) return false;
   if (entity.side === controlledSide) return true;
   const controlledTeam = world.sides[controlledSide]?.team;
   return entity.entityKind === 'building' && controlledTeam !== undefined
@@ -325,7 +327,7 @@ function elevatedUnitAt(world, x, y) {
   const sin = Math.sin(camera.rotation || 0), cos = Math.cos(camera.rotation || 0);
   let best = null, bestDistance = Infinity;
   for (const unit of world.units) {
-    if (!unit.alive) continue;
+    if (!unit.alive || unit.trainRide) continue;
     const witch = isBroomWitch(unit);
     if (!witch && !unit.wallElevation) continue;
     const dx = x - unit.x, dy = y - unit.y;
@@ -349,7 +351,7 @@ function elevatedUnitAt(world, x, y) {
 }
 
 function visibleEntityAt(world, x, y) {
-  return elevatedUnitAt(world, x, y) || visibleWallAt(world, x, y) || findEntityAt(world, x, y);
+  return trainStationAt(world, x, y, camera.rotation) || elevatedUnitAt(world, x, y) || visibleWallAt(world, x, y) || findEntityAt(world, x, y);
 }
 
 export function findPlayerSelectableEntityAt(world, x, y) {
@@ -381,7 +383,7 @@ function setSelection(entities) {
 }
 
 export function getSelection() {
-  if (selection.some(entity => !entity.alive)) selection = selection.filter(entity => entity.alive);
+  if (selection.some(entity => !entity.alive || entity.trainRide)) selection = selection.filter(entity => entity.alive && !entity.trainRide);
   return selection;
 }
 
@@ -408,7 +410,7 @@ function finishSelect(additive) {
     const entity = findPlayerSelectableEntityAt(world, point.x, point.y);
     // Clicking a soldier still selects them. Clicking a tread or a deck with
     // infantry selected is a move order, just like clicking open ground.
-    if (!selectAfterBuild && !additive && (!entity || isFortificationType(entity.type) || entity.type === 'wall_stairs')
+    if (!selectAfterBuild && !additive && (!entity || entity.villageLine || isFortificationType(entity.type) || entity.type === 'wall_stairs')
         && issuePrimaryUnitCommand(world, getSelection(), point.x, point.y, currentFormation)) {
       callbacks.onSelection?.(getSelection());
       updateResourceHover(drag.x1, drag.y1);
@@ -454,6 +456,7 @@ function issueOrder(screenX, screenY) {
     && entity.side === controlledSide);
 
   const enemy = visibleEntityAt(world, point.x, point.y);
+  if (boardAtStation(world, units, enemy)) return;
   if (enemy && attackUnits(world, units, enemy)) return;
 
   const surface = pickRampartSurface(world, point.x, point.y, camera.rotation, controlledSide);
@@ -678,6 +681,20 @@ function orderRampart(world, units, building, point) {
   return true;
 }
 
+function boardAtStation(world, units, building) {
+  if (!units.length || !building?.villageLine || areHostileSides(world, units[0].side, building.side)) return false;
+  const train = villageTrain(world, building);
+  if (!train) return false;
+  const side = units[0].side, unitIds = units.map(u => u.id);
+  const result = trainOrder(world, side, train.id, 'board', unitIds);
+  if (result.ok) {
+    callbacks.onPlayerCommand?.({ kind: 'passengers', trainId: train.id, side, action: 'board', unitIds });
+    callbacks.onOrder?.('move');
+  }
+  callbacks.onToast?.(result.message, result.ok ? 'good' : 'danger');
+  return true;
+}
+
 export function issuePrimaryUnitCommand(world, selected, x, y, formation = 'line') {
   const side = selected.find(entity => entity?.alive && entity.entityKind !== 'building')?.side ?? controlledSide;
   const units = selected.filter(entity => entity.alive && entity.side === side
@@ -686,6 +703,7 @@ export function issuePrimaryUnitCommand(world, selected, x, y, formation = 'line
   const surface = pickRampartSurface(world, x, y, camera.rotation, side);
   if (surface && !elevatedUnitAt(world, x, y) && orderRampart(world, units, surface.building, surface)) return true;
   const enemy = visibleEntityAt(world, x, y);
+  if (boardAtStation(world, units, enemy)) return true;
   if (!surface && isOpenGateFloor(world, enemy, x, y) && !areHostileSides(world, side, enemy.side)) {
     return moveUnitsTo(world, units, x, y, formation);
   }
