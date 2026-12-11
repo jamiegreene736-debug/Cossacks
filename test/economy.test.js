@@ -38,14 +38,14 @@ test('an allied England start has Hogwarts and StarWars beside the player', () =
   const townCenters = world.buildings.filter(building => building.type === 'town_center');
   const townCenterBySide = side => townCenters.find(townCenter => townCenter.side === side);
   assert.equal(world.mode, 'allied');
-  assert.deepEqual(WORLD, { w: 6600, h: 4200 });
+  assert.deepEqual(WORLD, { w: 9600, h: 6000 });
   assert.equal(world.units.length, 0);
   assert.equal(townCenters.length, 5);
   assert.deepEqual(townCenters.map(building => building.side), [0, 1, 2, 3, 4]);
   assert.deepEqual(world.sides.map(side => side.team), [0, 1, 0, 1, 0]);
   for (const [a, b] of [[0, 2], [0, 4], [2, 4], [1, 3]]) {
     assert.ok(
-      Math.hypot(townCenterBySide(a).x - townCenterBySide(b).x, townCenterBySide(a).y - townCenterBySide(b).y) > 1650,
+      Math.hypot(townCenterBySide(a).x - townCenterBySide(b).x, townCenterBySide(a).y - townCenterBySide(b).y) > 2000,
       `sides ${a} and ${b} should have distinct town starts`,
     );
   }
@@ -247,13 +247,14 @@ test('builders automatically continue nearby unfinished structures but ignore di
 test('placing a second house interrupts the first, then the villager returns and finishes nearby work', () => {
   const world = makeWorld();
   world.resources = [];
-  const worker = spawnUnit(world, 0, 'villager', 1040, 1500);
+  const { x, y } = world.sides[0].startPosition;
+  const worker = spawnUnit(world, 0, 'villager', x + 220, y - 600);
   const placeHouse = x => {
-    const result = placeBuilding(world, 0, 'house', x, 1500, [worker]);
+    const result = placeBuilding(world, 0, 'house', x, y - 600, [worker]);
     assert.ok(result.ok, result.message);
     return result.building;
   };
-  const first = placeHouse(1000);
+  const first = placeHouse(x + 180);
   const initialProgress = first.progress;
   advance(world, 2);
   assert.ok(first.progress > initialProgress && !first.complete);
@@ -754,8 +755,9 @@ test('construction validates collisions, consumes costs, and expands population 
   const world = makeWorld();
   advance(world, 4.1);
   const worker = world.units.find(unit => unit.side === 0);
-  assert.equal(validatePlacement(world, 0, 'house', 660, 1152).ok, false);
-  const result = placeBuilding(world, 0, 'house', 835, 1765, [worker]);
+  const { x, y } = world.sides[0].startPosition;
+  assert.equal(validatePlacement(world, 0, 'house', x, y).ok, false);
+  const result = placeBuilding(world, 0, 'house', x + 15, y - 335, [worker]);
   assert.equal(result.ok, true);
   assert.equal(world.sides[0].resources.wood, 250);
   const house = result.building;

@@ -1,10 +1,12 @@
 # Empires: 1700
 
 A browser-based real-time strategy game about building an 18th-century
-settlement into an empire and fielding armies at *Cossacks* scale. A default
-skirmish is a 2v2 town war: England and its Hogwarts ally grow against the
-Ottoman Empire and the Nightmare Circus, all racing for the enemy team's seats
-of power.
+settlement into an empire and fielding armies at *Cossacks* scale. In the default
+English start, England, Hogwarts and StarWars face the Ottoman Empire and
+Nightmare Circus on a 9,600 × 6,000 battlefield. Three stone bridges cross
+the central river. Troops can march abreast across each deck or take the
+long way around the north or south end. The minimap marks all three spans.
+Older campaigns keep their original passable terrain when loaded.
 
 The game has no runtime dependencies or build step. Military troops, effects,
 sound, and the Ottoman settlement are generated procedurally with plain HTML,

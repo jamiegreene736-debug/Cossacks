@@ -4,6 +4,8 @@ import { TEAM_START_SLOTS, WORLD } from '../config.js';
 import { getProductionArt, COUNTRY_TREE_ROOT_X, COUNTRY_TREE_ROOT_Y } from './art-assets.js';
 import { circuitClearance, LOOP_HALF_STRAIGHT } from '../railway-geometry.js';
 import { wallClearingFootprint } from '../wall-clearing.js';
+import { BANKS, BRIDGES, riverReserve } from '../river.js';
+import { paintRiver } from './river.js';
 import { redTreeArt } from './tree-preview.js';
 let terrainCanvas = null;
 // ===========================================================================
@@ -14,49 +16,11 @@ let terrainCanvas = null;
 //  The ground uses frustum-culled tiles. Upright trees use a spatial index
 //  and share depth ordering with units and buildings as the camera turns.
 //
-//  Replaces, in render.js:
-//      function rnd(a, b)          (kept, identical)
-//      function buildTerrain()     (rewritten)
-//      function drawTree(g,x,y,r)  (rewritten, signature-compatible)
-//
-//  MEMORY REASONING (WORLD is 6600 x 4200 = 27.72 Mpx):
-//    * 1.5:1 bake = 62.37 Mpx * 4 B = 249.5 MB, held as 50 tile canvases of
-//      660 x 840 world px (+2 device px bleed). The extra density is required
-//      because the camera can magnify the terrain well beyond 1:1 while the
-//      photographic trees and buildings retain substantially more source
-//      detail. A 1:1 ground bake is visibly soft beside those assets.
-//      Tiling means a) Skia samples only the texels actually on screen, and
-//      b) no single allocation is huge. 6600/660 = 10 and 4200/840 = 5 divide
-//      exactly, so there are no partial edge tiles.
-//    * Expected steady state: 64.10 Mpx resident = 256.4 MB
-//      (50 tiles = 62.37 Mpx, plus the 1650 x 1050 composite = 1.73 Mpx).
-//    * Expected transient peak: 126.47 Mpx = 505.9 MB, during slicing, when
-//      the full-size scratch and the finished tiles are both live. The
-//      scratch is released (width = height = 1) immediately afterwards, and
-//      the peak occurs BEFORE startBattle() allocates decalCanvas (110.9 MB)
-//      and the two sprite atlases — so the peaks never coincide.
-//      The 0.25:1 composite is built before the tiles so its halving chain
-//      does not stack on top of that peak.
-//    * Chrome's budget is ~268 Mpx total canvas area; this remains well below
-//      that pixel budget. decalCanvas is allocated only after the full-size
-//      terrain scratch has been released.
-//    * terrainCanvas is retained as that 1650 x 1050 (0.25:1) composite. It
-//      feeds the existing minimap bake in startBattle() unchanged, and is a
-//      safe whole-world fallback blit.
-//    * TERRAIN_SCALE is the single knob for the degradation ladder. It is
-//      deliberately LAST-but-one to be reduced: half-res terrain is the exact
-//      cause of the current "blurry when zoomed" complaint. At 1.5 the ground
-//      stays crisp through the normal inspection zoom while frustum culling
-//      keeps the per-frame draw cost unchanged.
-// ===========================================================================
-
-// ---------------------------------------------------------------------------
-//  Module-level state (NEW — add these declarations to render.js)
-// ---------------------------------------------------------------------------
-
+//  Release previous battle tiles before allocating the next scratch board.
+//  The 1.5x bake now covers 129.6 Mpx. It is discarded after tile slicing.
 const TERRAIN_SCALE = 1.5;      // texels per world pixel. Degradation knob.
-const TILE_W = 660;             // world px — 6600 / 660 = 10 columns exactly
-const TILE_H = 840;             // world px — 4200 / 840 = 5 rows    exactly
+const TILE_W = 660;             // world px
+const TILE_H = 840;             // world px
 const TILE_BLEED = 2;           // device px of overlap, kills seam hairlines
 
 let terrainTiles = null;        // [{c, wx, wy, ww, wh}] frustum-culled blits
@@ -192,12 +156,12 @@ const CALM_ZONES = [
   ...TEAM_START_SLOTS.player.map(slot => ({
     x: slot.x,
     y: WORLD.h * slot.y,
-    r: slot.x < 1000 ? 880 : 760,
+    r: slot.x === TEAM_START_SLOTS.player[0].x ? 880 : 760,
   })),
   ...TEAM_START_SLOTS.rival.map(slot => ({
     x: slot.x,
     y: WORLD.h * slot.y,
-    r: slot.x > WORLD.w - 1000 ? 880 : 760,
+    r: slot.x === TEAM_START_SLOTS.rival[0].x ? 880 : 760,
   })),
   { x: WORLD.w / 2, y: WORLD.h / 2, r: 780 },
 ];
@@ -871,7 +835,7 @@ function generateParcels(road, stream) {
     if (calmness(x, y) > 0.34) continue;
     // Survey each plot inside the road verge and floodplain. Trim plots near
     // either boundary instead of ploughing uninterrupted rows through a river.
-    const margin = Math.min(distToPolyline(road, x, y) - 42, distToPolyline(stream, x, y) - 60);
+    const margin = Math.min(distToPolyline(road, x, y) - 42, distToPolyline(stream, x, y) - (stream === riverSpine ? 245 : 60));
     const scale = Math.min(1, margin / Math.hypot(rx, ry));
     if (scale < 0.56) continue;
     rx *= scale; ry *= scale;
@@ -1781,8 +1745,8 @@ function buildStream() {
   // Two scales of bend. Adding offsets to the previous point and clamping
   // used to pin long reaches exactly to the southern or northern boundary.
   for (let x = -120; x < WORLD.w + 350; x += 210) {
-    const y = WORLD.h * (0.797 + 0.054 * Math.sin(x / 730 + phase)
-      + 0.026 * Math.sin(x / 310 + bendPhase)) + rnd(-21, 21);
+    const y = WORLD.h * (0.797 + 0.054 * Math.sin(x / 1060 + phase)
+      + 0.026 * Math.sin(x / 455 + bendPhase)) + rnd(-21, 21);
     controls.push([x, y]);
   }
   return resamplePolyline(chaikin(controls, 3), 300);
@@ -2915,6 +2879,8 @@ function woodlandFloor(variant) {
   return tile;
 }
 
+const riverSpine = BANKS.filter((_, i) => i % 4 === 0).map(p => [p.x, p.y]);
+
 function placeWoods(g, road, stream, parcels) {
   const trees = [];
   const forbid = function (x, y) {
@@ -2922,7 +2888,7 @@ function placeWoods(g, road, stream, parcels) {
     if (calmness(x, y) > 0.30) return true;
     if (withinCultivatedField(x, y, parcels)) return true;
     if (distToPolyline(road, x, y) < 60) return true;
-    if (distToPolyline(stream, x, y) < 34) return true;
+    if (stream === riverSpine ? riverReserve(x, y, 52) : distToPolyline(stream, x, y) < 34) return true;
     return false;
   };
 
@@ -2984,6 +2950,17 @@ function placeWoods(g, road, stream, parcels) {
       rnd(34, 62), Math.random() < 0.18 ? 'poplar' : Math.random() < 0.12 ? 'bare' : 'broadleaf');
   }
 
+  // Groups of poplars pick out the bends while leaving the five routes open.
+  if (stream === riverSpine) {
+    for (let i = 18; i < BANKS.length - 16; i += rndi(17, 33)) {
+      const p = BANKS[i], side = Math.random() < .5 ? -1 : 1;
+      if (BRIDGES.some(b => Math.abs(b.y - p.y) < b.halfWidth + 145)) continue;
+      for (let j = 0; j < 5; j++) {
+        push((side < 0 ? p.left : p.right) + side * rnd(82, 168), p.y + rnd(-64, 64),
+          rnd(26, 48), j % 3 ? 'poplar' : 'broadleaf');
+      }
+    }
+  }
   prepareTerrainTrees(trees);
   const floor = Array.from({ length: 8 }, (_, i) => woodlandFloor(i));
   for (const tree of trees) {
@@ -3002,7 +2979,7 @@ function placeUndergrowth(g, road, stream, trees, parcels, pathObjects) {
   const ok = function (x, y) {
     return !(x < 12 || x > WORLD.w - 12 || y < 12 || y > WORLD.h - 12
       || calmness(x, y) > 0.5 || distToPolyline(road, x, y) < 38
-      || distToPolyline(stream, x, y) < 48);
+      || (stream === riverSpine ? riverReserve(x, y, 22) : distToPolyline(stream, x, y) < 48));
   };
 
   // Scrub crowding the margin of every wood.
@@ -3256,7 +3233,10 @@ function paintGrain(g, scale) {
 //  BUILD
 // ===========================================================================
 
-function buildTerrain() {
+function buildTerrain(river = true) {
+  for (const tile of terrainTiles || []) tile.c.width = tile.c.height = 1;
+  terrainTiles = null;
+  terrainField = null;
   const S = TERRAIN_SCALE;
   const bigW = Math.round(WORLD.w * S);
   const bigH = Math.round(WORLD.h * S);
@@ -3288,8 +3268,16 @@ function buildTerrain() {
   paintGrassRelief(g, S);
 
   // ---- geometry that later layers need ------------------------------------
-  const stream = buildStream();
-  const road = buildRoadPath(stream);
+  const stream = river ? riverSpine : buildStream();
+  const roads = river ? BRIDGES.map(({ x, y }, i) => {
+    const bend = i === 1 ? 1 : -1;
+    return resamplePolyline(chaikin([
+      [-80, y + 260 * bend], [x - 1950, y - 180 * bend], [x - 760, y + 95 * bend],
+      [x - 430, y], [x + 430, y], [x + 760, y - 95 * bend],
+      [x + 1950, y + 180 * bend], [WORLD.w + 80, y - 260 * bend],
+    ], 3), 320);
+  }) : [buildRoadPath(stream)];
+  const road = roads[river ? 1 : 0];
   const parcels = generateParcels(road, stream);
 
   // ---- MEADOW FLOCK, TUFTS AND LITTER -------------------------------------------
@@ -3307,13 +3295,16 @@ function buildTerrain() {
   const hedges = paintHedges(g, parcels, road, stream);
 
   // ---- L5  THE ROAD -------------------------------------------------------
-  paintRoad(g, road, seed);
+  roads.forEach((route, i) => paintRoad(g, route, seed + i));
 
   // ---- L6  STREAM, FORD, BRIDGE -------------------------------------------
-  paintStream(g, stream, seed + 5);
-  const ford = findFord(road, stream);
+  const ford = river ? BRIDGES[1] : findFord(road, stream);
   paintPuddles(g, road, seed, ford);
-  paintBridge(g, ford, seed + 5);
+  if (river) paintRiver(g, drawTerrainPebble, drawCountryVegetation);
+  else {
+    paintStream(g, stream, seed + 5);
+    paintBridge(g, ford, seed + 5);
+  }
 
   // ---- L8  GROUND LIGHTING AND TACTILE GRAIN ------------------------------
   // These passes belong to the ground plane. Keeping them before upright
@@ -3370,7 +3361,7 @@ function buildTerrain() {
   // ---- slice into frustum-cullable tiles ----------------------------------
   sliceTerrain(big, bigW, bigH, S);
 
-  // Release the 66 MB scratch immediately, before startBattle() allocates
+  // Release the scratch immediately, before startBattle() allocates
   // decalCanvas and the two sprite atlases.
   big.width = 1;
   big.height = 1;

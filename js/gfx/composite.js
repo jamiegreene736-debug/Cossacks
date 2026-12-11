@@ -1,5 +1,6 @@
 // Frame composition: haze, grade, vignette, selection, HUD marks, minimap.
 import { WORLD, BUILDING_TYPES } from '../config.js';
+import { drawRiverMap } from './river.js';
 import { getMilitaryFrame } from '../military-animation.js';
 import { shouldRenderUnitHealthBar } from '../render-performance.js';
 import { isPlayerTeam, sideFrontDirection } from '../teams.js';
@@ -1741,7 +1742,7 @@ function drawDragRect(ctx, dragRect) {
  * a map that says "wood / field / plough / road / stream" at a glance and is
  * completely independent of how the terrain subsystem happens to be built.
  */
-function buildMinimapBase(sourceCanvas) {
+function buildMinimapBase(sourceCanvas, river) {
   const W = mmCanvas.width, H = mmCanvas.height;
   const inset = 0;                 // map is full-bleed; see C_MM_FRAME
   const iw = W, ih = H;
@@ -1840,6 +1841,7 @@ function buildMinimapBase(sourceCanvas) {
   bg.fillStyle = vg;
   bg.fillRect(inset, inset, iw, ih);
 
+  if (river) drawRiverMap(bg, W, H);
   cmp.mmBase = bc;
 
   // --- frame overlay, drawn LAST every redraw so nothing spills onto it ----
