@@ -135,7 +135,7 @@ test('the authored allied story launches England, Hogwarts, and StarWars against
     .map(building => building.type);
   assert.deepEqual(new Set(alliedTypes), new Set([
     'town_center', 'house', 'mill', 'lumber_camp', 'mine', 'barracks', 'stable',
-    'foundry', 'tower', 'school', 'castle', 'pool', 'beach', 'park', 'playground',
+    'foundry', 'tower', 'school', 'castle', 'pool', 'beach', 'park', 'playground', 'hogwarts_station',
   ]));
   assert.ok(world.buildings.filter(building => building.side === 2).every(building => building.complete));
   assert.equal(world.sides[2].resources.stone, 120, 'the allied castle and civic district are free');

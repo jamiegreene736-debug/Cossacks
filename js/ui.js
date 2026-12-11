@@ -15,6 +15,9 @@ import { formatPeaceTime, isPeaceTime } from './truce.js';
 import { isPlayerTeam, playerTeam } from './teams.js';
 import { getVillagerStatus } from './villager-status.js';
 
+import { passengers, TRAIN_SEATS, villageTrain } from './train-passengers.js';
+import { circuitLength } from './railway-geometry.js';
+
 const $ = id => document.getElementById(id);
 let callbacks = {};
 let selectedNation = 'england';
@@ -444,6 +447,9 @@ export function updateHud(world, selection) {
     || (entity.entityKind === 'building'
       && (entity.resourceType || BUILDING_TYPES[entity.type].boost || BUILDING_TYPES[entity.type].market)));
   const key = selection.map(entity => {
+    const train = villageTrain(world, entity);
+    const express = train ? String(Math.floor(world.time)) + passengers(world, train)
+      .map(u => '/' + u.id + (u.trainRide.exit ? 'exit' : u.trainRide.aboard ? 'in' : 'wait')).join('') : '';
     const first = entity.queue?.[0];
     const queueProgress = first ? Math.floor((1 - first.remaining / first.total) * 100) : '';
     const cheeseProgress = entity.complete && entity.type === 'dairy_barn' ? Math.floor(entity.cheeseElapsed || 0) : '';
@@ -455,7 +461,7 @@ export function updateHud(world, selection) {
       : entity.wallOrder ? `${entity.wallOrder.ticket ? 'queued' : 'mounting'}:${entity.wallOrder.wallId}` : '';
     const rally = entity.entityKind === 'building'
       ? `${entity.rallyTargetId ?? ''}:${entity.rallyX ?? ''}:${entity.rallyY ?? ''}` : '';
-    return `${entity.entityKind || 'unit'}:${entity.id}:${entity.queue?.length || 0}:${queueProgress}`
+    return `${express}:${entity.entityKind || 'unit'}:${entity.id}:${entity.queue?.length || 0}:${queueProgress}`
       + `:${entity.complete ?? ''}:${buildProgress}:${cheeseProgress}:${Math.ceil(entity.hp || 0)}:${job}:${wallState}`
       + `:${rally}:${entity.type === 'gate' ? entity.gateOpen !== false : ''}`;
   }).join('|');
@@ -542,6 +548,31 @@ function renderSelection(world, selection) {
       const seconds = Math.ceil(CHEESE_BATCH.seconds - (building.cheeseElapsed || 0));
       detail.textContent = `${status} · Next cheese batch in ${seconds}s`;
       context.textContent = 'Cheese production';
+      return;
+    }
+    const train = villageTrain(world, building);
+    if (train && (building.villageLine || !ownBuilding)) {
+      if (building.villageLine) title.textContent = def.label;
+      const riders = passengers(world, train);
+      const aboard = riders.filter(u => u.trainRide.aboard).length;
+      const seconds = Math.ceil((circuitLength(train.loop) - (train.lapDistance || 0)) / train.speed + train.visualSpeed / 84);
+      const timing = train.dwell > 0 ? 'At platform' : 'Next stop in ~' + seconds + 's';
+      info.textContent = 'Select troops and click the train or station to board. Moving trains kill anyone on the rails.';
+      detail.textContent = timing + ' · ' + aboard + ' aboard · ' + (riders.length - aboard) + ' waiting · '
+        + (TRAIN_SEATS - riders.length) + ' free seats';
+      context.textContent = 'Hogwarts Express · ' + (isPeaceTime(world) ? 'Spells unlock after the truce' : 'Riders fire automatically');
+      if (ownBuilding || world.sides[building.side].controller === 'ai') {
+        for (const type of ['wizard', 'witch']) addCommand(grid, {
+          action: 'passengers', type, icon: type === 'wizard' ? '✦' : '☾',
+          label: type === 'wizard' ? 'Board wizard' : 'Board witch',
+          meta: 'Call nearest fighter', disabled: riders.length >= TRAIN_SEATS,
+        });
+      }
+      addCommand(grid, {
+        action: 'passengers', type: 'unload', icon: '⇩', label: 'Unload / cancel',
+        meta: riders.some(u => u.trainRide.exit) ? 'Leaving at station' : 'Your passengers',
+        disabled: !riders.some(u => u.trainRide.requestedBy === localSide && !u.trainRide.exit),
+      });
       return;
     }
     if (!ownBuilding) {

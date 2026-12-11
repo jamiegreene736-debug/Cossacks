@@ -201,7 +201,7 @@ export function moveBroomWitch(unit, directionX, directionY, speed, distance, st
   const playful = Math.sin((unit.flightTime - course.startedAt) / WITCH_PLAYFUL_PERIOD * TAU + course.phase) * 0.055;
   // A navigation waypoint can run through a narrow gap between buildings.
   // Keep the visual bank and acceleration while steering along that tested leg.
-  const followRoute = unit.wallOrder || (unit.type === 'villager' && unit.job && unit.navigationPath?.length > 0);
+  const followRoute = unit.trainRide || unit.wallOrder || (unit.type === 'villager' && unit.job && unit.navigationPath?.length > 0);
   const curveWeight = followRoute ? 0
     : course.sign * course.curvature * (0.22 + arrivalT * 0.78) * airborneT + playful * airborneT;
   const avoidance = obstacleAvoidance(followRoute ? null : options.world, unit, initial.x, initial.y);
@@ -349,6 +349,7 @@ export function getWitchFlightFrame(unit) {
 
 // An elevated object is lifted along the screen vertical in every camera view.
 export function unitElevation(unit, alpha = 1) {
+  if (unit.trainRide?.aboard) return 28;
   const current = unit.wallElevation || 0;
   const before = unit.pWallElevation ?? current;
   const wall = before + (current - before) * alpha;

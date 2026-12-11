@@ -1,4 +1,4 @@
-import { TRACK_LENGTH, TRACK_BED_WIDTH as BED_WIDTH } from '../railway-geometry.js';
+import { circuitLength, circuitPoint, TRACK_LENGTH, TRACK_BED_WIDTH as BED_WIDTH } from '../railway-geometry.js';
 
 const stamps = new Map();
 const SCALE = 3;
@@ -105,4 +105,32 @@ export function drawRailSegment(ctx, track) {
     BED_WIDTH,
   );
   ctx.restore();
+}
+
+// Cut the same detailed track stamps into short strips on the tangents and
+// curves. A small overlap seals the outer rail at fractional camera zoom.
+const circuits = new WeakMap();
+export function drawCircuit(ctx, loop, view) {
+  let strips = circuits.get(loop);
+  if (!strips) {
+    strips = [];
+    const length = circuitLength(loop);
+    const count = Math.round(length / TRACK_LENGTH) * 4;
+    const stride = length / count;
+    for (let i = 0; i < count; i++) {
+      strips.push({ ...circuitPoint(loop, (i + 0.5) * stride), stride,
+        variant: Math.floor(i / 4) % 5, crop: i % 4 * TRACK_LENGTH / 4 });
+    }
+    circuits.set(loop, strips);
+  }
+  for (const { x, y, rotation, stride, variant, crop } of strips) {
+    if (x < view.left - 32 || x > view.right + 32 || y < view.top - 32 || y > view.bottom + 32) continue;
+    if (!stamps.has(variant)) stamps.set(variant, bakeTrack(variant));
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rotation);
+    ctx.drawImage(stamps.get(variant), crop * SCALE, 0, TRACK_LENGTH * SCALE / 4, BED_WIDTH * SCALE,
+      -stride / 2 - 0.65, -BED_WIDTH / 2, stride + 1.3, BED_WIDTH);
+    ctx.restore();
+  }
 }
