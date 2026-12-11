@@ -1715,7 +1715,6 @@ function handleCommand(command) {
   if (command.action === 'train') {
     const building = getSelection().find(entity => entity.entityKind === 'building' && entity.side === localSide);
     const result = queueUnit(world, building, command.type, command.count);
-    if (result.ok) sfx.command('train');
     ui.toast(result.message, result.ok ? 'good' : 'danger');
     ui.updateHud(world, getSelection(), getInspection());
     if (result.ok) sendPlayerCommand({

@@ -1595,7 +1595,7 @@ function wallTreePreview(world, preview) {
   const last = lastWallPreview;
   if (last && last.world === world && last.version === world.navigationVersion && last.segments === segments
     && last.type === type && last.x === x && last.y === y && last.w === w && last.orientation === orientation) return last;
-  const sites = preview.closed ? segments.concat(preview.pending) : segments || [preview];
+  const sites = preview.closed || preview.joined ? segments.concat(preview.pending) : segments || [preview];
   const footprints = sites.map(wallClearingFootprint);
   const scenery = new Set();
   for (const footprint of footprints) visitWallTrees(footprint, tree => scenery.add(tree));

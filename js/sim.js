@@ -751,7 +751,15 @@ function passengerFire(world, u) {
   } else fireMusket(world, u, target, Math.max(1, distance));
 }
 
-function updateUnit(world, u, dt) {
+// Ground buildings are indexed with padding for rotated walls and gate drums.
+// A wall can push a unit across a cell boundary, so refresh after a hit.
+function resolveGroundContact(world, unit) {
+  const nearby = nearbyGroundBuildings(world, unit);
+  const pushed = resolveUnitFortificationCollision(unit, nearby, world.time, world);
+  resolveUnitStructureCollision(unit, pushed ? nearbyGroundBuildings(world, unit) : nearby);
+}
+
+function updateUnit(world, u, dt, routes) {
   u.reload -= dt;
   u.meleeCd -= dt;
   u.fireT -= dt;
@@ -954,6 +962,13 @@ function updateUnit(world, u, dt) {
       && Math.abs(u.navigationFailedY - u.orderY) < 0.01;
     if (!u.navigationPath?.length && !routeAlreadyFailed
       && segmentBlocksGround(world, u.x, u.y, u.orderX, u.orderY, u.radius + 2)) {
+      // Spread large AI deployments over several ticks. Leave the order
+      // intact for the next tick, without walking into an unplanned obstacle.
+      if (world.sides[u.side]?.controller === 'ai' && !u.job && !u.wallOrder
+        && !u.trainRide && !u.orderTarget && !u.target) {
+        if (!routes.remaining) return;
+        routes.remaining--;
+      }
       assignUnitPath(world, u, u.orderX, u.orderY);
     }
     if (u.navigationPath?.length) {
@@ -1186,15 +1201,15 @@ export function step(world, dt) {
     }
   }
 
+  const routes = { remaining: 32 };
   for (let i = 0; i < active.length; i++) {
     const u = active[i];
     if (u.alive) {
-      updateUnit(world, u, dt);
+      updateUnit(world, u, dt, routes);
       if (u.trainRide?.aboard) continue;
       stepWitchFlight(u, dt);
       if (!u.wallMount && !u.wallAscent && !u.wallTravel) {
-        resolveUnitFortificationCollision(u, blockingFortifications, world.time, world);
-        resolveUnitStructureCollision(u, nearbyGroundBuildings(world, u));
+        resolveGroundContact(world, u);
         if (world.river) keepOnLand(u, u.px, u.py);
       }
     }
@@ -1244,8 +1259,7 @@ export function step(world, dt) {
         }
       }
     });
-    resolveUnitFortificationCollision(u, blockingFortifications, world.time, world);
-    resolveUnitStructureCollision(u, nearbyGroundBuildings(world, u));
+    resolveGroundContact(world, u);
     clampPos(u);
     if (world.river) keepOnLand(u, u.px, u.py);
     if (touchesParkedAlly && (u.type === 'gun' || u.type === 'starwars_pulse_cannon')

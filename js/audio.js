@@ -115,7 +115,6 @@ export function commandSoundProfile(kind = 'move') {
     gather: { body: 640, snap: 1550, thud: 150, volume: 0.03 },
     build: { body: 520, snap: 1320, thud: 120, volume: 0.034 },
     rally: { body: 880, snap: 2350, thud: 180, volume: 0.027 },
-    train: { body: 720, snap: 1900, thud: 150, volume: 0.026 },
     attack: { body: 420, snap: 1450, thud: 95, volume: 0.041 },
   }[kind] || { body: 760, snap: 2100, thud: 180, volume: 0.028 };
 }
@@ -234,7 +233,6 @@ export class Soundscape {
     this.musketX = 0;
     this.workCooldown = 0;
     this.movementCooldown = 0;
-    this.natureCooldown = 2 + Math.random() * 4;
     this.siegeScanCooldown = 0;
     this.siegeFireCooldown = 0;
     this.siegeShoutCooldown = 0;
@@ -1022,28 +1020,6 @@ export class Soundscape {
     }
   }
 
-  unitReady(x, nation = 'england', unitType = 'villager') {
-    if (!this.ctx || this.muted) return;
-    const time = this.ctx.currentTime;
-    const pan = this.spatialPan(x);
-    const level = this.spatialLevel(x);
-    this.noiseBurst(time, 0.07, { filterType: 'lowpass', filter: 720, volume: 0.035 * level, pan, reverb: 0.08 });
-    if (nation === 'ottoman') {
-      this.noiseBurst(time + 0.05, 0.08, { filterType: 'lowpass', filter: 300, volume: 0.05 * level, pan, reverb: 0.2 });
-      this.noiseBurst(time + 0.09, 0.07, { filter: 1200, q: 0.75, volume: 0.026 * level, pan, reverb: 0.24 });
-    } else if (nation === 'hogwarts') {
-      this.noiseBurst(time + 0.025, 0.15, { filter: 3900, q: 0.5, volume: 0.024 * level, pan, reverb: 0.62 });
-      this.noiseBurst(time + 0.12, 0.16, { filter: 2600, q: 0.42, volume: 0.018 * level, pan, reverb: 0.64 });
-    } else if (nation === 'starwars') {
-      this.noiseBurst(time + 0.025, 0.08, { filter: 1750, q: 1.3, volume: 0.034 * level, pan, reverb: 0.18 });
-      this.noiseBurst(time + 0.05, 0.045, { filter: 4200, q: 1.8, volume: 0.025 * level, pan, reverb: 0.14 });
-    } else {
-      const military = !unitType.includes('villager') && unitType !== 'wizard_worker' && unitType !== 'starwars_mechanic';
-      this.noiseBurst(time + 0.05, 0.08, { filter: military ? 1220 : 940, q: 0.7, volume: 0.036 * level, pan, reverb: 0.12 });
-      this.noiseBurst(time + 0.1, 0.055, { filter: military ? 620 : 460, q: 0.55, volume: 0.024 * level, pan, reverb: 0.1 });
-    }
-  }
-
   updateWorkSounds(dt, world) {
     this.workCooldown -= dt;
     if (this.workCooldown > 0 || world?.state !== 'running') return;
@@ -1097,21 +1073,6 @@ export class Soundscape {
     }
     this.movementCooldown = Math.max(0.095, 0.42 / Math.sqrt(Math.min(16, count)))
       + Math.random() * 0.045;
-  }
-
-  updateNatureSounds(dt, world) {
-    this.natureCooldown -= dt;
-    if (this.natureCooldown > 0 || world?.state !== 'running') return;
-    if (this.combatIntensity(world) >= 5) {
-      this.natureCooldown = 1.5;
-      return;
-    }
-    const time = this.ctx.currentTime;
-    const pan = Math.random() * 1.4 - 0.7;
-    const start = 1850 + Math.random() * 750;
-    this.tone(start, time, 0.11, { type: 'sine', endFrequency: start * 1.22, volume: 0.012, pan, reverb: 0.55 });
-    this.tone(start * 1.08, time + 0.16, 0.13, { type: 'sine', endFrequency: start * 1.34, volume: 0.01, pan, reverb: 0.6 });
-    this.natureCooldown = 5 + Math.random() * 11;
   }
 
   updateSiegeSounds(dt, world) {
@@ -1305,7 +1266,6 @@ export class Soundscape {
     this.updateWorkSounds(dt, world);
     this.updateMovementSounds(dt, world);
     this.updateSiegeSounds(dt, world);
-    this.updateNatureSounds(dt, world);
     if (world && this.musicNextTime <= this.ctx.currentTime + 1) {
       this.scheduleNextMusicBar(world);
     }

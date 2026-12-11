@@ -777,7 +777,7 @@ function initialWallPathAngle(path, fallbackOrientation) {
   return Math.atan2(axis.y, axis.x);
 }
 
-function planEnclosure(world, side, { closed, sections, blockers }, maxAffordable) {
+function planEnclosure(world, side, { closed, joined = false, sections, blockers }, maxAffordable) {
   const preview = { ...world, buildings: world.buildings.slice() };
   const segments = [], pending = [];
   let obstruction = '';
@@ -795,12 +795,13 @@ function planEnclosure(world, side, { closed, sections, blockers }, maxAffordabl
   const price = BUILDING_TYPES.wall.cost.stone;
   const cost = { stone: segments.length * price };
   const limitedByResources = !obstruction && pending.length > 0;
-  const summary = closed ? 'Closed wall' : 'Stone wall';
+  const continuous = closed || joined;
+  const summary = closed ? 'Closed wall' : joined ? 'Wall connection' : 'Stone wall';
   const detail = obstruction || (limitedByResources
-    ? `${segments.length} now · ${pending.length} ${closed ? 'queued for stone' : 'need more stone'}`
+    ? `${segments.length} now · ${pending.length} ${continuous ? 'queued for stone' : 'need more stone'}`
     : 'Release to build');
   return {
-    ok: segments.length > 0 && (!closed || !obstruction), type: 'wall', curved: true, closed,
+    ok: segments.length > 0 && (!continuous || !obstruction), type: 'wall', curved: true, closed, joined,
     orientation: sections[0].orientation, segments, pending, requestedCount: sections.length, cost,
     limitedByResources, limitedByObstacle: !!obstruction, blockers: [...blockers],
     message: `${summary} · ${sections.length} sections · ${sections.length * price} stone · ${detail}`,
@@ -808,17 +809,12 @@ function planEnclosure(world, side, { closed, sections, blockers }, maxAffordabl
 }
 
 function planCurvedWallRun(world, sideIndex, startX, startY,
-  orientation, path, metrics, maxAffordable) {
+  orientation, path, metrics, maxAffordable, connection) {
   const def = BUILDING_TYPES.wall;
   const requestedCount = Math.max(1, Math.floor(metrics.total / def.w) + 1);
   const limit = Math.min(requestedCount, maxAffordable);
   const firstAngle = initialWallPathAngle(path, orientation);
   const firstAxis = { x: Math.cos(firstAngle), y: Math.sin(firstAngle) };
-  const connection = nearestFriendlyFortificationEndpoint(world, sideIndex, startX, startY);
-  if (!connection) {
-    const enclosure = wallEnclosure(world, sideIndex, path, metrics.total);
-    if (enclosure) return planEnclosure(world, sideIndex, enclosure, maxAffordable);
-  }
   const offsetX = connection ? connection.x - startX : 0;
   const offsetY = connection ? connection.y - startY : 0;
   let endpoint = connection
@@ -922,9 +918,13 @@ export function planWallRun(
       segments: [{ type: 'wall', x, y, w, orientation: angle, valid: true, connectedToId: snappedToId }],
       cost: { ...def.cost }, message: placement.message || `1 wall section · ${def.cost.stone} stone` };
   }
+  const connection = nearestFriendlyFortificationEndpoint(world, sideIndex, startX, startY);
+  const route = path || [{ x: startX, y: startY }, { x: endX, y: endY }];
+  const enclosure = wallEnclosure(world, sideIndex, route, travel, connection);
+  if (enclosure) return planEnclosure(world, sideIndex, enclosure, maxAffordable);
   if (pathPoints) {
     return planCurvedWallRun(
-      world, sideIndex, startX, startY, orientation, path, metrics, maxAffordable,
+      world, sideIndex, startX, startY, orientation, path, metrics, maxAffordable, connection,
     );
   }
 
@@ -1035,7 +1035,7 @@ export function placeWallRun(
     return { ok: false, message: `Need ${formatCost(plan.cost)}.` };
   }
   const buildings = addWallFoundations(world, sideIndex, plan.segments);
-  const queued = plan.closed && plan.pending.length;
+  const queued = (plan.closed || plan.joined) && plan.pending.length;
   if (queued) buildings.at(-1).queuedWall = plan.pending.slice();
   assignBuilders(world, validBuilders, buildings[0], buildings.slice(1).map(segment => segment.id));
   return {
@@ -2189,7 +2189,6 @@ function spawnFromQueue(world, building, unitType) {
     && !pointBlocksVillager(world, x, y, clearance);
   const exit = validExit ? { x, y } : productionFront(world, building, clearance, 24);
   const unit = world.spawnUnit(building.side, unitType, exit?.x ?? x, exit?.y ?? y);
-  sfx.unitReady(building.x, world.sides[building.side]?.nation, unitType);
   applyRallyOrder(world, building, unit);
   if (UNIT_TYPES[unitType].worker) {
     world.events.push({

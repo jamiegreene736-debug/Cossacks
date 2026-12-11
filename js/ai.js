@@ -336,7 +336,20 @@ export class Commander {
         assignInfantryToWall(world, candidates.slice(0, available), access);
       }
     }
-    return applyHomeGuardFormation(guards.filter(u => !u.wallOrder), tc, sideFrontDirection(world, this.side), { world });
+    // Reissuing the same parade order clears every soldier's route and
+    // reshuffles ranks while they are still walking to their assigned slots.
+    const ground = guards.filter(u => !u.wallOrder);
+    const prior = this.homeGuard;
+    if (prior && prior.version === world.navigationVersion && prior.town === tc
+      && ground.length === prior.slots.length && ground.every((unit, i) => {
+        const slot = prior.slots[i];
+        return slot.unit === unit && ((unit.orderX === slot.x && unit.orderY === slot.y)
+          || (unit.state === 'idle' && Math.hypot(unit.x - slot.x, unit.y - slot.y) <= 6));
+      })) return prior.assignments;
+    const assignments = applyHomeGuardFormation(ground, tc, sideFrontDirection(world, this.side), { world });
+    this.homeGuard = { version: world.navigationVersion, town: tc, assignments,
+      slots: ground.map(unit => ({ unit, x: unit.orderX, y: unit.orderY })) };
+    return assignments;
   }
 
   manageArmy() {

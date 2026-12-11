@@ -91,7 +91,7 @@ function obstacleExtent(world, building, frame, clearance) {
 }
 
 export function nearbyGroundBuildings(world, unit) {
-  return (unit.radius || 0) + 2 <= PADDED_CLEARANCE
+  return (unit.radius || 0) + 2.05 <= PADDED_CLEARANCE
     ? localCell(world, unit.x, unit.y).buildings : world.buildings;
 }
 
@@ -114,9 +114,23 @@ export function pointBlocksGround(world, x, y, clearance = 7) {
 
 export function segmentBlocksGround(world, x0, y0, x1, y1, clearance = 7) {
   if (world.river && crossesWater(x0, y0, x1, y1, clearance)) return true;
-  const sameCell = Math.floor(x0 / LOCAL_CELL) === Math.floor(x1 / LOCAL_CELL)
-    && Math.floor(y0 / LOCAL_CELL) === Math.floor(y1 / LOCAL_CELL);
-  const candidates = clearance <= PADDED_CLEARANCE && sameCell ? localCell(world, x0, y0) : world;
+  // Short marches and path smoothing often cross a cell boundary. Test
+  // their padded local footprints instead of every settlement on the map.
+  const left = Math.floor(Math.min(x0, x1) / LOCAL_CELL), right = Math.floor(Math.max(x0, x1) / LOCAL_CELL);
+  const top = Math.floor(Math.min(y0, y1) / LOCAL_CELL), bottom = Math.floor(Math.max(y0, y1) / LOCAL_CELL);
+  if (clearance > PADDED_CLEARANCE || (right - left + 1) * (bottom - top + 1) > 25) {
+    return segmentHitsObstacles(world, world, x0, y0, x1, y1, clearance);
+  }
+  for (let row = top; row <= bottom; row++) {
+    for (let col = left; col <= right; col++) {
+      const cell = localCell(world, col * LOCAL_CELL, row * LOCAL_CELL);
+      if (segmentHitsObstacles(world, cell, x0, y0, x1, y1, clearance)) return true;
+    }
+  }
+  return false;
+}
+
+function segmentHitsObstacles(world, candidates, x0, y0, x1, y1, clearance) {
   for (const building of candidates.buildings) {
     if (building.alive && building.complete && building.type === 'gate') {
       if (lineHitsFortificationMasonry(building, x0, y0, x1, y1, clearance, world.time, world)) return true;

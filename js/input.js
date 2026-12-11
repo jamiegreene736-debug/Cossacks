@@ -1111,6 +1111,7 @@ function updateWallDrag(screenX, screenY) {
   placement.blockers = plan.blockers || (plan.blocker ? [plan.blocker] : []);
   placement.pending = plan.pending;
   placement.closed = plan.closed;
+  placement.joined = plan.joined;
   callbacks.onWallStatus?.(plan.message);
   placement.segments = plan.segments || [];
   placement.requestedCount = plan.requestedCount || 0;

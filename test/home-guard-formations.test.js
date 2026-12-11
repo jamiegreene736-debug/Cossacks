@@ -95,3 +95,18 @@ test('rival production rallies soldiers beside its Town Center instead of the ma
     'rival rally should no longer use the shared map-center staging point',
   );
 });
+
+test('an unchanged guard keeps its route between AI decisions and a new recruit gets a slot', () => {
+  const world = createWorld({});
+  const commander = new Commander(world, 1);
+  const guard = spawnUnit(world, 1, 'musk', 7300, 2980);
+  commander.arrangeHomeGuard();
+  const path = [{ x: 7240, y: 3010 }, { x: guard.orderX, y: guard.orderY }];
+  guard.navigationPath = path;
+  commander.arrangeHomeGuard();
+  assert.equal(guard.navigationPath, path);
+  const recruit = spawnUnit(world, 1, 'musk', 7300, 3010);
+  commander.arrangeHomeGuard();
+  assert.ok(Number.isFinite(recruit.orderX));
+  assert.notDeepEqual([guard.orderX, guard.orderY], [recruit.orderX, recruit.orderY]);
+});
