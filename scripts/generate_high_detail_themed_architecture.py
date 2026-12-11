@@ -607,14 +607,8 @@ def generate_starwars_building(slug: str, seed: int) -> Image.Image:
 
 
 def generate_starwars_buildings() -> None:
-  BUILDING_DIR.mkdir(parents=True, exist_ok=True)
-  slugs = [
-    "town-center", "house", "mill", "lumber-camp", "mine",
-    "barracks", "stable", "foundry", "tower", "castle",
-  ]
-  for index, slug in enumerate(slugs):
-    image = generate_starwars_building(slug, 1700 + index * 137)
-    image.save(BUILDING_DIR / f"starwars-{slug}.webp", "WEBP", lossless=True, method=6, exact=True)
+  from render_frontier import main as render_village
+  render_village()
 
 
 def main() -> None:

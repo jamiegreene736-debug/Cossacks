@@ -30,15 +30,24 @@ export function registerHogwartsShadow(image, source, left, top, width, height, 
   let maxFoot = 0;
   for (let x = 0; x < sample.width; x++) {
     let roof = sample.height, foot = -1;
+    let run = 0, solid = 0, sill = 0;
     for (let y = 0; y < sample.height; y++) {
       // Exclude prepainted translucent haze and feathered ground shadows.
-      if (pixels[(y * sample.width + x) * 4 + 3] < 176) continue;
+      if (pixels[(y * sample.width + x) * 4 + 3] < 176) {
+        run = 0;
+        continue;
+      }
+      if (++run > solid) { solid = run; sill = y + 1; }
       roof = Math.min(roof, y);
       foot = y;
     }
     if (roof >= foot) { columns.push(null); continue; }
     columns.push({ x: left + (x + 0.5) / sample.width * width,
       roof: top + roof / sample.height * height,
+      // Keep flames within a solid stretch of masonry even when this
+      // column crosses a gap between the balcony and a flared base.
+      lintel: top + (sill - solid) / sample.height * height,
+      sill: top + sill / sample.height * height,
       foot: top + (foot + 1) / sample.height * height });
     maxFoot = Math.max(maxFoot, (foot + 1) / sample.height);
   }

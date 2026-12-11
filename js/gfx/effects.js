@@ -1,10 +1,11 @@
+import { frontierProfile, collapseDrop, frontierExtent, assembly } from './frontier.js';
 // Powder smoke, muzzle flash, projectiles, blood, dust.
 import { WORLD, BUILDING_TYPES } from '../config.js';
 import { witchScreenFacing, WITCH_WAND_REACH } from '../witch-flight.js';
 import { fortificationAxis, isWallSegmentType, WALL_WALK_ELEVATION } from '../fortifications.js';
 import { rotatedViewHalfExtents } from '../camera.js';
 import { ottomanFacing, ottomanFall, ottomanBuildLine } from './ottoman-village.js';
-import { getOttomanFrame, bdFortViewAngle, englishCastleMuzzle, getBuildingPresentation, getHogwartsBuildingFacing, getHogwartsFireColumns } from './buildings.js';
+import { facadeFacing, getOttomanFrame, bdFortViewAngle, englishCastleMuzzle, getBuildingPresentation, getHogwartsBuildingFacing, getFacadeFireColumns } from './buildings.js';
 let camera = { x: 0, y: 0, zoom: 1 };
 let cw = 0, ch = 0;
 function setEffectsCamera(c) { camera = c; }
@@ -1843,29 +1844,50 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
   const visualScale = BUILDING_TYPES[building.type]?.visualScale || 1;
   const nation = building.nation || world.sides?.[building.side]?.nation;
   const frame = nation === 'ottoman' && getOttomanFrame(building);
-  if (frame?.sites.length) {
+  if (frame?.sites?.length) {
     drawOttomanFire(ctx, world, building, frame, intensity, seed, level, visualScale);
     return;
   }
-  const columns = nation === 'hogwarts' && getHogwartsFireColumns(building);
+  const model = frontierProfile(building);
+  const columns = getFacadeFireColumns(building, nation);
   const scale = columns ? getBuildingPresentation(building.type, undefined, nation).visualScale : visualScale;
-  const facing = columns ? getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation) : 1;
+  const facing = model ? facadeFacing(building.rotation, camera.rotation)
+    : columns ? getHogwartsBuildingFacing(building.type, building.rotation, camera.rotation) : 1;
   const fall = building.duration > 0 ? Math.max(0, (building.age / building.duration - 0.12) / 0.88) : 0;
   ctx.save();
   ctx.translate(building.x, building.y);
   ctx.rotate(-(camera.rotation || 0));
   for (let index = 0; index < count; index++) {
-    const horizontal = fireAnchor(seed, index * 3) - 0.5;
+    const horizontal = model ? ((index * 0.618 + 0.5) % 1) - 0.5 : fireAnchor(seed, index * 3) - 0.5;
     const height = 0.22 + fireAnchor(seed, index * 3 + 1) * 0.92;
     const phase = fireAnchor(seed, index * 3 + 2) * FIRE_FRAMES;
     const frame = Math.floor(world.time * (8.2 + index * 0.37) + phase) % FIRE_FRAMES;
-    const size = (21 + level * 6) * (0.78 + fireAnchor(seed ^ 0xa5a5a5a5, index) * 0.42);
-    const column = columns && columns[Math.floor((0.5 + horizontal * 0.56) * columns.length)];
+    const size = (model ? Math.min(2.1, 1 + model.width / 410) : 1) * (21 + level * 6) * (0.78 + fireAnchor(seed ^ 0xa5a5a5a5, index) * 0.42);
+    const fraction = 0.5 + horizontal * (model ? 0.82 : 0.56);
+    const column = columns && columns[Math.floor(fraction * columns.length)];
+    if (model && columns && !column) continue;
     const x = column ? column.x * scale * facing : horizontal * building.w * 0.62 * scale;
+    const sill = model ? column?.sill : column?.foot;
+    const roof = model ? column?.lintel : column?.roof;
     const elevation = column
-      ? (column.foot + (column.roof - column.foot) * (0.25 + height * 0.53)) * scale
+      ? (sill + (roof - sill) * (0.25 + height * 0.53)) * scale
       : -building.h * height * scale;
-    const y = elevation * (1 - fall * 0.82) + building.h * fall * scale * 0.32;
+    let y = elevation * (1 - fall * 0.82) + building.h * fall * scale * 0.32;
+    if (model && (building.duration || !building.complete)) {
+      const height = model.width * model.h / model.w;
+      const floor = height * (1 - model.base);
+      const built = assembly(building.builtFraction ?? building.progress ?? 1);
+      if (!built) continue;
+      const v = Math.max(1 - built, model.base + elevation / height);
+      const drop = building.duration ? collapseDrop(building.age / building.duration, fraction, v) : 0;
+      y = Math.min(floor * (1 - Math.abs(fraction - 0.5)), (v + drop - model.base) * height);
+    }
+    if (model) {
+      ctx.globalAlpha = Math.min(1, intensity * 3, building.duration ? 4 * (1 - building.age / building.duration) : 1);
+      drawSiegeFlame(ctx, fxTex.wallFire, x, y, size * 1.28, level, phase / FIRE_FRAMES,
+        world.time * (0.84 + index * 0.04) + phase, index);
+      continue;
+    }
     ctx.drawImage(fire.tex, frame * fire.cell, level * fire.cell, fire.cell, fire.cell,
       x - size * 0.5, y - size * 0.78, size, size);
   }
@@ -1877,13 +1899,13 @@ function drawBuildingFires(ctx, world) {
   const fire = fxTex.fire;
   const extent = rotatedViewHalfExtents(camera, cw, ch);
   const visible = b => {
-    const pad = (b.nation || world.sides?.[b.side]?.nation) === 'ottoman' ? 440 : 160;
+    const pad = (b.nation || world.sides?.[b.side]?.nation) === 'ottoman' ? 440 : frontierProfile(b) ? frontierExtent(b) : 160;
     return Math.abs(b.x - camera.x) <= extent.x + b.w + pad
       && Math.abs(b.y - camera.y) <= extent.y + b.h + pad;
   };
   for (const building of world.buildings) {
     if (!building.alive || !building.ignited || !visible(building)) continue;
-    if (!building.complete && !((building.nation || world.sides?.[building.side]?.nation) === 'ottoman'
+    if (!building.complete && !frontierProfile(building) && !((building.nation || world.sides?.[building.side]?.nation) === 'ottoman'
       && getOttomanFrame(building))) continue;
     const health = Math.max(0, building.hp / Math.max(1, building.maxHp));
     const suppression = building.repairing ? Math.min(0.9, (building.repairProgress || 0) * 0.9) : 0;

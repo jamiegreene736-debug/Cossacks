@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from generate_high_detail_themed_architecture import generate_starwars_building
+from generate_high_detail_themed_architecture import generate_starwars_buildings
 from render_starwars_performers import bake as bake_performers
 
 
@@ -283,13 +283,7 @@ def draw_building(slug: str, seed: int) -> Image.Image:
 def main() -> None:
   BUILDING_DIR.mkdir(parents=True, exist_ok=True)
   UNIT_DIR.mkdir(parents=True, exist_ok=True)
-  slugs = [
-    "town-center", "house", "mill", "lumber-camp", "mine",
-    "barracks", "stable", "foundry", "tower", "castle",
-  ]
-  for index, slug in enumerate(slugs):
-    image = generate_starwars_building(slug, 1700 + index * 137)
-    image.save(BUILDING_DIR / f"starwars-{slug}.webp", "WEBP", lossless=True, method=6, exact=True)
+  generate_starwars_buildings()
   bake_performers()
 
 
