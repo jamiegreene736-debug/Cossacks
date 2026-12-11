@@ -1060,3 +1060,36 @@ test('Ottoman recruits assemble beyond new front buildings, keeping explicit ord
   assert.equal(world.units.at(-1).orderX,town.x+60);
   assert.equal(world.units.at(-1).orderY,town.y+220);
 });
+
+test('Ottoman AI waits for wood delivery before assigning a worker to a new foundation', () => {
+  const world = makeWorld();
+  const town = world.buildings.find(b => b.side === 1 && b.type === 'town_center');
+  town.queue.length = 0;
+  const worker = spawnUnit(world, 1, 'woman_villager', town.x - 210, town.y);
+  const tree = {
+    id: 999163, entityKind: 'resource', type: 'wood', resourceType: 'wood',
+    x: worker.x - 22, y: worker.y, radius: 14, amount: 50, alive: true,
+  };
+  world.resources = [tree, ...world.resources.filter(r => r.resourceType === 'food')];
+  const house = createBuilding(1, 'house', town.x, town.y + 280, false, { nation: 'ottoman' });
+  world.buildings.push(house);
+  const ai = new Commander(world, 1, 'hard');
+  const stock = world.sides[1].resources;
+  stock.food = 0;
+  const before = stock.wood;
+  assignGatherers(world, [worker], tree);
+  worker.job.autoGather = true;
+  step(world, 1 / 30);
+  assert.ok(worker.job.carriedAmount > 0 && worker.job.carriedAmount < VILLAGER_CARRY_CAPACITY);
+  ai.manageEconomy();
+  assert.equal(worker.job.targetId, tree.id);
+  for (let i = 0; i < 300 && worker.job.phase !== 'deliver'; i++) step(world, 1 / 30);
+  assert.equal(worker.job.dropoffId, town.id);
+  ai.manageEconomy();
+  assert.equal(worker.job.phase, 'deliver');
+  assert.equal(stock.wood, before);
+  for (let i = 0; i < 300 && stock.wood === before; i++) step(world, 1 / 30);
+  assert.equal(stock.wood, before + VILLAGER_CARRY_CAPACITY);
+  ai.manageEconomy();
+  assert.equal(worker.job.targetId, house.id);
+});
