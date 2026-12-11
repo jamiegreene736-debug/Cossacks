@@ -32,8 +32,10 @@ import { isPeaceTime } from './truce.js';
 import { areHostileSides, sideFrontDirection } from './teams.js';
 import { isBroomWitch, isWitchGrounded } from './witch-flight.js';
 import {
-  STATION_CONSTRUCTOR_TYPE, STATION_TYPE, TRACK_TYPE, completeGeneratedStations, validateTrackPlacement,
+  addVillageRailway, STATION_CONSTRUCTOR_TYPE, STATION_TYPE, TRACK_TYPE, completeGeneratedStations, validateTrackPlacement,
 } from './railways.js';
+
+import { nearVillageRail } from './railway-geometry.js';
 
 let nextEntityId = 100000;
 
@@ -268,6 +270,7 @@ export function clearSettlementDeposits(world, { castleConflictsOnly = false } =
     if (castleConflictsOnly && clearsCourts(node.x, node.y)) continue;
     const open = (x, y) => x >= node.radius && y >= node.radius
       && x <= WORLD.w - node.radius && y <= WORLD.h - node.radius
+      && !nearVillageRail(world, x, y, node.radius * 1.4 + 36)
       && clearsCourts(x, y)
       && buildings.every(b => distanceToStructure(b, x, y) >= node.radius
         + (b.nation === 'starwars' ? 48 : 16))
@@ -293,6 +296,7 @@ export function clearSettlementDeposits(world, { castleConflictsOnly = false } =
 }
 
 export function initializeEconomy(world) {
+  world.trains = [];
   world.buildings = [];
   world.resources = [];
   world.events = [];
@@ -335,9 +339,9 @@ export function initializeEconomy(world) {
         ['school', 15, 300],
         ['castle', 340, 330],
         ['pool', -160, 585],
-        ['beach', -400, 760],
-        ['park', 190, 650],
-        ['playground', 440, 750],
+        ['beach', -285, 745],
+        ['park', 165, 650],
+        ['playground', 460, 670],
       ];
       for (const [type, dx, dy] of landmarks) {
         const landmark = createBuilding(sideIndex, type, start.x + dx, start.y + dy, true, {
@@ -384,6 +388,9 @@ export function initializeEconomy(world) {
         .find(unitType => UNIT_TYPES[unitType]?.worker) || 'villager';
       queueUnit(world, tc, firstWorker, 1, { free: true, trainTime: 4 });
     }
+  }
+  for (const town of world.buildings.filter(b => b.type === 'town_center' && b.nation === 'hogwarts')) {
+    addVillageRailway(world, town, createBuilding);
   }
   clearSettlementDeposits(world);
 }
@@ -567,6 +574,11 @@ export function validatePlacement(world, side, type, x, y, options = {}, fittedW
     stairAlong: snapped.stairAlong ?? null,
   };
   const reject = (message, blocker) => ({ ok: false, message, ...placement, blocker });
+  const frame = structureObstacleFrame(candidate);
+  if (frame && nearVillageRail(world, candidate.x, candidate.y,
+    24 + (frame.radius || Math.hypot(frame.halfLength, frame.halfThickness)))) {
+    return reject('Keep the Hogwarts Express line clear.');
+  }
   if (hostWall) {
     if (world.buildings.some(b => b.alive && b.type === 'wall_stairs' && b.wallId === hostWall.id)) {
       return reject('Choose a wall section without a staircase.');
@@ -2350,7 +2362,7 @@ export function findEntityAt(world, x, y, sideFilter = null) {
   let best = null;
   let bestDistance = Infinity;
   for (const unit of world.units) {
-    if (!unit.alive || (sideFilter !== null && unit.side !== sideFilter)) continue;
+    if (!unit.alive || unit.trainRide?.aboard || (sideFilter !== null && unit.side !== sideFilter)) continue;
     const distance = Math.hypot(unit.x - x, unit.y - y);
     if (distance <= unit.radius + 10 && distance < bestDistance) {
       best = unit; bestDistance = distance;

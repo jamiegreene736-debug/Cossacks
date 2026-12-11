@@ -17,6 +17,11 @@ function ordinaryStructureFrame(building, padding = 0) {
   const rotation = Number.isFinite(building.rotation) ? building.rotation : 0;
   const axis = { x: Math.cos(rotation), y: Math.sin(rotation) };
   const normal = { x: -axis.y, y: axis.x };
+  // The village platform ends before the rails. Keep the boarding edge walkable.
+  if (building.villageLine) return {
+    x: building.x, y: building.y - 30, axis, normal,
+    halfLength: 188 + padding, halfThickness: 58 + padding,
+  };
   const presentation = getBuildingPresentation(building.type, def, building.nation || null);
   if (presentation?.groundRadius) {
     const radius = presentation.groundRadius + padding;
