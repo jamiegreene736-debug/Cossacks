@@ -19,7 +19,9 @@ import { createGameSnapshot, restoreGameSnapshot } from '../js/savegame.js';
 import { createWorld, spawnUnit, step } from '../js/sim.js';
 
 function makeRailWorld() {
-  const world = createWorld({ playerNation: 'england', enemyNation: 'ottoman', difficulty: 'low' });
+  // Isolate the English build-your-own line from the allied village circuit.
+  const world = createWorld({ playerNation: 'england', enemyNation: 'ottoman', difficulty: 'low',
+    allyNations: ['starwars'] });
   world.sides[0].resources = { food: 1000, wood: 3000, gold: 3000, stone: 3000 };
   const townCenter = world.buildings.find(building => building.side === 0 && building.type === 'town_center');
   const builder = spawnUnit(world, 0, 'villager', townCenter.x + 95, townCenter.y + 25);
