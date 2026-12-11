@@ -128,6 +128,12 @@ export class Commander {
 
     const priorities = ['food', 'wood', 'food', 'gold', 'wood', 'stone'];
     for (const worker of villagers) {
+      // Convert old saved direct employment once. On depleted maps the
+      // fallback workplace is flagged autoGather, so it won't churn.
+      if (frontier && worker.job?.kind === 'workplace' && !worker.job.autoGather) {
+        work(worker, worker.job.resourceType);
+        continue;
+      }
       // A builder's automatic assignment keeps them earning between decisions.
       // The commander can rebalance that worker after they hand in their load.
       if (!worker.job || worker.job.kind === 'seek_work'

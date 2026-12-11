@@ -18,6 +18,7 @@ import {
 } from '../js/gfx/buildings.js';
 import { FACTION_CHARACTER_ART_SPECS } from '../js/gfx/art-assets.js';
 import { getSpecialProjectileVisualProfile } from '../js/gfx/effects.js';
+import { FRONTIER } from '../js/gfx/frontier.js';
 import { getStarWarsFrame } from '../js/starwars-animation.js';
 import {
   CHARACTER_SCALE_TIERS, getFactionCharacterFrameSources, getFactionCharacterPresentation,
@@ -516,6 +517,12 @@ test('fantasy architecture is backed by substantial high-detail production asset
     const assetUrl = new URL(`../assets/buildings/${filename}`, import.meta.url);
     const metadata = await stat(assetUrl);
     assert.ok(metadata.size > minimumBytes, `${filename} should retain its source depth`);
+    if (nation === 'starwars') {
+      const mesh = await readFile(assetUrl);
+      const { w, h } = FRONTIER[type];
+      assert.deepEqual(webpDimensions(mesh), { width: w, height: h }, filename);
+      assert.ok(webpHasAlpha(mesh), filename);
+    }
     if (filename === 'hogwarts-castle.webp') {
       const castle = await readFile(assetUrl);
       assert.deepEqual(webpDimensions(castle), { width: 1448, height: 1086 });

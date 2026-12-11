@@ -9272,8 +9272,10 @@ function drawBuilding(building, world, fieldMill = null, outlines = null, marked
     const y = ground && nation === 'ottoman'
       ? ground.top - 11 + (building.complete ? 0 : Math.max(0,
         (ground.depth * .5 - ground.top) * (ottomanBuildLine(building.progress) - .22) - 20))
+      : ground && nation === 'starwars'
+      ? Math.min(0, ground.top + (1 - assembly(building.progress ?? 1)) * (ground.depth / 2 - ground.top)) - 19
       : ground
-      ? (building.complete || nation === 'starwars' ? ground.top : bdConstructionSheetTop(building, nation,
+      ? (building.complete ? ground.top : bdConstructionSheetTop(building, nation,
         bdTargetConstructionArtWidth(building, nation)) * visualScale) - 7
       : visualGroundY + (unscaledY - visualGroundY) * visualScale;
     const fraction = building.complete ? building.hp / building.maxHp : building.progress;

@@ -448,13 +448,13 @@ def bake(name, model):
         print('PROFILE',name,image.size,round(.5+(min(ys)+max(ys))/(height*2),4),flush=True)
 
 
-def main():
+def main(names=None):
     mi.set_variant('scalar_rgb')
     models = {'town-center':hall,'tower':tower,'house':house,'mill':mill,'lumber-camp':lumber,
               'mine':mine,'barracks':barracks,'stable':stable,'foundry':foundry,'castle':castle}
-    for name in sys.argv[1:] or models:
+    for name in names or models:
         bake(name,models[name])
 
 
 if __name__ == '__main__':
-    main()
+    main(sys.argv[1:])

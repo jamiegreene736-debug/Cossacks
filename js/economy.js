@@ -1549,7 +1549,8 @@ function resourceMatchesBoost(boost, resourceType) {
     || (boost === 'mineral' && (resourceType === 'gold' || resourceType === 'stone'));
 }
 
-function isResourceDropoff(building, side, resourceType) {
+function isResourceDropoff(building, side, resourceType, nation) {
+  if (nation === 'starwars' && building?.type === 'lumber_camp') return false;
   if (!building?.alive || !building.complete || building.side !== side) return false;
   return building.type === 'town_center'
     || RESOURCE_DROPOFF_TYPES[resourceType]?.includes(building.type);
@@ -1564,8 +1565,7 @@ function findResourceDropoff(world, worker, source, resourceType) {
   let nearest = null;
   let nearestDistance = Infinity;
   for (const building of world.buildings) {
-    if (!isResourceDropoff(building, worker.side, resourceType)) continue;
-    if (world.sides[worker.side].nation === 'starwars' && building.type === 'lumber_camp') continue;
+    if (!isResourceDropoff(building, worker.side, resourceType, worker.nation)) continue;
     const distance = Math.max(0, Math.hypot(worker.x - building.x, worker.y - building.y)
       - building.radius);
     if (distance >= nearestDistance) continue;
@@ -1802,8 +1802,8 @@ export function seekResourceWork(world, worker, requested = null) {
   // also offer renewable work directly, including a workplace just completed.
   const candidates = [];
   for (const target of [...world.resources, ...world.buildings]) {
-    const workplace = target.side === worker.side && target.alive && target.complete
-      && BUILDING_TYPES[target.type]?.workResources?.length;
+    const workplace = Boolean(target.side === worker.side && target.alive && target.complete
+      && BUILDING_TYPES[target.type]?.workResources?.length);
     if (!workplace && !validGatherSource(world, worker, target)) continue;
     if (requested && !(workplace ? BUILDING_TYPES[target.type].workResources.includes(requested)
       : target.resourceType === requested)) continue;
@@ -1812,7 +1812,7 @@ export function seekResourceWork(world, worker, requested = null) {
   }
   // Frontier workers collect real loads first. Renewable employment keeps
   // a settlement productive when all matching deposits are exhausted.
-  candidates.sort((a, b) => (frontier && Boolean(a.workplace) !== Boolean(b.workplace)
+  candidates.sort((a, b) => (frontier && a.workplace !== b.workplace
     ? (a.workplace ? 1 : -1) : a.distance - b.distance || a.target.id - b.target.id));
   for (const { target, workplace } of candidates) {
     if (!workplace && !findResourceDropoff(world, worker, target, target.resourceType)) continue;
@@ -1826,8 +1826,10 @@ export function seekResourceWork(world, worker, requested = null) {
     if (assignGatherers(world, [worker], target)) {
       if (requested && workplace) worker.job.resourceType = requested;
       worker.job.autoGather = true;
-      worker.state = 'move';
-      worker.workAction = null;
+      if (frontier) {
+        worker.state = 'move';
+        worker.workAction = null;
+      }
       return true;
     }
   }
@@ -1876,7 +1878,7 @@ function updateWorkers(world, dt) {
       } else {
         const resourceType = worker.job.resourceType || jobTarget?.resourceType;
         let dropoff = findTarget(world, worker.job.dropoffId);
-        if (!resourceType || !isResourceDropoff(dropoff, worker.side, resourceType)) {
+        if (!resourceType || !isResourceDropoff(dropoff, worker.side, resourceType, worker.nation)) {
           dropoff = resourceType
             ? findResourceDropoff(world, worker, jobTarget, resourceType) : null;
           if (dropoff) worker.job.dropoffId = dropoff.id;
@@ -1890,7 +1892,7 @@ function updateWorkers(world, dt) {
     }
     if (worker.job.kind === 'gather' && worker.job.phase !== 'deliver'
       && !validGatherSource(world, worker, jobTarget)) {
-      if (worker.job.autoGather && carriedAmount(worker) > 0 && jobTarget
+      if ((worker.job.autoGather || worker.nation === 'starwars') && carriedAmount(worker) > 0 && jobTarget
         && startResourceDelivery(world, worker, jobTarget, jobTarget.resourceType)) continue;
       endResourceJob(world, worker);
       continue;

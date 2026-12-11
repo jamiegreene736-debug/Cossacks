@@ -1867,8 +1867,10 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
     const column = columns && columns[Math.floor(fraction * columns.length)];
     if (model && columns && !column) continue;
     const x = column ? column.x * scale * facing : horizontal * building.w * 0.62 * scale;
+    const sill = model ? column?.sill : column?.foot;
+    const roof = model ? column?.lintel : column?.roof;
     const elevation = column
-      ? (column.foot + (column.roof - column.foot) * (0.25 + height * 0.53)) * scale
+      ? (sill + (roof - sill) * (0.25 + height * 0.53)) * scale
       : -building.h * height * scale;
     let y = elevation * (1 - fall * 0.82) + building.h * fall * scale * 0.32;
     if (model && (building.duration || !building.complete)) {
@@ -1876,12 +1878,13 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
       const floor = height * (1 - model.base);
       const built = assembly(building.builtFraction ?? building.progress ?? 1);
       if (!built) continue;
-      const drop = building.duration ? collapseDrop(building.age / building.duration, Math.floor(fraction * 7)) : 0;
-      y = Math.min(floor, Math.max(floor - height * built, elevation) + height * drop * 0.96);
+      const v = Math.max(1 - built, model.base + elevation / height);
+      const drop = building.duration ? collapseDrop(building.age / building.duration, fraction, v) : 0;
+      y = Math.min(floor * (1 - Math.abs(fraction - 0.5)), (v + drop - model.base) * height);
     }
     if (model) {
       ctx.globalAlpha = Math.min(1, intensity * 3, building.duration ? 4 * (1 - building.age / building.duration) : 1);
-      drawSiegeFlame(ctx, fxTex.wallFire, x, y, size, level, phase / FIRE_FRAMES,
+      drawSiegeFlame(ctx, fxTex.wallFire, x, y, size * 1.28, level, phase / FIRE_FRAMES,
         world.time * (0.84 + index * 0.04) + phase, index);
       continue;
     }

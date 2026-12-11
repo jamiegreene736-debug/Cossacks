@@ -23,7 +23,6 @@ export function frontierExtent(building) {
     : building.type === 'castle' ? 300 : 190;
 }
 
-
 const clamp = x => Math.min(1, Math.max(0, x));
 export const assembly = progress => clamp((progress - 0.035) / 0.92);
 
@@ -100,10 +99,20 @@ export function drawAssembly(g, sprite, progress, time, id, repair = false) {
   g.restore();
 }
 
-// Rigid facade sections drop independently. Local impact times tie flames,
-// falling cladding and the last wisps of smoke to the same moving floor.
-export function collapseDrop(progress, sector) {
-  const t = clamp((progress - 0.06 - (sector * 7 % 5) * 0.047) / 0.58);
+// Shared fracture vertices keep neighbouring pieces flush until their
+// supports buckle. Lower courses go first, then the roof follows.
+const COLS = 5, ROWS = 5;
+function corner(i, j, x, y, w, h) {
+  const dx = i === 0 || i === COLS ? 0 : 0.32 * Math.sin(i * 32 + j * 13);
+  const dy = j === 0 || j === ROWS ? 0 : 0.28 * Math.cos(i * 11 + j * 27);
+  return [x + w * (i + dx) / COLS, y + h * (j + dy) / ROWS];
+}
+
+export function collapseDrop(progress, u, v) {
+  const i = Math.min(COLS - 1, Math.floor(u * COLS));
+  const j = Math.min(ROWS - 1, Math.floor(v * ROWS));
+  const delay = 0.05 + (1 - j / ROWS) * 0.12 + (i * 7 + j * 3) % 5 * 0.033;
+  const t = clamp((progress - delay) / 0.62);
   return t * t;
 }
 
@@ -111,25 +120,54 @@ export function drawCollapse(g, sprite, progress, id, built = 1) {
   const { c, x, y, w, h } = sprite;
   const ground = y + h;
   g.save();
-  g.beginPath();
-  g.rect(x - 40, y - 14, w + 80, h + 14);
-  g.clip();
   g.globalAlpha *= clamp((1 - progress) * 4);
-  for (let i = 0; i < 7; i++) {
-    const fall = collapseDrop(progress, i);
-    const center = x + (i + 0.5) * w / 7;
-    const drift = Math.sin(i * 17 + id) * fall;
-    g.save();
-    g.translate(center + drift * 17, ground + fall * h * 0.96);
-    g.rotate(drift * 0.18);
-    g.translate(-center, -ground);
-    g.beginPath();
-    g.rect(center - w / 14 - 0.45, y + h * (1 - built), w / 7 + 0.9, h * built);
-    g.clip();
-    g.drawImage(c, x, y, w, h);
-    g.restore();
+  for (let row = 0; row < ROWS; row++) {
+    for (let col = 0; col < COLS; col++) {
+      const u = (col + 0.5) / COLS, v = (row + 0.5) / ROWS;
+      const fall = collapseDrop(progress, u, v);
+      const cx = x + w * u, cy = y + h * v;
+      const drift = Math.sin(col * 17 + row * 2 + id) * fall;
+      const floor = ground - Math.abs(u - 0.5) * ground * 1.4;
+      g.save();
+      g.beginPath();
+      g.rect(x - 48, y - 12, w + 96, floor - y + 12);
+      g.clip();
+      g.translate(cx + drift * 26, cy + fall * h);
+      g.rotate(drift * 1.1);
+      g.translate(-cx, -cy);
+      if (built < 1) {
+        g.beginPath();
+        g.rect(x, ground - h * built, w, h * built);
+        g.clip();
+      }
+      g.beginPath();
+      g.moveTo(...corner(col, row, x, y, w, h));
+      g.lineTo(...corner(col + 1, row, x, y, w, h));
+      g.lineTo(...corner(col + 1, row + 1, x, y, w, h));
+      g.lineTo(...corner(col, row + 1, x, y, w, h));
+      g.closePath();
+      g.clip();
+      g.drawImage(c, x, y, w, h);
+      g.restore();
+    }
   }
   g.restore();
+  // Dust rolls out along the contact line as the heavy courses land.
+  for (let i = 0; i < 10; i++) {
+    const t = clamp((progress - 0.22 - (i * 7 % 4) * 0.06) / 0.58);
+    if (!t || t === 1) continue;
+    const px = (i / 9 - 0.5) * (w + 48 * t);
+    const py = ground * (0.4 + Math.sin(i) * 0.23) - 45 * t;
+    const r = (25 + w * 0.12) * (0.58 + t);
+    g.save();
+    g.globalAlpha *= Math.sin(Math.PI * t);
+    const cloud = g.createRadialGradient(px, py, 0, px, py, r);
+    cloud.addColorStop(0, 'rgba(139,113,87,0.93)');
+    cloud.addColorStop(1, 'rgba(183,158,122,0)');
+    g.fillStyle = cloud;
+    g.fillRect(px - r, py - r, 2 * r, 2 * r);
+    g.restore();
+  }
   for (let i = 0; i < 30; i++) {
     const t = clamp((progress - 0.1 - (i % 9) * 0.044) * 1.62);
     if (t === 0 || t === 1) continue;
