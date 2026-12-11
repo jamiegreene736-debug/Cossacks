@@ -519,11 +519,15 @@ function fireSpecialBolt(world, u, target, distance, accMul = 1) {
   const nx = (target.x - u.x) / Math.max(1, distance);
   const ny = (target.y - u.y) / Math.max(1, distance);
   const witch = isBroomWitch(u);
-  const sourceElevation = unitElevation(u) + (witch ? WITCH_WAND_HEIGHT : 13);
+  // The emitter flash is painted in the release pose. Register the first
+  // frame of its trail to that same point in the rotating view.
+  const frontier = u.nation === 'starwars';
+  const sourceElevation = unitElevation(u) + (witch ? WITCH_WAND_HEIGHT
+    : frontier ? u.projectileKind === 'ion' ? 29 : u.type === 'villager' ? 26 : 28 : 13);
   const targetElevation = unitElevation(target) + (isBroomWitch(target) ? WITCH_RIDER_CHEST : 0);
   const wandHeading = witch ? Math.atan2(ny, nx) : undefined;
-  const muzzleX = u.x + (witch ? 0 : nx * 10);
-  const muzzleY = u.y + (witch ? 0 : ny * 10);
+  const muzzleX = u.x + (witch || frontier ? 0 : nx * 10);
+  const muzzleY = u.y + (witch || frontier ? 0 : ny * 10);
   const hitChance = Math.min(0.98, Math.max(0.18,
     accMul * u.acc * (1.08 - 0.42 * distance / Math.max(1, u.range))));
   const hit = Math.random() < hitChance;
@@ -533,12 +537,13 @@ function fireSpecialBolt(world, u, target, distance, accMul = 1) {
   const ty = target.y + Math.sin(angle) * scatter;
   world.projectiles.push({
     kind: u.projectileKind, sourceElevation, targetElevation, wandHeading,
+    frontierHeading: frontier ? Math.atan2(ny, nx) : undefined,
     elevation: sourceElevation, previousElevation: sourceElevation, previousProgress: 0,
     sx: muzzleX, sy: muzzleY, x: muzzleX, y: muzzleY, px: muzzleX, py: muzzleY,
     tx, ty, t: 0, dur: Math.min(0.78, Math.max(0.22, distance / 520)), arc: 0,
     dmg: u.dmg, splash: u.splash || 0, target, hit, attackerId: u.id,
   });
-  flash(world, muzzleX, muzzleY, u.projectileKind === 'cotton_candy', sourceElevation, wandHeading);
+  if (!frontier) flash(world, muzzleX, muzzleY, u.projectileKind === 'cotton_candy', sourceElevation, wandHeading);
   sfx.specialShot(u.projectileKind, u.x);
 }
 
@@ -571,7 +576,7 @@ export function launchBuildingTorch(world, u, building, amount, usesReload = fal
   const visualY = u.y - (u.wallElevation || 0);
   const startReach = u.type === 'cav' ? 12 : 8;
   const projectile = {
-    kind: 'torch', sx: u.x + nx * startReach, sy: visualY + ny * startReach - 9,
+    kind: 'torch', frontier: u.nation === 'starwars', sx: u.x + nx * startReach, sy: visualY + ny * startReach - 9,
     x: u.x + nx * startReach, y: visualY + ny * startReach - 9,
     px: u.x + nx * startReach, py: visualY + ny * startReach - 9,
     tx: building.x + nx * Math.min(building.radius * 0.24, 18),

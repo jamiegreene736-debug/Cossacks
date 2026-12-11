@@ -336,20 +336,21 @@ test('StarWars attacks retain distinct authored weapon and effect contracts', ()
     const worker = UNIT_TYPES[unitType].worker;
     const unit = { unitType, type: worker ? 'villager' : unitType };
     const frames = getFactionCharacterFrameSources(unitType);
-    assert.equal(frames.length, worker ? 22 : 14);
+    assert.equal(frames.length, worker ? 96 : 24);
     assert.equal(getStarWarsFrame(unit, 1), 0);
     const strides = new Set();
     for (let distance = 0; distance < 80; distance++) {
       strides.add(getStarWarsFrame({ ...unit, moving: true, gaitDistance: distance }, 1));
     }
-    assert.deepEqual([...strides].sort((a,b) => a-b), [1,2,3,4,5,6,7,8]);
-    assert.equal(getStarWarsFrame({ ...unit, performanceWindup: 0.2 }, 1), 9);
-    assert.equal(getStarWarsFrame({ ...unit, performanceWindup: 0.1 }, 1), 10);
-    assert.equal(getStarWarsFrame({ ...unit, performanceImpactAt: 1 }, 1), 11);
+    assert.deepEqual([...strides].sort((a,b) => a-b), [1,2,3,4,5,6,7,8,9,10,11,12]);
+    assert.equal(getStarWarsFrame({ ...unit, performanceWindup: 0.3 }, 1), 13);
+    assert.equal(getStarWarsFrame({ ...unit, performanceWindup: 0.2 }, 1), 14);
+    assert.equal(getStarWarsFrame({ ...unit, performanceWindup: 0.1 }, 1), 15);
+    assert.equal(getStarWarsFrame({ ...unit, performanceImpactAt: 1 }, 1), 16);
     assert.equal(getStarWarsFrame({ ...unit, performanceImpactAt: 1 }, 2), 0);
     if (worker) {
-      assert.equal(getStarWarsFrame({ ...unit, state: 'work', animT: 0.2 }, 1), 15);
-      assert.equal(getStarWarsFrame({ ...unit, moving: true, job: { carriedAmount: 1 } }, 1), 18);
+      assert.equal(getStarWarsFrame({ ...unit, state: 'work', workAction: 'build', animT: 0.2 }, 1), 33);
+      assert.equal(getStarWarsFrame({ ...unit, moving: true, job: { carriedAmount: 1 } }, 1), 64);
     }
   }
 
@@ -603,4 +604,33 @@ test('world-country identity and fantasy units survive save and resume', () => {
   assert.equal(restored.units.find(unit => unit.id === broomRider.id).unitType, 'broom_rider');
   assert.equal(restored.units.find(unit => unit.id === pennywise.id).unitType, 'pennywise');
   assert.equal(restored.units.find(unit => unit.id === sentinel.id).unitType, 'starwars_sentinel');
+});
+
+test('the frontier release frame coincides with the actual attack for every recruit', () => {
+  for (const type of Object.keys(FACTION_CHARACTER_ART_SPECS.starwars.unitRows)) {
+    const w = createWorld({ sides: [{ nation: 'starwars', team: 0 }, { nation: 'england', team: 1 }] });
+    w.time = OPENING_PEACE_SECONDS + 1;
+    const actor = spawnUnit(w, 0, type, 1100, 1350);
+    const distance = actor.range ? actor.range * .7 : actor.radius + 6;
+    const target = spawnUnit(w, 1, 'villager', actor.x + distance, actor.y);
+    target.hp = 9999;
+    actor.reload = actor.meleeCd = .34;
+    applyAttackOrder([actor], target);
+    const poses = new Set();
+    for (let tick = 0; tick < 30; tick++) {
+      step(w, 1 / 30);
+      const pose = getStarWarsFrame(actor, w.time);
+      if (pose >= 13 && pose <= 20) poses.add(pose);
+      if (actor.performanceImpactAt === w.time) {
+        assert.equal(pose, 16, type);
+        if (actor.range) {
+          const shot = w.projectiles.find(p => p.attackerId === actor.id);
+          assert.equal(shot.kind, actor.projectileKind);
+          assert.equal(shot.frontierHeading, 0);
+        } else assert.ok(target.hp < 9999);
+      }
+    }
+    assert.ok(Number.isFinite(actor.performanceImpactAt), type);
+    assert.deepEqual([...poses], [13, 14, 15, 16, 17, 18, 19, 20], type);
+  }
 });

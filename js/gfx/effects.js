@@ -101,8 +101,8 @@ const SPECIAL_PROJECTILE_VISUALS = Object.freeze({
   spectral: Object.freeze({ shape: 'bolt', core: '#e3ffff', shell: '#62e3e8', trail: 26 }),
   nightmare: Object.freeze({ shape: 'nightmare', core: '#ffd8c8', shell: '#7b1824', trail: 34 }),
   cotton_candy: Object.freeze({ shape: 'spun_sugar', core: '#fff8f1', shell: '#d88dae', trail: 34 }),
-  plasma: Object.freeze({ shape: 'orb', core: '#f7ffff', shell: '#37caff', trail: 30 }),
-  ion: Object.freeze({ shape: 'discharge', core: '#ffffff', shell: '#6e7dff', trail: 38 }),
+  plasma: Object.freeze({ shape: 'orb', core: '#f7ffff', shell: '#25ddff', trail: 30 }),
+  ion: Object.freeze({ shape: 'discharge', core: '#ffffff', shell: '#a661ff', trail: 38 }),
 });
 
 export function getSpecialProjectileVisualProfile(kind) {
@@ -2138,13 +2138,15 @@ function drawEffects(ctx, world, alpha) {
         const lift = p.previousElevation + alpha * dz;
         const k = Math.min(1, p.t / p.dur);
         const dk = k - p.previousProgress;
-        const wand = p.wandHeading === undefined ? 0 : WITCH_WAND_REACH * witchScreenFacing(
+        const reach = p.frontierHeading !== undefined
+          ? (p.kind === 'ion' ? 21 : 12) * (Math.cos(p.frontierHeading + rotation) >= 0 ? 1 : -1)
+          : p.wandHeading === undefined ? 0 : WITCH_WAND_REACH * witchScreenFacing(
           Math.cos(p.wandHeading + rotation), Math.sin(p.wandHeading + rotation));
-        const side = wand * (1 - p.previousProgress - alpha * dk);
+        const side = reach * (1 - p.previousProgress - alpha * dk);
         ix += cos * side - sin * lift;
         iy -= sin * side + cos * lift;
-        vx -= cos * wand * dk + sin * dz;
-        vy += sin * wand * dk - cos * dz;
+        vx -= cos * reach * dk + sin * dz;
+        vy += sin * reach * dk - cos * dz;
       }
       if (p.englishPort !== undefined) {
         const muzzle = englishCastleMuzzle(p, rotation);
@@ -2308,6 +2310,17 @@ function drawEffects(ctx, world, alpha) {
         continue;
       }
       if (p.kind === 'torch') {
+        if (p.frontier) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.lineCap = 'round';
+          const trail = 11 / Math.max(.01, Math.hypot(vx, vy));
+          ctx.beginPath(); ctx.moveTo(ix - vx * trail, iy - vy * trail); ctx.lineTo(ix, iy);
+          ctx.strokeStyle = '#14baff96'; ctx.lineWidth = 5; ctx.stroke();
+          ctx.strokeStyle = '#eaffff'; ctx.lineWidth = 1.7; ctx.stroke();
+          ctx.restore();
+          continue;
+        }
         ctx.drawImage(tTex, r * tc, 0, tc, tc,
           ix - TORCH_D * 0.5, iy - TORCH_D * 0.5, TORCH_D, TORCH_D);
         continue;
