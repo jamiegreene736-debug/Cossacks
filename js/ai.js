@@ -95,7 +95,9 @@ export class Commander {
     const resourceOf = u => u.job?.kind === 'workplace' ? u.job.resourceType
       : u.job?.kind === 'gather' ? sources.get(u.job.targetId)?.resourceType : null;
     const frontier = side.nation === 'starwars';
-    const carrying = worker => frontier && worker.job?.carriedAmount > 0;
+    // A new order replaces the job, including any cargo already harvested.
+    // Leave these villagers on their route until the receiver credits it.
+    const carrying = worker => (frontier || side.nation === 'ottoman') && worker.job?.carriedAmount > 0;
     const work = (worker, resource) => {
       if (frontier) return seekResourceWork(world, worker, resource);
       const workplace = buildingsOf(world, this.side, null, true)
