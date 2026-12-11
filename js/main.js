@@ -91,6 +91,7 @@ initInput(canvas, minimap, () => world, {
     if (result.ok) sfx.buildingPlaced(result.building.x);
     return result;
   },
+  onWallStatus: ui.setWallStatus,
   onPlacement: placement => ui.setPlacement(
     Boolean(placement),
     placement ? BUILDING_TYPES[placement.type].label : '',

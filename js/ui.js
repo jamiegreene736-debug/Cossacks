@@ -835,6 +835,10 @@ function updateObjective(world) {
   if (text.textContent !== body) text.textContent = body;
 }
 
+export function setWallStatus(message) {
+  if (activePlacementType === 'wall') setText($('placement-message'), message);
+}
+
 export function setPlacement(active, label = '', type = '', orientation = '', rotation = null) {
   activePlacementType = active ? type : null;
   $('placement-tip').classList.toggle('hidden', !active);
@@ -851,7 +855,7 @@ export function setPlacement(active, label = '', type = '', orientation = '', ro
       ? `${label}: move beside a completed Stone Wall · snaps only to the settlement-facing inner side · HUD or Esc cancels`
       : BUILDING_TYPES[type]?.fortification
       ? type === 'wall'
-        ? `${label} · drag to draw · hold at edge to extend · red trees will be cleared · release to build · drag back, right-click or Esc to cancel`
+        ? `${label} · drag back around to close · red trees will be cleared · amber needs stone · right-click or Esc to cancel`
         : type === 'wall_short'
           ? `${label}: click near a wall end to snap a 2 m filler · red trees will be cleared · R turns · HUD or Esc cancels`
           : 'Stone Gate · click a completed wall to refit it, or snap to a wall end · R turns · Esc cancels'
