@@ -40,6 +40,7 @@ import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
 import { artilleryPoseFrames, cavalryPoseFrames, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
 import { circusProfile } from './gfx/circus-buildings.js';
 import { CIRCUS_COLUMNS, getCircusFrame } from './circus-animation.js';
+import { frontierExtent } from './gfx/frontier.js';
 import { STARWARS_COLUMNS, getStarWarsFrame } from './starwars-animation.js';
 import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
@@ -1452,7 +1453,9 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const regiment = unitType === 'musk' || unitType === 'pike' || unitType === 'cav';
   const aiming = circus ? Number.isFinite(u.performanceWindup) || (frame >= 9 && frame <= 14)
     : frame !== MILITARY_FRAME.READY;
-  const visualFacing = flightDirection?.facing ?? (regiment || sp.wizardStride || starWars || circus
+  const working = starWars && u.state === 'work' && !u.moving && Number.isFinite(u.workAngle);
+  const visualFacing = working ? (Math.cos(u.workAngle + rotation) >= 0 ? 1 : -1)
+    : flightDirection?.facing ?? (regiment || sp.wizardStride || starWars || circus
     ? regimentViewFacing(u, rotation, fallbackFacing, !u.moving && aiming) : fallbackFacing);
   const dir = visualFacing > 0 ? 0 : 1;
   context.save();
@@ -1638,7 +1641,7 @@ export function draw(
 
   const buildingReach = b => {
     const nation = b.nation || world.sides[b.side]?.nation;
-    return circusProfile(b, nation)?.height || (nation === 'ottoman' ? 410 : b.type === 'castle' ? 300 : 190);
+    return circusProfile(b, nation)?.height || (nation === 'ottoman' ? 410 : frontierExtent(b));
   };
   visibleBuildings.length = 0;
   livingMills.clear();

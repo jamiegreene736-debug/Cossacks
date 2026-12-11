@@ -1,3 +1,4 @@
+import { FRONTIER, assembly, drawAssembly, drawCollapse } from './frontier.js';
 // Settlement art: buildings, foundations, farms and resource nodes as
 // painted terrain pieces on the same board the troops stand on.
 // Building stamps are baked once per (type|side|nation|variant) and then
@@ -6215,12 +6216,6 @@ const BD_HOGWARTS_BUILDING_ART = Object.freeze({
 });
 
 const BD_STARWARS_BUILDING_ART = Object.freeze({
-  // These assets share a 720x560 authoring canvas, but their painted
-  // silhouettes occupy very different fractions of it. The tower, for
-  // example, is only 262 pixels wide while the mine is 659 pixels wide.
-  // Rendering the full transparent canvas made the tower less than half a
-  // house high. Source rectangles keep each silhouette on the role-based
-  // world scale while retaining a soft fringe around shadows and antennas.
   town_center: { key: 'starwarsTownCenter' },
   house: { key: 'starwarsHouse' },
   mill: { key: 'starwarsMill' },
@@ -6249,25 +6244,6 @@ const BD_BUILDING_SOURCE_RECT_BY_NATION = Object.freeze({
     // severed fragments so the village no longer shows cut-off architecture.
     mine: [14, 20, 310, 402],
   }),
-  starwars: Object.freeze({
-    town_center: [48, 52, 624, 500],
-    house: [112, 96, 496, 432],
-    mill: [80, 52, 560, 488],
-    lumber_camp: [26, 52, 668, 490],
-    mine: [22, 26, 674, 512],
-    barracks: [48, 58, 622, 483],
-    stable: [22, 68, 674, 437],
-    foundry: [42, 28, 632, 514],
-    tower: [220, 48, 280, 512],
-    castle: [28, 28, 664, 528],
-  }),
-});
-
-// Height of the centre of the masonry base in each trimmed Star Wars cutout.
-// The front steps lie below this line and the roof rises above it.
-const STARWARS_BASE_V = Object.freeze({
-  town_center: 0.73, house: 0.78, mill: 0.74, lumber_camp: 0.69, mine: 0.73,
-  barracks: 0.77, stable: 0.71, foundry: 0.76, tower: 0.88, castle: 0.74,
 });
 
 const BD_WORLD_PARK_ART = Object.freeze([
@@ -6483,20 +6459,20 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
   const visualScale = def.fortification || def.wallAttachment
     ? 1 : Math.max(1, (def.visualScale || 1) * nationScale);
   const circus = nation === 'nightmare_circus' && CIRCUS_BUILDINGS[type];
-  const villageWidth = circus ? circus.width : nation === 'ottoman' && ottomanWidth(type);
+  const frontier = nation === 'starwars' && FRONTIER[type];
+  const villageWidth = circus?.width || frontier?.width || (nation === 'ottoman' && ottomanWidth(type));
   const artWidth = villageWidth ? villageWidth / visualScale : def.w * profile.artWidthScale;
   const minimumHumanHeights = BD_NATION_MINIMUM_HUMAN_HEIGHTS[nation]?.[type]
     ?? BD_MINIMUM_HUMAN_HEIGHTS[type] ?? 0;
-  const crop = nation === 'starwars' && BD_BUILDING_SOURCE_RECT_BY_NATION.starwars[type];
   const minimumDisplayHeight = minimumHumanHeights * BUILDING_HUMAN_REFERENCE_HEIGHT;
   const englishCastle = nation === 'england' && type === 'castle';
   const aspect = englishCastle ? ENGLISH_CASTLE_ART.width / ENGLISH_CASTLE_ART.height
-    : crop ? crop[2] / crop[3] : 0;
+    : frontier ? frontier.w / frontier.h : 0;
   const scaledArtWidth = Math.max(artWidth * visualScale, minimumDisplayHeight * aspect);
   // The facade faces the camera. A round, map-fixed footprint contains its
   // masonry at every bearing without changing simulation geometry on a turn.
   const registeredCastle = englishCastle || (nation === 'ottoman' && type === 'castle');
-  const groundRadius = crop || registeredCastle ? scaledArtWidth * 0.5 : 0;
+  const groundRadius = frontier || registeredCastle ? scaledArtWidth * 0.5 : 0;
   const plazaProfile = {
     radiusW: nation === 'starwars' ? 0.585 : nation === 'hogwarts' ? 0.60 : 0.56,
     radiusH: nation === 'starwars' ? 0.36 : nation === 'hogwarts' ? 0.39 : 0.36,
@@ -6537,6 +6513,11 @@ function getBuildingPresentation(type, def = BUILDING_TYPES[type], nation = null
 function bdBuildingGroundProfile(building, nation, presentation) {
   const circus = circusProfile(building, nation);
   if (circus) return circus;
+  const model = nation === 'starwars' && FRONTIER[building.type];
+  if (model) {
+    const height = presentation.groundRadius * 2 * model.h / model.w;
+    return { top: -model.base * height, depth: (1 - model.base) * height * 2 };
+  }
   if (nation === 'hogwarts') return getHogwartsBuildingGroundProfile(building);
   if (nation !== 'ottoman' || !ottomanBase(building.type)) return null;
   const frame = getOttomanFrame(building);
@@ -6584,7 +6565,8 @@ function getProductionBuildingVisibleSize(type, nation, naturalWidth, naturalHei
   if (!def || !(naturalWidth > 0) || !(naturalHeight > 0)) return null;
   const source = bdProductionSourceRect(nation, type, naturalWidth, naturalHeight);
   const presentation = getBuildingPresentation(type, def, nation);
-  const aspect = source.height / source.width
+  const model = nation === 'starwars' && FRONTIER[type];
+  const aspect = model ? model.h / model.w : source.height / source.width
     + (nation === 'ottoman' && type === 'tower' ? TOWER_RISE : 0);
   const displayWidth = Math.max(
     presentation.displayArtWidth,
@@ -6670,12 +6652,12 @@ export function getHogwartsBuildingFacing(type, placementRotation = 0, cameraRot
 // Reuse the alpha columns already sampled for the masonry shadow. The fire
 // painter can place a flame between the local roof and floor even on irregular
 // buildings with a steep gable or a single narrow turret.
-export function getHogwartsFireColumns(building) {
-  if (!BD_HOGWARTS_GROUND[building.type]) return null;
-  const variant = bdVisualVariant(building, 'hogwarts');
+export function getFacadeFireColumns(building, nation) {
+  if (!(nation === 'starwars' ? FRONTIER[building.type] : nation === 'hogwarts' && BD_HOGWARTS_GROUND[building.type])) return null;
+  const variant = bdVisualVariant(building, nation);
   const hp = building.hp / Math.max(1, building.maxHp);
   const sprite = bdBuildingSprite(building.type, BUILDING_TYPES[building.type], building.side,
-    'hogwarts', NATIONS.hogwarts.roof, variant, hp < 0.30 ? 2 : hp < 0.66 ? 1 : 0, 0);
+    nation, NATIONS[nation].roof, variant, hp < 0.30 ? 2 : hp < 0.66 ? 1 : 0, 0);
   return sprite?.groundShadow?.columns;
 }
 
@@ -7148,19 +7130,19 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
   const imageH = visible.unscaledHeight;
   const registration = nation === 'nightmare_circus' ? CIRCUS_BUILDINGS[type]
     : nation === 'hogwarts' && getHogwartsBuildingGroundProfile(type, artKey);
-  const terrainShadow = nation === 'hogwarts' || Boolean(registration);
   const baseV = registration?.baseV || (artKey === 'englishCastle' && ENGLISH_CASTLE_ART.baseV)
     || (nation === 'ottoman' && ottomanBase(type))
-    || (nation === 'starwars' && STARWARS_BASE_V[type]);
+    || (nation === 'starwars' && FRONTIER[type]?.base);
+  const projected = registration || nation === 'hogwarts' || (nation === 'starwars' && FRONTIER[type]);
   const bottom = baseV ? (1 - baseV) * imageH : def.h * 0.48 + 8;
   const left = -imageW / 2;
   const top = bottom - imageH;
   const boxLeft = left - 18;
   const boxRight = imageW * 0.5 + imageH * 0.38 + 10;
   const boxBottom = bottom + Math.max(24, imageH * 0.17);
-  // Hogwarts and Circus casts are separate terrain stamps. The facade atlas only needs
+  // Projected casts are separate terrain stamps. The facade atlas only needs
   // its antialiased fringe, even when a narrow tower casts a long shadow.
-  const box = terrainShadow ? [left - 2, top - 2, imageW + 4, imageH + 4]
+  const box = projected ? [left - 2, top - 2, imageW + 4, imageH + 4]
     : [boxLeft, top - 18, boxRight - boxLeft, boxBottom - (top - 18)];
 
   const frame = nation === 'ottoman' && baseV ? {left, top, w:imageW, h:imageH} : null;
@@ -7181,6 +7163,13 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
     // Damage remains cached with the sprite. Low-opacity soot and hairline
     // fractures preserve the pre-rendered material response instead of
     // replacing it with the procedural renderer's broad damage marks.
+    if (nation === 'starwars' && damageStage) {
+      g.save();
+      g.globalCompositeOperation = 'source-atop';
+      g.fillStyle = damageStage === 2 ? 'rgba(31,22,20,.49)' : 'rgba(49,32,23,.18)';
+      g.fillRect(left, top, imageW, imageH);
+      g.restore();
+    }
     bdPaintProductionDamage(g, left, top, imageW, imageH, damageStage, seed);
     if (nation === 'nightmare_circus' && damageStage) {
       g.save();
@@ -7193,7 +7182,7 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
       g.restore();
     }
 
-    if (!terrainShadow) {
+    if (!projected) {
       g.save();
       g.globalCompositeOperation = 'destination-over';
       if (frame) bdContactShadow(g, 0, 0, imageW * .50, bottom * 1.48, .80);
@@ -7205,7 +7194,7 @@ function bdProductionBuildingSprite(type, def, image, artKey, nation, damageStag
     bdProductionYard(g, type, nation, imageW, frame ? bottom * .77 : bottom, seed);
   });
   if (frame) sprite.ottoman = frame;
-  if (terrainShadow) {
+  if (projected) {
     sprite.groundShadow = registerHogwartsShadow(image, source, left, top, imageW, imageH, type);
     if (artKey === 'hogwartsPlayground') sprite.playCourt = { left, top, width: imageW };
   }
@@ -7366,7 +7355,8 @@ export function drawHogwartsGroundShadows(g, buildings, world, cameraRotation) {
     const type = building.type;
     const nation = building.nation || world.sides[building.side]?.nation;
     const circus = circusProfile(building, nation);
-    if ((!circus && nation !== 'hogwarts') || !building.alive || isFortificationType(type) || type === 'wall_stairs' || type === 'farm') continue;
+    const frontier = nation === 'starwars' && FRONTIER[type];
+    if ((!circus && !frontier && nation !== 'hogwarts') || !building.alive || isFortificationType(type) || type === 'wall_stairs' || type === 'farm') continue;
     const def = BUILDING_TYPES[type];
     if (!def) continue;
     const hp = building.hp / Math.max(1, building.maxHp);
@@ -7375,20 +7365,24 @@ export function drawHogwartsGroundShadows(g, buildings, world, cameraRotation) {
       building.complete ? hp < 0.30 ? 2 : hp < 0.66 ? 1 : 0 : 0, 0);
     if (!sprite?.groundShadow) continue;
     const presentation = getBuildingPresentation(type, def, nation);
-    const registered = circus || getHogwartsBuildingGroundProfile(building);
-    const facing = circus ? facadeFacing(building.rotation, cameraRotation)
+    const registered = circus || frontier || getHogwartsBuildingGroundProfile(building);
+    const facing = circus || frontier ? facadeFacing(building.rotation, cameraRotation)
       : getHogwartsBuildingFacing(type, building.rotation, cameraRotation);
     const lightRotation = registered ? cameraRotation : cameraRotation - (building.rotation || 0);
     g.save();
     g.translate(building.x, building.y);
     g.rotate(-cameraRotation);
     bdApplyBuildingArtTransform(g, building, nation, presentation, cameraRotation);
-    const site = !building.complete && getProductionArt(getArchitectureProductionArtSpec(nation)?.construction);
+    const site = !frontier && !building.complete && getProductionArt(getArchitectureProductionArtSpec(nation)?.construction);
     let profile = sprite.groundShadow;
     if (circus && !building.complete) {
       const { shell } = circusLift(building.progress);
       g.globalAlpha *= shell;
       g.scale(1, Math.max(0.01, shell));
+    } else if (frontier && !building.complete) {
+      const p = assembly(building.progress);
+      g.globalAlpha *= Math.min(p * 4, 1);
+      g.scale(1, p || 0.001);
     } else if (site && building.progress < 0.92) {
       // Use the dominant physical silhouette throughout each construction
       // handoff. Stacking two translucent casts creates an extra roof shadow.
@@ -8744,6 +8738,10 @@ function drawFoundation(building, nation, worldTime, world, fieldMill = null, g 
   const sprite = bdConstructionSprite(building, nation, worldTime);
   const circus = circusProfile(building, nation);
   if (circus && sprite) return bdCircusSite(g, building, sprite, circus);
+  if (nation === 'starwars' && sprite?.groundShadow) {
+    drawAssembly(g, sprite, p, worldTime, building.id);
+    return;
+  }
   if (sprite?.ottoman) {
     drawOttomanSite(g, building, sprite, worldTime, bdDrawConstructionScaffold);
     return;
@@ -9334,7 +9332,11 @@ function drawBuilding(building, world, fieldMill = null, outlines = null, marked
         mask => drawFoundation(building, nation, world.time, world, fieldMill, mask));
     }
   }
-  if (building.complete) bdDrawRepairOverlay(building, world.time, ground, visualScale);
+  if (building.complete && building.repairing) {
+    const sprite = nation === 'starwars' && ground && bdConstructionSprite(building, nation, world.time);
+    if (sprite?.groundShadow) drawAssembly(ctx, sprite, building.repairProgress || 0, world.time, building.id, true);
+    else bdDrawRepairOverlay(building, world.time, ground, visualScale);
+  }
   ctx.restore();
 
   if (building.selected || building.hp < building.maxHp || !building.complete) {
@@ -9349,6 +9351,8 @@ function drawBuilding(building, world, fieldMill = null, outlines = null, marked
       : ground && nation === 'ottoman'
       ? ground.top - 11 + (building.complete ? 0 : Math.max(0,
         (ground.depth * .5 - ground.top) * (ottomanBuildLine(building.progress) - .22) - 20))
+      : ground && nation === 'starwars'
+      ? Math.min(0, ground.top + (1 - assembly(building.progress ?? 1)) * (ground.depth / 2 - ground.top)) - 19
       : ground
       ? (building.complete ? ground.top : bdConstructionSheetTop(building, nation,
         bdTargetConstructionArtWidth(building, nation)) * visualScale) - 7
@@ -9393,6 +9397,17 @@ function drawBuildingCollapse(destruction, worldTime) {
     if (sprite) drawCircusCollapse(ctx, sprite, circus, visualScale, destruction);
     ctx.restore();
     return;
+  }
+  if (destruction.nation === 'starwars' && FRONTIER[destruction.type]) {
+    const sprite = bdBuildingSprite(destruction.type, BUILDING_TYPES[destruction.type], destruction.side,
+      'starwars', NATIONS.starwars.roof, bdVisualVariant(destruction, 'starwars'), 2, 0);
+    if (sprite?.groundShadow) {
+      ctx.translate(shake, 0);
+      bdApplyBuildingArtTransform(ctx, destruction, destruction.nation, presentation, camera.rotation);
+      drawCollapse(ctx, sprite, progress, destruction.id, assembly(destruction.builtFraction ?? 1));
+      ctx.restore();
+      return;
+    }
   }
   if (destruction.nation === 'ottoman' && ottomanBase(destruction.type)) {
     const sprite = ottomanSprite(destruction);

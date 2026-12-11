@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Commander } from '../js/ai.js';
-import { getMillFieldSlots, queueUnit, setRallyPoint, validatePlacement } from '../js/economy.js';
+import { getStarWarsFrame } from '../js/starwars-animation.js';
+import { assignBuilders, createBuilding, getMillFieldSlots, queueUnit, setRallyPoint, validatePlacement } from '../js/economy.js';
 import { getProductionBuildingVisibleSize } from '../js/gfx/buildings.js';
 import { getSettlementPathNodes } from '../js/gfx/settlement-paths.js';
 import { pointBlocksGround } from '../js/navigation.js';
@@ -89,4 +90,65 @@ test('a resumed campaign recovers a soldier standing inside the enlarged town ha
   const guard = world.units.find(u => u.id === soldier.id);
   assert.equal(world.buildings[0].nation, 'starwars');
   assert.ok(Math.hypot(guard.x - tc.x, guard.y - tc.y) > structureObstacleFrame(world.buildings[0]).radius + guard.radius);
+});
+
+for (const [resource, destination] of [
+  ['food', 'mill'], ['stone', 'mine'], ['gold', 'mine'], ['wood', 'town_center'],
+]) {
+  test(`frontier builder collects ${resource} and walks a full load back to the ${destination}`, () => {
+    const w = settlement();
+    const side = w.sides[0];
+    const make = (type, x, y, complete = true) => createBuilding(0, type, x, y, complete, { nation: 'starwars' });
+    const house = make('house', 2000, 1700, false);
+    house.progress = 0.999;
+    const hall = make('town_center', 2640, 1700);
+    const mineral = make('mine', 2180, 1890);
+    const camp = make('lumber_camp', 2100, 1530);
+    const mill = make('mill', 2320, 1520);
+    w.buildings = [house, hall, mineral, camp, mill, ...w.buildings.filter(b => b.side === 1)];
+    side.townCenterId = hall.id;
+    const source = { id: 995010, entityKind: 'resource', type: resource, resourceType: resource,
+      x: 2320, y: 1700, radius: 18, alive: true, amount: 23 };
+    w.resources = [source];
+    const worker = spawnUnit(w, 0, resource === 'wood' ? 'starwars_robed_villager' : 'starwars_mechanic',
+      2096, 1700);
+    assignBuilders(w, [worker], house);
+    const before = side.resources[resource];
+    step(w, 1 / 30);
+    assert.ok(house.complete);
+    assert.equal(worker.job.targetId, source.id);
+    assert.ok(worker.job.autoGather);
+    let carried = false;
+    for (let tick = 0; tick < 1200 && side.resources[resource] === before; tick++) {
+      step(w, 1 / 30);
+      if (worker.job.phase !== 'deliver') continue;
+      assert.equal(side.resources[resource], before);
+      assert.equal(w.buildings.find(b => b.id === worker.job.dropoffId).type, destination);
+      if (worker.moving) {
+        assert.ok(getStarWarsFrame(worker, w.time) >= 18);
+        carried = true;
+      }
+    }
+    assert.ok(carried);
+    assert.ok(Math.abs(side.resources[resource] - before - 10) < 0.001);
+    assert.equal(worker.job.targetId, source.id);
+    assert.equal(worker.job.phase, undefined);
+  });
+}
+
+test('AI protects partially gathered cargo and the hand-in never plays a hammer strike', () => {
+  const w = settlement();
+  const hall = w.buildings[0];
+  const worker = spawnUnit(w, 0, 'starwars_mechanic', hall.x + 200, hall.y);
+  const tree = w.resources.find(r => r.resourceType === 'wood');
+  worker.job = { kind: 'gather', targetId: tree.id, carriedAmount: 4, autoGather: true };
+  w.sides[0].resources.food = 0;
+  new Commander(w, 0, 'low').manageEconomy();
+  assert.equal(worker.job.carriedAmount, 4);
+  assert.equal(worker.job.targetId, tree.id);
+  worker.state = 'work';
+  worker.job.phase = 'deliver';
+  assert.equal(getStarWarsFrame(worker, 10), 18);
+  worker.job = { kind: 'workplace' };
+  assert.equal(getStarWarsFrame(worker, 10), 0);
 });
