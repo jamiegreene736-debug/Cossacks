@@ -11,6 +11,7 @@ import {
   normalizeCpuDifficulty, PIKE_VS_CAV, CAV_CHARGE_BONUS, SQUARE_VS_CAV,
 } from './config.js';
 import { crossesWater } from './river.js';
+import { britishLots } from './gfx/british-village.js';
 import { circusProfile } from './gfx/circus-buildings.js';
 import { normalizeWorldCountry } from './countries.js';
 import { advanceCharacterGait } from './character-animation.js';
@@ -355,6 +356,11 @@ export function damage(world, victim, amount, attacker) {
       if (victim.hp > 0) sfx.wallImpact(victim.x, victim.y);
     }
   }
+  if (amount > 0 && victim.entityKind === 'building' && victim.hp > 0
+    && (victim.nation || world.sides[victim.side].nation) === 'england' && britishLots[victim.type]) {
+    sfx.structureHit(victim.type, victim.x, victim.y);
+    if (victim.complete && !victim.ignited && victim.hp <= victim.maxHp * .66) igniteBuilding(victim);
+  }
   // Heavy impacts can set the Circus canvas alight even without a torch.
   if (amount > 0 && victim.entityKind === 'building' && victim.complete && !victim.ignited
     && victim.hp <= victim.maxHp * 0.66 && circusProfile(victim, victim.nation || world.sides[victim.side].nation)) {
@@ -407,7 +413,7 @@ function kill(world, entity, attacker = null) {
   entity.selected = false;
   const s = world.sides[entity.side];
   if (entity.entityKind === 'building') {
-    sfx.buildingDestroyed(entity.type, entity.x, isWallSegmentType(entity.type) ? entity.y : undefined);
+    sfx.buildingDestroyed(entity.type, entity.x, entity.y);
     onBuildingDestroyed(world, entity);
     world.pendingDecals.push({
       kind: 'ruin', x: entity.x, y: entity.y, type: entity.type,
@@ -596,7 +602,7 @@ function impactTorch(world, projectile) {
       size: 1.7 + Math.random() * 1.6, grow: 0,
     });
   }
-  if (!isWallSegmentType(target?.type)) sfx.torchImpact(projectile.tx);
+  if (!isWallSegmentType(target?.type)) sfx.torchImpact(projectile.tx, projectile.ty);
   if (!target?.alive || target.entityKind !== 'building') return;
   if (!isWallSegmentType(target.type)) igniteBuilding(target);
   const attacker = world.units.find(unit => unit.id === projectile.attackerId) || null;
@@ -1095,8 +1101,9 @@ function stepBuildingFires(world, dt) {
     if (isWallSegmentType(building.type)) continue; // Crown smoke and embers follow the rotated wall art.
     const intensity = buildingFireIntensity(building);
     if (intensity <= 0) continue;
-    // Circus smoke and embers are attached to the painted roof in view space.
-    if (circusProfile(building, building.nation || world.sides[building.side].nation)) continue;
+    // These facades already emit roof smoke and embers in view space.
+    const nation = building.nation || world.sides[building.side].nation;
+    if (circusProfile(building, nation) || (nation === 'england' && britishLots[building.type])) continue;
     building.fireEmitT = (building.fireEmitT || 0) - dt;
     if (building.fireEmitT > 0) continue;
     building.fireEmitT = 0.22 - intensity * 0.11 + Math.random() * 0.07;
