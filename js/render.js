@@ -1641,7 +1641,7 @@ export function draw(
   livingMills.clear();
   for (const building of world.buildings) {
     if (building.alive && building.type === 'mill') livingMills.set(building.id, building);
-    if (building.alive && circleIntersectsBounds(building, visibleWorld, frontierExtent(building))) {
+    if (building.alive && circleIntersectsBounds(building, visibleWorld, (building.nation || world.sides[building.side]?.nation) === 'ottoman' ? 410 : frontierExtent(building))) {
       visibleBuildings.push(building);
     }
   }
@@ -1697,7 +1697,7 @@ export function draw(
   // effect-field decay and drift for the frame; cost is independent of unit
   // count.
   drawSmokeUnder(ctx, world, alpha);
-  drawTowerAttackRanges(ctx, world.buildings, world.time);
+  drawTowerAttackRanges(ctx, world.buildings, world.time, placementPreview);
 
   for (const train of world.trains || []) {
     if (!circleIntersectsBounds(train, visibleWorld, 255)) continue;
@@ -1713,7 +1713,7 @@ export function draw(
     }
   }
   for (const destruction of world.destructions || []) {
-    if (circleIntersectsBounds(destruction, visibleWorld, frontierExtent(destruction))) {
+    if (circleIntersectsBounds(destruction, visibleWorld, (destruction.nation || world.sides[destruction.side]?.nation) === 'ottoman' ? 410 : frontierExtent(destruction))) {
       queueSceneItem('collapse', destruction, depthAt(destruction.x, destruction.y));
     }
   }

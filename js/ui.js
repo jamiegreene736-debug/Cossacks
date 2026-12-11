@@ -466,6 +466,15 @@ export function updateHud(world, selection) {
     renderSelection(world, selection);
     lastSelectionKey = renderKey;
   }
+  const castle = selection.length === 1 && selection[0].type === 'castle' && selection[0].complete
+    ? selection[0] : null;
+  if (castle) {
+    const def = BUILDING_TYPES.castle;
+    const state = peaceActive ? 'Ceasefire · ' + formatPeaceTime(world)
+      : castle.nextCastleShot ? 'Firing'
+      : castle.reload > 0 ? 'Reloading · ' + castle.reload.toFixed(1) + 's' : 'Ready';
+    setText($('sel-info'), `Auto-fire · ${def.range} radius · ${def.volley} shots · ${state}`);
+  }
   updateObjective(world);
 }
 
