@@ -10,6 +10,7 @@ import {
   WORLD, NATIONS, UNIT_TYPES, BUILDING_TYPES, defaultStartPositionForSlot,
   normalizeCpuDifficulty, PIKE_VS_CAV, CAV_CHARGE_BONUS, SQUARE_VS_CAV,
 } from './config.js';
+import { circusProfile } from './gfx/circus-buildings.js';
 import { normalizeWorldCountry } from './countries.js';
 import { advanceCharacterGait } from './character-animation.js';
 import {
@@ -341,6 +342,11 @@ export function damage(world, victim, amount, attacker) {
       victim.wallChipAt = world.time;
       if (victim.hp > 0) sfx.wallImpact(victim.x, victim.y);
     }
+  }
+  // Heavy impacts can set the Circus canvas alight even without a torch.
+  if (amount > 0 && victim.entityKind === 'building' && victim.complete && !victim.ignited
+    && victim.hp <= victim.maxHp * 0.66 && circusProfile(victim, victim.nation || world.sides[victim.side].nation)) {
+    igniteBuilding(victim);
   }
   if (victim.entityKind !== 'building') victim.healthBarT = 5;
   if (victim.entityKind === 'building' && attacker?.alive && attacker.entityKind !== 'building'
@@ -1077,6 +1083,8 @@ function stepBuildingFires(world, dt) {
     if (isWallSegmentType(building.type)) continue; // Crown smoke and embers follow the rotated wall art.
     const intensity = buildingFireIntensity(building);
     if (intensity <= 0) continue;
+    // Circus smoke and embers are attached to the painted roof in view space.
+    if (circusProfile(building, building.nation || world.sides[building.side].nation)) continue;
     building.fireEmitT = (building.fireEmitT || 0) - dt;
     if (building.fireEmitT > 0) continue;
     building.fireEmitT = 0.22 - intensity * 0.11 + Math.random() * 0.07;

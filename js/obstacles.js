@@ -29,14 +29,14 @@ function ordinaryStructureFrame(building, padding = 0) {
       radius, halfLength: radius, halfThickness: radius };
   }
   const scale = presentation?.visualScale || Math.max(1, def.visualScale || 1);
-  const displayArtWidth = presentation?.displayArtWidth || def.w * scale;
+  const footprintWidth = presentation?.footprintWidth || def.w * scale;
   return {
     x: building.x,
     y: building.y,
     axis,
     normal,
-    halfLength: Math.max(def.w * scale, displayArtWidth) * 0.5 + padding,
-    halfThickness: Math.max(def.h * scale, displayArtWidth * 0.68) * 0.5 + padding,
+    halfLength: Math.max(def.w * scale, footprintWidth) * 0.5 + padding,
+    halfThickness: Math.max(def.h * scale, footprintWidth * 0.68) * 0.5 + padding,
   };
 }
 

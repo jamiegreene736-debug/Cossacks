@@ -4,6 +4,7 @@ import { WORLD, BUILDING_TYPES } from '../config.js';
 import { witchScreenFacing, WITCH_WAND_REACH } from '../witch-flight.js';
 import { fortificationAxis, isWallSegmentType, WALL_WALK_ELEVATION } from '../fortifications.js';
 import { rotatedViewHalfExtents } from '../camera.js';
+import { circusFirePoint, circusProfile } from './circus-buildings.js';
 import { ottomanFacing, ottomanFall, ottomanBuildLine } from './ottoman-village.js';
 import { facadeFacing, getOttomanFrame, bdFortViewAngle, englishCastleMuzzle, getBuildingPresentation, getHogwartsBuildingFacing, getFacadeDamageSprite } from './buildings.js';
 import { fireSites, drawVillageFire, bakeVillageFlames } from './hogwarts-damage.js';
@@ -1222,6 +1223,22 @@ function buildParticleTextures() {
   }
   fxTex.fire = bakeFireAtlas();
   fxTex.wallFire = bakeWallFireAtlas();
+  // The stone parapet hides the base of a flame. On fabric and pitched
+  // roofs feather that edge into the canvas once, at atlas resolution.
+  const { tex, cell } = fxTex.wallFire;
+  const veil = fxCanvas(tex.width, tex.height);
+  const vg = fxCtx(veil);
+  vg.drawImage(tex, 0, 0);
+  vg.globalCompositeOperation = 'destination-in';
+  const mask = vg.createLinearGradient(0, 0, 0, tex.height);
+  for (let row = 0; row < FIRE_LEVELS; row++) {
+    mask.addColorStop(row / FIRE_LEVELS, '#fff');
+    mask.addColorStop((row + 0.71) / FIRE_LEVELS, '#fff');
+    mask.addColorStop((row + 0.87) / FIRE_LEVELS, 'transparent');
+  }
+  vg.fillStyle = mask;
+  vg.fillRect(0, 0, tex.width, tex.height);
+  fxTex.circusFire = { tex: veil, cell, frames: fxTex.wallFire.frames };
   fxTex.villageFire = bakeVillageFlames();
   // Reuse the smoke erosion masks, with a charcoal tint for burning timber.
   const smoke = fxTex.csmoke;
@@ -1755,6 +1772,42 @@ function drawWallRubble(ctx, wall, axis, seed, intensity, collapse, age) {
   }
 }
 
+function drawCircusFire(ctx, world, building, profile, intensity) {
+  const p = building.duration ? building.age / building.duration : 0;
+  const completion = building.builtFraction ?? (building.complete ? 1 : building.progress);
+  const facing = facadeFacing(building.rotation, camera.rotation);
+  const level = Math.min(FIRE_LEVELS - 1, Math.floor(intensity * FIRE_LEVELS));
+  const size = Math.min(95, 32 + profile.width * 0.16) * (0.58 + intensity * 0.74);
+  ctx.save();
+  ctx.translate(building.x, building.y);
+  ctx.rotate(-(camera.rotation || 0));
+  ctx.globalAlpha *= Math.max(0, Math.min(1, (1 - p) * 3.5, intensity * 3));
+  const count = Math.ceil(intensity * profile.sockets.length);
+  for (let i = 0; i < count; i++) {
+    const point = circusFirePoint(profile, profile.sockets[i], p, completion);
+    const phase = fireAnchor(building.fireSeed ?? building.id, i + 37);
+    const clock = world.time * (0.82 + phase * 0.25) + phase * 8;
+    const diameter = size * (0.78 + phase * 0.36);
+    drawSiegeFlame(ctx, fxTex.circusFire, point.x * facing, point.y, diameter, level, phase, clock, i);
+  }
+  if (p > 0) {
+    drawWallRubble(ctx, { w: profile.width, h: profile.depth * 0.48, duration: building.duration },
+      { x: facing, y: 0 }, building.fireSeed ?? building.id, intensity, true, building.age);
+  }
+  // A low, spreading dust front at the moment the outer spans land.
+  if (p > 0.42) {
+    const dust = fxTex.dust;
+    const t = (p - 0.42) / 0.58;
+    const opacity = Math.floor(Math.sin(t * Math.PI) * (dust.alphas - 1));
+    for (let i = -3; i <= 3; i++) {
+      const d = size * (0.7 + t);
+      ctx.drawImage(dust.tex, opacity * dust.cell, (i + 3) % dust.shapes * dust.cell,
+        dust.cell, dust.cell, i * profile.width * (0.105 + t * 0.09) - d / 2, -d * 0.66, d, d);
+    }
+  }
+  ctx.restore();
+}
+
 function drawWallSiege(ctx, world, fire, wall, intensity) {
   const axis = fortificationAxis(bdFortViewAngle(wall.orientation));
   const seed = wall.fireSeed ?? wall.id;
@@ -1854,6 +1907,8 @@ function drawBuildingFireSprite(ctx, world, fire, building, intensity) {
   const seed = building.fireSeed || ((building.id || 1) * 2654435761) >>> 0;
   const visualScale = BUILDING_TYPES[building.type]?.visualScale || 1;
   const nation = building.nation || world.sides?.[building.side]?.nation;
+  const circus = circusProfile(building, nation);
+  if (circus) return drawCircusFire(ctx, world, building, circus, intensity);
   const frame = nation === 'ottoman' && getOttomanFrame(building);
   if (frame?.sites?.length) {
     drawOttomanFire(ctx, world, building, frame, intensity, seed, level, visualScale);
@@ -1925,14 +1980,15 @@ function drawBuildingFires(ctx, world) {
   const visible = b => {
     const nation = b.nation || world.sides?.[b.side]?.nation;
     const pad = nation === 'ottoman' || nation === 'hogwarts' ? 440 : frontierProfile(b) ? frontierExtent(b) : 160;
-    return Math.abs(b.x - camera.x) <= extent.x + b.w + pad
-      && Math.abs(b.y - camera.y) <= extent.y + b.h + pad;
+    const reach = circusProfile(b, nation)?.height || 0;
+    return Math.abs(b.x - camera.x) <= extent.x + Math.max(b.w, reach) + pad
+      && Math.abs(b.y - camera.y) <= extent.y + Math.max(b.h, reach) + pad;
   };
   for (const building of world.buildings) {
     if (!building.alive || !building.ignited || !visible(building)) continue;
-    if (!building.complete && !frontierProfile(building)) {
+    if (!building.complete) {
       const nation = building.nation || world.sides?.[building.side]?.nation;
-      if (!(nation === 'ottoman' && getOttomanFrame(building))
+      if (!frontierProfile(building) && !circusProfile(building, nation) && !(nation === 'ottoman' && getOttomanFrame(building))
         && !(nation === 'hogwarts' && getFacadeDamageSprite(building, nation)?.facade)) continue;
     }
     const health = Math.max(0, building.hp / Math.max(1, building.maxHp));

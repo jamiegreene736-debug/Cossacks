@@ -38,6 +38,7 @@ import {
 import { canOccupyWall, fortificationCorners, isFortificationType, isWallSegmentType } from './fortifications.js';
 import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
 import { artilleryPoseFrames, cavalryPoseFrames, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
+import { circusProfile } from './gfx/circus-buildings.js';
 import { CIRCUS_COLUMNS, getCircusFrame } from './circus-animation.js';
 import { frontierExtent } from './gfx/frontier.js';
 import { STARWARS_COLUMNS, getStarWarsFrame } from './starwars-animation.js';
@@ -1638,11 +1639,15 @@ export function draw(
   const decalView = getVisibleWorldBounds(camera, cw, ch, 64, WORLD.w, WORLD.h);
 
 
+  const buildingReach = b => {
+    const nation = b.nation || world.sides[b.side]?.nation;
+    return circusProfile(b, nation)?.height || (nation === 'ottoman' ? 410 : frontierExtent(b));
+  };
   visibleBuildings.length = 0;
   livingMills.clear();
   for (const building of world.buildings) {
     if (building.alive && building.type === 'mill') livingMills.set(building.id, building);
-    if (building.alive && circleIntersectsBounds(building, visibleWorld, (building.nation || world.sides[building.side]?.nation) === 'ottoman' ? 410 : frontierExtent(building))) {
+    if (building.alive && circleIntersectsBounds(building, visibleWorld, buildingReach(building))) {
       visibleBuildings.push(building);
     }
   }
@@ -1717,7 +1722,7 @@ export function draw(
     }
   }
   for (const destruction of world.destructions || []) {
-    if (circleIntersectsBounds(destruction, visibleWorld, (destruction.nation || world.sides[destruction.side]?.nation) === 'ottoman' ? 410 : frontierExtent(destruction))) {
+    if (circleIntersectsBounds(destruction, visibleWorld, buildingReach(destruction))) {
       queueSceneItem('collapse', destruction, depthAt(destruction.x, destruction.y));
     }
   }
