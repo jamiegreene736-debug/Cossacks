@@ -8854,14 +8854,44 @@ function bdDrawWavingBritishFlag(g, worldTime, socket) {
 
 const visibleRampartStamps = new WeakMap();
 
-function drawOccludingStamp(stamp, outlines) {
+// Trace the painted silhouette, excluding translucent contact shadows.
+// Reuse the mask while the pointer moves across the same building or deposit.
+const wallBlockerMasks = new WeakMap();
+function drawWallBlockerRim({ c, x, y, w, h }) {
+  let mask = wallBlockerMasks.get(c);
+  if (!mask) {
+    mask = document.createElement('canvas');
+    mask.width = Math.ceil(w);
+    mask.height = Math.ceil(h);
+    const g = mask.getContext('2d');
+    g.drawImage(c, 0, 0, mask.width, mask.height);
+    const pixels = g.getImageData(0, 0, mask.width, mask.height);
+    const data = pixels.data;
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = 255;
+      data[i + 1] = 54;
+      data[i + 2] = 38;
+      data[i + 3] = data[i + 3] > 125 ? 255 : 0;
+    }
+    g.putImageData(pixels, 0, 0);
+    wallBlockerMasks.set(c, mask);
+  }
+  const radius = 3 / camera.zoom;
+  for (let i = 0; i < 12; i++) {
+    const angle = i * BD_TAU / 12;
+    ctx.drawImage(mask, x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, w, h);
+  }
+}
+
+function drawOccludingStamp(stamp, outlines, marked) {
   if (!stamp) return;
   const { c, x, y, w, h } = stamp;
+  if (marked) drawWallBlockerRim(stamp);
   ctx.drawImage(c, x, y, w, h);
   outlines?.cover(ctx, x, y, w, h, mask => mask.drawImage(c, x, y, w, h));
 }
 
-function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMill = null, outlines = null) {
+function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMill = null, outlines = null, marked = false) {
   const def = BUILDING_TYPES[building.type];
   if (building.type === 'farm') { drawFarm(building, fieldMill); return; }
 
@@ -8869,7 +8899,7 @@ function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMi
   const damageStage = hpFraction < 0.30 ? 2 : hpFraction < 0.66 ? 1 : 0;
   if (building.type === 'wall_stairs') {
     const stairs = bdWallStairSprite(building, damageStage, nation);
-    drawOccludingStamp(stairs, outlines);
+    drawOccludingStamp(stairs, outlines, marked);
     return;
   }
   if (isFortificationType(building.type)) {
@@ -8891,7 +8921,7 @@ function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMi
       if (visibleRampartStamps.get(building)?.sprite !== fortification) {
         visibleRampartStamps.set(building, { sprite: fortification, interiorSide: renderProfile.interiorSide });
       }
-      drawOccludingStamp(fortification, outlines);
+      drawOccludingStamp(fortification, outlines, marked);
     } else {
       // Keep a solid curtain if the full bake is still warming up / failed.
       // Never use the construction/lite path here — that sparse face + moss
@@ -8921,7 +8951,7 @@ function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMi
     : 0;
   const s = bdBuildingSprite(building.type, def, building.side, nation,
     (nat && nat.roof) || BMAT.SLATE, variant, damageStage, animFrame);
-  drawOccludingStamp(s, outlines);
+  drawOccludingStamp(s, outlines, marked);
 
   if (s?.dairyPen && building.alive) drawDairyHerd(ctx, s.dairyPen, building.id, worldTime);
 
@@ -9022,12 +9052,13 @@ export function drawRampartCover(unit, building, alpha) {
  * it by addition rather than by save/translate/restore keeps this to exactly
  * one canvas call per node with zero state changes.
  */
-function drawResourceNode(resource, markedTrees) {
+function drawResourceNode(resource, markedTrees, marked = false) {
   const s = bdResourceSprite(resource);
   if (!s) return;
   ctx.save();
   ctx.translate(resource.x, resource.y);
   ctx.rotate(-(camera.rotation || 0));
+  if (marked) drawWallBlockerRim(s);
   ctx.drawImage(s.c, s.x, s.y, s.w, s.h);
   if (markedTrees?.size) {
     const profile = getResourceVisualProfile(resource);
@@ -9084,7 +9115,7 @@ function bdBarColour(table, frac) {
  * The per-building entry point. One blit for the piece, plus selection and
  * health, both in the reserved UI hue family.
  */
-function drawBuilding(building, world, fieldMill = null, outlines = null) {
+function drawBuilding(building, world, fieldMill = null, outlines = null, marked = false) {
   ctx.save();
   ctx.translate(building.x, building.y);
   const nation = building.nation || world.sides[building.side].nation;
@@ -9143,7 +9174,7 @@ function drawBuilding(building, world, fieldMill = null, outlines = null) {
   const visualGroundY = bdVisualGroundY(building);
   ctx.save();
   bdApplyBuildingArtTransform(ctx, building, nation, presentation, camera.rotation);
-  if (building.complete) drawCompleteBuilding(building, nation, world.time, world, fieldMill, outlines);
+  if (building.complete) drawCompleteBuilding(building, nation, world.time, world, fieldMill, outlines, marked);
   else {
     drawFoundation(building, nation, world.time, world, fieldMill);
     if (outlines?.count) {

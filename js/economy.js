@@ -7,6 +7,7 @@ import {
   defaultStartPositionForSide,
 } from './config.js';
 import { castleCourtRadius } from './gfx/buildings.js';
+import { wallEnclosure } from './wall-enclosure.js';
 import { clearWallFoundations } from './wall-clearing.js';
 import { getResourceVisualProfile } from './resource-visuals.js';
 import { countryParkVariant } from './countries.js';
@@ -565,7 +566,7 @@ export function validatePlacement(world, side, type, x, y, options = {}, fittedW
     stairSide: snapped.stairSide ?? null,
     stairAlong: snapped.stairAlong ?? null,
   };
-  const reject = message => ({ ok: false, message, ...placement });
+  const reject = (message, blocker) => ({ ok: false, message, ...placement, blocker });
   if (hostWall) {
     if (world.buildings.some(b => b.alive && b.type === 'wall_stairs' && b.wallId === hostWall.id)) {
       return reject('Choose a wall section without a staircase.');
@@ -598,13 +599,13 @@ export function validatePlacement(world, side, type, x, y, options = {}, fittedW
     if (fortification && existingFortification) {
       if (fortificationsOverlap(candidate, b, 1)
         && !(b.side === side && fortificationsShareEndpoint(candidate, b))) {
-        return reject('That wall section overlaps another fortification.');
+        return reject('That wall section overlaps another fortification.', b);
       }
       continue;
     }
     // An attached stair needs a soldier-width approach at its foot.
     if (structuresOverlap(candidate, b, wallAttachment ? UNIT_TYPES.musk.radius * 2 : 14)) {
-      return reject('Too close to another building.');
+      return reject('Too close to another building.', b);
     }
   }
   const courtRadius = castleCourtRadius(candidate, world.sides);
@@ -614,7 +615,7 @@ export function validatePlacement(world, side, type, x, y, options = {}, fittedW
     if (isWallSegmentType(type) && getResourceVisualProfile(r)?.treeCount) continue;
     if (distanceToPlacement(candidate, r.x, r.y) < r.radius + 10
       || (courtRadius && !clearsCastleCourt(court, r.x, r.y, r))) {
-      return reject('Resource deposits must remain accessible.');
+      return reject('Resource deposits must remain accessible.', r);
     }
   }
   const nearestOwn = world.buildings.reduce((best, b) => {
@@ -743,6 +744,36 @@ function initialWallPathAngle(path, fallbackOrientation) {
   return Math.atan2(axis.y, axis.x);
 }
 
+function planEnclosure(world, side, { closed, sections, blockers }, maxAffordable) {
+  const preview = { ...world, buildings: world.buildings.slice() };
+  const segments = [], pending = [];
+  let obstruction = '';
+  for (const section of sections) {
+    const check = validatePlacement(preview, side, 'wall', section.x, section.y, {}, section);
+    if (!check.ok) {
+      obstruction ||= check.message;
+      if (check.blocker) blockers.add(check.blocker);
+    }
+    section.valid = check.ok;
+    if (!obstruction && segments.length < maxAffordable) segments.push(section);
+    else pending.push(section);
+    if (check.ok) preview.buildings.push({ ...section, side, alive: true, id: -preview.buildings.length - 1 });
+  }
+  const price = BUILDING_TYPES.wall.cost.stone;
+  const cost = { stone: segments.length * price };
+  const limitedByResources = !obstruction && pending.length > 0;
+  const summary = closed ? 'Closed wall' : 'Stone wall';
+  const detail = obstruction || (limitedByResources
+    ? `${segments.length} now · ${pending.length} ${closed ? 'queued for stone' : 'need more stone'}`
+    : 'Release to build');
+  return {
+    ok: segments.length > 0 && (!closed || !obstruction), type: 'wall', curved: true, closed,
+    orientation: sections[0].orientation, segments, pending, requestedCount: sections.length, cost,
+    limitedByResources, limitedByObstacle: !!obstruction, blockers: [...blockers],
+    message: `${summary} · ${sections.length} sections · ${sections.length * price} stone · ${detail}`,
+  };
+}
+
 function planCurvedWallRun(world, sideIndex, startX, startY,
   orientation, path, metrics, maxAffordable) {
   const def = BUILDING_TYPES.wall;
@@ -751,6 +782,10 @@ function planCurvedWallRun(world, sideIndex, startX, startY,
   const firstAngle = initialWallPathAngle(path, orientation);
   const firstAxis = { x: Math.cos(firstAngle), y: Math.sin(firstAngle) };
   const connection = nearestFriendlyFortificationEndpoint(world, sideIndex, startX, startY);
+  if (!connection) {
+    const enclosure = wallEnclosure(world, sideIndex, path, metrics.total);
+    if (enclosure) return planEnclosure(world, sideIndex, enclosure, maxAffordable);
+  }
   const offsetX = connection ? connection.x - startX : 0;
   const offsetY = connection ? connection.y - startY : 0;
   let endpoint = connection
@@ -760,7 +795,7 @@ function planCurvedWallRun(world, sideIndex, startX, startY,
   const maxTurn = Math.PI / 8;
   const previewWorld = { ...world, buildings: world.buildings.slice() };
   const segments = [];
-  let blockedMessage = '';
+  let blockedMessage = '', blocker;
 
   let pathIndex = 1;
   for (let index = 0; index < limit; index++) {
@@ -784,6 +819,7 @@ function planCurvedWallRun(world, sideIndex, startX, startY,
     });
     if (!validation.ok) {
       blockedMessage = validation.message;
+      blocker = validation.blocker;
       break;
     }
     const segment = {
@@ -801,7 +837,7 @@ function planCurvedWallRun(world, sideIndex, startX, startY,
   }
 
   if (!segments.length) {
-    return { ok: false, segments, requestedCount, message: blockedMessage || 'No wall section fits there.' };
+    return { ok: false, segments, requestedCount, blocker, message: blockedMessage || 'No wall section fits there.' };
   }
   const cost = { stone: segments.length * def.cost.stone };
   const limitedByResources = segments.length === maxAffordable && requestedCount > maxAffordable;
@@ -818,7 +854,7 @@ function planCurvedWallRun(world, sideIndex, startX, startY,
     requestedCount,
     cost,
     limitedByResources,
-    limitedByObstacle,
+    limitedByObstacle, blocker,
     curved: segments.some((segment, index) => index > 0
       && Math.abs(shortestAngleDifference(segments[index - 1].orientation, segment.orientation)) > 0.01),
     message: `${segments.length} wall section${segments.length === 1 ? '' : 's'} · ${cost.stone} stone${connectionMessage}${suffix}`,
@@ -868,7 +904,7 @@ export function planWallRun(
   const limit = Math.min(requestedCount, maxAffordable);
   const previewWorld = { ...world, buildings: world.buildings.slice() };
   const segments = [];
-  let blockedMessage = '';
+  let blockedMessage = '', blocker;
 
   for (let index = 0; index < limit; index++) {
     const x = first.x + axis.x * def.w * index * direction;
@@ -878,6 +914,7 @@ export function planWallRun(
     });
     if (!validation.ok) {
       blockedMessage = validation.message;
+      blocker = validation.blocker;
       break;
     }
     const segment = {
@@ -893,7 +930,7 @@ export function planWallRun(
   }
 
   if (!segments.length) {
-    return { ok: false, segments, requestedCount, message: blockedMessage || 'No wall section fits there.' };
+    return { ok: false, segments, requestedCount, blocker, message: blockedMessage || 'No wall section fits there.' };
   }
   const cost = { stone: segments.length * def.cost.stone };
   const limitedByResources = segments.length === maxAffordable && requestedCount > maxAffordable;
@@ -909,9 +946,49 @@ export function planWallRun(
     requestedCount,
     cost,
     limitedByResources,
-    limitedByObstacle,
+    limitedByObstacle, blocker,
     message: `${segments.length} wall section${segments.length === 1 ? '' : 's'} · ${cost.stone} stone${suffix}`,
   };
+}
+
+function addWallFoundations(world, sideIndex, sections) {
+  const buildings = sections.map(segment => createBuilding(
+    sideIndex, 'wall', segment.x, segment.y, false, {
+      orientation: segment.orientation, w: segment.w,
+      team: world.sides[sideIndex].team,
+    },
+  ));
+  world.buildings.push(...buildings);
+  clearWallFoundations(world, buildings);
+  world.navigationVersion = (world.navigationVersion || 0) + 1;
+  return buildings;
+}
+
+// The unpaid part of a loop lives on the last paid site. It cannot block
+// movement, remove trees or extend the frontier until a builder funds it.
+function continueEnclosure(world, site) {
+  const crew = world.units.filter(u => u.alive && u.side === site.side && u.job?.kind === 'build'
+    && (u.job.targetId === site.id || u.job.queue?.includes(site.id)));
+  if (!site.alive || !crew.length) {
+    delete site.queuedWall;
+    return;
+  }
+  const side = world.sides[site.side];
+  if (!site.complete || !hasResources(side, BUILDING_TYPES.wall.cost)) return;
+  const [section, ...rest] = site.queuedWall;
+  delete site.queuedWall;
+  const check = validatePlacement(world, site.side, 'wall', section.x, section.y, {}, section);
+  if (!check.ok) {
+    world.events.push({ side: site.side, text: `Wall queue stopped. ${check.message}`, tone: 'danger' });
+    return;
+  }
+  spendResources(side, BUILDING_TYPES.wall.cost);
+  const [next] = addWallFoundations(world, site.side, [section]);
+  if (rest.length) next.queuedWall = rest;
+  for (const { job } of crew) {
+    const queue = job.queue ??= [];
+    queue.splice(job.targetId === site.id ? 0 : queue.indexOf(site.id) + 1, 0, next.id);
+  }
 }
 
 export function placeWallRun(
@@ -924,21 +1001,17 @@ export function placeWallRun(
   if (!spendResources(world.sides[sideIndex], plan.cost)) {
     return { ok: false, message: `Need ${formatCost(plan.cost)}.` };
   }
-  const buildings = plan.segments.map(segment => createBuilding(
-    sideIndex, 'wall', segment.x, segment.y, false, {
-      orientation: segment.orientation, w: segment.w,
-      team: world.sides[sideIndex].team,
-    },
-  ));
-  world.buildings.push(...buildings);
-  clearWallFoundations(world, buildings);
-  world.navigationVersion = (world.navigationVersion || 0) + 1;
+  const buildings = addWallFoundations(world, sideIndex, plan.segments);
+  const queued = plan.closed && plan.pending.length;
+  if (queued) buildings.at(-1).queuedWall = plan.pending.slice();
   assignBuilders(world, validBuilders, buildings[0], buildings.slice(1).map(segment => segment.id));
   return {
     ...plan,
     buildings,
     building: buildings[0],
-    message: `${buildings.length} wall foundation${buildings.length === 1 ? '' : 's'} placed · ${plan.cost.stone} stone.`,
+    message: queued
+      ? `${buildings.length} placed · ${queued} queued · Keep builders assigned and gather stone to finish the wall.`
+      : `${buildings.length} wall foundation${buildings.length === 1 ? '' : 's'} placed · ${plan.cost.stone} stone.`,
   };
 }
 
@@ -1357,6 +1430,47 @@ function nearestPoint(world, target, worker) {
   const dx = worker.x - target.x;
   const dy = worker.y - target.y;
   const d = Math.hypot(dx, dy) || 1;
+  // Work from either face of a curtain, including the short closing
+  // section. Fixed radial slots can send the builder across a finished wall.
+  if (worker.job?.kind === 'build' && isWallSegmentType(target.type)) {
+    const edge = distanceToStructure(target, worker.x, worker.y);
+    const reach = target.h + worker.radius;
+    if (edge <= 30 || (worker.job.buildFromEnd && edge <= reach)) {
+      return { x: worker.x, y: worker.y, distance: 0, arrivalDistance: 0 };
+    }
+    const cached = worker.job.approach;
+    if (cached && cached.version === world.navigationVersion && world.time < cached.retryAt) {
+      return { ...cached, distance: Math.hypot(worker.x - cached.x, worker.y - cached.y) };
+    }
+    const { axis, normal, halfThickness, halfLength } = structureObstacleFrame(target);
+    const slots = [];
+    for (const side of [-1, 1]) {
+      const across = side * (halfThickness + worker.radius + 8);
+      for (const along of [0, -halfLength * 0.7, halfLength * 0.7]) {
+        const x = target.x + normal.x * across + axis.x * along;
+        const y = target.y + normal.y * across + axis.y * along;
+        if (!pointBlocksVillager(world, x, y, worker.radius + 2)) {
+          slots.push({ x, y, distance: Math.hypot(worker.x - x, worker.y - y) });
+        }
+      }
+    }
+    if (!structureBlocksGround(target, world.time)) slots.push({ x: target.x, y: target.y, distance: d });
+    slots.sort((a, b) => a.distance - b.distance);
+    for (const slot of slots) {
+      if (!assignVillagerPath(world, worker, slot.x, slot.y)) continue;
+      worker.job.approach = { ...slot, arrivalDistance: 8, version: world.navigationVersion, retryAt: world.time + 3 };
+      return worker.job.approach;
+    }
+    // At a tight final join both faces can be sealed by the previous
+    // courses. Allow work from the adjacent end within one wall thickness.
+    if (edge <= reach) {
+      worker.job.buildFromEnd = true;
+      return { x: worker.x, y: worker.y, distance: 0, arrivalDistance: 0 };
+    }
+    worker.job.approach = { x: target.x, y: target.y, distance: d, arrivalDistance: 8,
+      version: world.navigationVersion, retryAt: world.time + 1 };
+    return worker.job.approach;
+  }
   if (d <= target.radius + 16) {
     return {
       x: worker.x,
@@ -1714,7 +1828,10 @@ function endResourceJob(world, worker) {
 }
 
 function updateWorkers(world, dt) {
-  for (const building of world.buildings) building.repairing = false;
+  for (const building of world.buildings) {
+    building.repairing = false;
+    if (building.queuedWall) continueEnclosure(world, building);
+  }
 
   for (const worker of world.units) {
     if (!worker.alive || worker.type !== 'villager' || !worker.job) continue;
@@ -1763,6 +1880,11 @@ function updateWorkers(world, dt) {
       continue;
     }
     if (worker.job.kind === 'build' && target.complete) {
+      if (target.queuedWall) {
+        worker.state = 'idle';
+        worker.workAction = null;
+        continue;
+      }
       if (!advanceBuildQueue(world, worker, target)) seekResourceWork(world, worker);
       continue;
     }

@@ -959,6 +959,7 @@ function updatePlacement(screenX, screenY) {
   placement.stairAlong = validation.stairAlong ?? null;
   placement.valid = validation.ok;
   placement.message = validation.message;
+  placement.blockers = validation.blocker ? [validation.blocker] : [];
   if (Number.isFinite(validation.rotation)) placement.rotation = normalizePlacementRotation(validation.rotation);
   placement.segments = null;
 }
@@ -999,6 +1000,7 @@ function updateWallDrag(screenX, screenY) {
   if (placement.cancelOnRelease) {
     placement.valid = false;
     placement.segments = [];
+    callbacks.onWallStatus?.('Release to cancel');
     return;
   }
   const lastPoint = wallDrag.points.at(-1);
@@ -1011,13 +1013,21 @@ function updateWallDrag(screenX, screenY) {
   const last = plan.segments?.at(-1);
   placement.valid = plan.ok;
   placement.message = plan.message;
+  placement.blockers = plan.blockers || (plan.blocker ? [plan.blocker] : []);
+  placement.pending = plan.pending;
+  placement.closed = plan.closed;
+  callbacks.onWallStatus?.(plan.message);
   placement.segments = plan.segments || [];
   placement.requestedCount = plan.requestedCount || 0;
   placement.limitedByResources = Boolean(plan.limitedByResources);
   placement.limitedByObstacle = Boolean(plan.limitedByObstacle);
   placement.dragEndX = point.x;
   placement.dragEndY = point.y;
-  if (last) {
+  if (!last) {
+    placement.x = plan.x ?? point.x;
+    placement.y = plan.y ?? point.y;
+    placement.w = plan.w;
+  } else {
     placement.x = last.x;
     placement.y = last.y;
     placement.orientation = last.orientation;
