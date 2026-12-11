@@ -191,9 +191,9 @@ test('each nation has detailed woman worker poses and a complete cannon sequence
 });
 
 test('fantasy factions use dedicated complete character sheets instead of historical rows', async () => {
-  const expectedRows = { hogwarts: 3, starwars: 6, nightmare_circus: 6 };
+  const expectedRows = { hogwarts: 3, starwars: 10, nightmare_circus: 6 };
   for (const [nation, spec] of Object.entries(FACTION_CHARACTER_ART_SPECS)) {
-    assert.equal(spec.columns, { hogwarts: 4, starwars: 22, nightmare_circus: 17 }[nation]);
+    assert.equal(spec.columns, { hogwarts: 4, starwars: 32, nightmare_circus: 17 }[nation]);
     assert.equal(spec.rows, expectedRows[nation]);
     assert.ok(Object.keys(spec.unitRows).length >= 5);
     assert.ok(Object.values(spec.unitRows).every(row => row >= 0 && row < spec.rows));
@@ -281,4 +281,24 @@ test('mounted ranks are sized against infantry and keep that scale through a tro
       assert.ok(Math.abs(moving.destH - rider.destH) < rider.destH * 0.06);
     }
   }
+});
+
+test('the 288 frontier poses keep both boots and chassis registered across the work and cargo rows', async () => {
+  const { getRegisteredCharacterPose } = await import('../js/gfx/character-registration.js');
+  const { getFactionCharacterFrameSources } = await import('../js/render.js');
+  const spec = FACTION_CHARACTER_ART_SPECS.starwars;
+  const used = new Set();
+  for (const [type, row] of Object.entries(spec.unitRows)) {
+    const idle = getRegisteredCharacterPose(spec.key, row, 0, 0, 0);
+    for (const frame of getFactionCharacterFrameSources(type)) {
+      const p = getRegisteredCharacterPose(spec.key, row, frame, 0, 0);
+      assert.equal(p.destX, idle.destX);
+      assert.equal(p.destY, idle.destY);
+      assert.equal(p.sourceW, spec.sourceW);
+      assert.ok(p.sourceX >= 0 && p.sourceX + p.sourceW <= spec.columns * spec.sourceW);
+      assert.ok(p.sourceY >= 0 && p.sourceY + p.sourceH <= spec.rows * spec.sourceH);
+      used.add(p.sourceX + ',' + p.sourceY);
+    }
+  }
+  assert.equal(used.size, 288);
 });

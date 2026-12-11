@@ -42,7 +42,7 @@ import { artilleryPoseFrames, cavalryPoseFrames, MILITARY_FRAME, getMilitaryFram
 import { circusProfile } from './gfx/circus-buildings.js';
 import { CIRCUS_COLUMNS, getCircusFrame } from './circus-animation.js';
 import { frontierExtent } from './gfx/frontier.js';
-import { STARWARS_COLUMNS, getStarWarsFrame } from './starwars-animation.js';
+import { FRONTIER_POSE, getStarWarsFrame } from './starwars-animation.js';
 import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
 import { drawRegimentShadow } from './gfx/regiment-shadows.js';
@@ -803,7 +803,7 @@ export function getFactionCharacterFrameSources(unitType, worker = Boolean(UNIT_
     return Array.from({ length: CIRCUS_COLUMNS }, (_, i) => i);
   }
   if (Object.hasOwn(FACTION_CHARACTER_ART_SPECS.starwars.unitRows, unitType)) {
-    const count = worker ? STARWARS_COLUMNS : 14;
+    const count = worker ? FRONTIER_POSE.gold + 8 : FRONTIER_POSE.farm;
     return Array.from({ length: count }, (_, column) => column);
   }
   if (worker) {
@@ -1453,6 +1453,7 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
     ? Math.sign(motionX) : (facingValue >= 0) !== rearView ? 1 : -1);
   const regiment = unitType === 'musk' || unitType === 'pike' || unitType === 'cav';
   const aiming = circus ? Number.isFinite(u.performanceWindup) || (frame >= 9 && frame <= 14)
+    : starWars ? Number.isFinite(u.performanceWindup) || (frame >= FRONTIER_POSE.prepare && frame < FRONTIER_POSE.breathe)
     : frame !== MILITARY_FRAME.READY;
   const working = starWars && u.state === 'work' && !u.moving && Number.isFinite(u.workAngle);
   const visualFacing = working ? (Math.cos(u.workAngle + rotation) >= 0 ? 1 : -1)
@@ -1486,14 +1487,15 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   if (sp.wizardStride) {
     // The atlas contains the full weight transfer; its planted foot stays on the paving.
     drawPoseImage(context, image, -sp.ax, -sp.ay, sp.w, sp.h, outline);
-  } else if (circus && sp.paintedPoses) {
+  } else if ((circus || starWars) && sp.paintedPoses) {
+    // Weight shifts and recovery are baked into these poses. Keep boots and wheels planted.
     drawPoseImage(context, image, image.worldLeft, image.worldTop,
       image.width / SCALE, image.height / SCALE, outline);
   } else {
     drawAnimatedCharacterFrame(context, image, sp,
       witchVisual?.motion || getCharacterMotion(u, visualFacing), outline);
   }
-  if (!outline) {
+  if (!outline && !starWars) {
     drawThrowingTorch(u, 0, 0, visualFacing);
   }
   context.restore();

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Commander } from '../js/ai.js';
-import { getStarWarsFrame } from '../js/starwars-animation.js';
+import { FRONTIER_POSE, getStarWarsFrame } from '../js/starwars-animation.js';
 import { assignBuilders, createBuilding, getMillFieldSlots, queueUnit, setRallyPoint, validatePlacement } from '../js/economy.js';
 import { getProductionBuildingVisibleSize } from '../js/gfx/buildings.js';
 import { getSettlementPathNodes } from '../js/gfx/settlement-paths.js';
@@ -125,7 +125,8 @@ for (const [resource, destination] of [
       assert.equal(side.resources[resource], before);
       assert.equal(w.buildings.find(b => b.id === worker.job.dropoffId).type, destination);
       if (worker.moving) {
-        assert.ok(getStarWarsFrame(worker, w.time) >= 18);
+        const frame = getStarWarsFrame(worker, w.time);
+        assert.ok(frame >= FRONTIER_POSE[resource] && frame < FRONTIER_POSE[resource] + 8);
         carried = true;
       }
     }
@@ -141,14 +142,40 @@ test('AI protects partially gathered cargo and the hand-in never plays a hammer 
   const hall = w.buildings[0];
   const worker = spawnUnit(w, 0, 'starwars_mechanic', hall.x + 200, hall.y);
   const tree = w.resources.find(r => r.resourceType === 'wood');
-  worker.job = { kind: 'gather', targetId: tree.id, carriedAmount: 4, autoGather: true };
+  worker.job = { kind: 'gather', targetId: tree.id, carriedAmount: 4, autoGather: true, resourceType: 'wood' };
   w.sides[0].resources.food = 0;
   new Commander(w, 0, 'low').manageEconomy();
   assert.equal(worker.job.carriedAmount, 4);
   assert.equal(worker.job.targetId, tree.id);
   worker.state = 'work';
   worker.job.phase = 'deliver';
-  assert.equal(getStarWarsFrame(worker, 10), 18);
+  assert.equal(getStarWarsFrame(worker, 10), FRONTIER_POSE.wood + 2);
   worker.job = { kind: 'workplace' };
   assert.equal(getStarWarsFrame(worker, 10), 0);
+});
+
+test('both frontier workers use separate motion cycles for every job and only carry a real load', () => {
+  for (const unitType of ['starwars_mechanic', 'starwars_robed_villager']) {
+    const u = { unitType, type: 'villager', state: 'work' };
+    for (const action of ['build', 'farm', 'forage', 'chop', 'mine']) {
+      const frames = new Set();
+      for (let tick = 0; tick < 90; tick++) {
+        frames.add(getStarWarsFrame({ ...u, animT: tick / 30, workAction: action }, tick / 30));
+      }
+      assert.deepEqual([...frames], Array.from({ length: 8 }, (_, i) => FRONTIER_POSE[action] + i));
+    }
+    assert.equal(getStarWarsFrame({ ...u, job: { kind: 'repair' }, animT: 0 }, 1), FRONTIER_POSE.build);
+    assert.equal(getStarWarsFrame({ ...u, workAction: 'mine', job: { phase: 'deliver' } }, 1), 0);
+    assert.equal(getStarWarsFrame({ ...u, workAction: 'chop', job: { kind: 'workplace' } }, 1), 0);
+    for (const resourceType of ['wood', 'gold', 'food', 'stone']) {
+      const job = { kind: 'gather', phase: 'deliver', resourceType, carriedAmount: 10 };
+      const moving = { ...u, job, moving: true };
+      const frames = new Set();
+      for (let gaitDistance = 0; gaitDistance < 34; gaitDistance++) {
+        frames.add(getStarWarsFrame({ ...moving, gaitDistance }, 1));
+      }
+      assert.deepEqual([...frames], Array.from({ length: 8 }, (_, i) => FRONTIER_POSE[resourceType] + i));
+      assert.equal(getStarWarsFrame({ ...u, job }, 1), FRONTIER_POSE[resourceType] + 2);
+    }
+  }
 });

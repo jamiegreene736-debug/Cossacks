@@ -1,3 +1,4 @@
+import { frontierCell, STARWARS_CELL } from '../starwars-animation.js';
 import { FACTION_CHARACTER_ART_SPECS, MILITARY_ART_SPECS } from './art-assets.js';
 
 // Registration measured in source pixels on the character paintings.
@@ -209,13 +210,14 @@ export function getRegisteredCharacterPose(key, row, frame, anchorX, anchorY) {
     };
   }
   if (key === 'starwarsCitizens') {
-    // The six figures share a ground line. Vehicles use a larger scale to
-    // preserve the silhouette of the prow and the ion barrel.
-    const scale = [0.166, 0.166, 0.184, 0.184, 0.27, 0.29][row];
+    // Preserve the design-space ground line across the worker extension rows.
+    const cell = frontierCell(row, frame);
+    const size = [42.5, 42.5, 47, 47, 69, 74][row];
     return {
-      sourceX: frame * 256, sourceY: row * 256, sourceW: 256, sourceH: 256,
-      destX: anchorX - 128 * scale, destY: anchorY - 235 * scale,
-      destW: 256 * scale, destH: 256 * scale, scale,
+      sourceX: cell.column * STARWARS_CELL, sourceY: cell.row * STARWARS_CELL,
+      sourceW: STARWARS_CELL, sourceH: STARWARS_CELL,
+      destX: anchorX - size / 2, destY: anchorY - 235 * size / 256,
+      destW: size, destH: size, scale: size / STARWARS_CELL,
     };
   }
   // Both horse atlases are baked on the same saddle centre and hoof line.
