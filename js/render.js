@@ -1694,7 +1694,7 @@ export function draw(
   // effect-field decay and drift for the frame; cost is independent of unit
   // count.
   drawSmokeUnder(ctx, world, alpha);
-  drawTowerAttackRanges(ctx, world.buildings, world.time);
+  drawTowerAttackRanges(ctx, world.buildings, world.time, placementPreview);
 
   for (const train of world.trains || []) {
     if (!circleIntersectsBounds(train, visibleWorld, 255)) continue;

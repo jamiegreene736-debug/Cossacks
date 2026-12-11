@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 
+import { Commander } from '../js/ai.js';
+import { createGameSnapshot, restoreGameSnapshot } from '../js/savegame.js';
+import { visibleTowerAttackRange } from '../js/gfx/composite.js';
 import { BUILDING_TYPES } from '../js/config.js';
-import { createBuilding, queueUnit, validatePlacement } from '../js/economy.js';
+import { createBuilding, queueUnit, stepEconomy, validatePlacement } from '../js/economy.js';
 import {
-  getBuildingPresentation,
+  englishCastleMuzzle, getBuildingPresentation,
   getProductionBuildingVisibleSize,
   getBuildingProductionArtSpec,
 } from '../js/gfx/buildings.js';
@@ -99,7 +102,11 @@ test('castle cannon volleys reach beyond watch towers and deal damage on impact'
 
   step(world, 1 / 30);
 
+  assert.equal(world.projectiles.filter(p => p.attackerId === castle.id).length, 1);
+  for (let tick = 0; tick < 13; tick++) step(world, 1 / 30);
   const volley = world.projectiles.filter(projectile => projectile.kind === 'castle');
+  assert.deepEqual(volley.map(p => p.englishPort), [0, 1, 2]);
+  assert.ok(volley[0].t > volley[1].t && volley[1].t > volley[2].t);
   assert.equal(volley.length, BUILDING_TYPES.castle.volley);
   assert.equal(target.hp, startingHp, 'castle shells should not apply hitscan damage');
   assert.ok(440 > BUILDING_TYPES.tower.range);
@@ -131,4 +138,71 @@ test('castle placement leaves room for the outer trees of a gatherable grove', (
   assert.equal(validatePlacement(world, 0, 'castle', 1650, 1400).ok, false);
   tree.x += 200;
   assert.equal(validatePlacement(world, 0, 'castle', 1650, 1400).ok, true);
+});
+
+test('British castle coverage and fire agree at the boundary, respecting peace and allies', () => {
+  const world = makeWorld();
+  const castle = createBuilding(0, 'castle', 1600, 1500, false, { nation: 'england' });
+  const range = BUILDING_TYPES.castle.range;
+  world.buildings.push(castle);
+  const ally = spawnUnit(world, 0, 'musk', castle.x + 280, castle.y);
+  const enemy = spawnUnit(world, 1, 'musk', castle.x, castle.y - range);
+  castle.selected = true;
+  assert.equal(visibleTowerAttackRange(castle), 0);
+  stepEconomy(world, 1 / 30);
+  castle.complete = true;
+  assert.equal(visibleTowerAttackRange(castle), range);
+  castle.selected = false;
+  assert.equal(visibleTowerAttackRange(castle), 0);
+  world.time = OPENING_PEACE_SECONDS - 1;
+  stepEconomy(world, 1 / 30);
+  world.time = OPENING_PEACE_SECONDS;
+  enemy.y -= 1;
+  stepEconomy(world, 1 / 30);
+  assert.equal(world.projectiles.length, 0);
+  enemy.y += 1;
+  stepEconomy(world, 1 / 30);
+  assert.equal(world.projectiles.length, 1);
+  assert.equal(world.projectiles[0].target, enemy);
+  enemy.y -= 1;
+  for (let i = 0; i < 20; i++) stepEconomy(world, 1 / 30);
+  assert.equal(world.projectiles.length, 1, 'cancel the remaining shots when no enemy is in range');
+  assert.equal(castle.nextCastleShot, 0);
+  assert.equal(ally.hp, ally.maxHp);
+});
+
+test('castle volleys resume after a save and respect reload and destruction', () => {
+  const world = makeWorld();
+  const castle = createBuilding(0, 'castle', 1500, 1400, true, { nation: 'england' });
+  world.buildings.push(castle);
+  spawnUnit(world, 1, 'musk', 1900, 1400);
+  stepEconomy(world, 1 / 30);
+  const saved = createGameSnapshot(world, new Commander(world, 1), {});
+  const restored = restoreGameSnapshot(saved).world;
+  const fort = restored.buildings.find(b => b.id === castle.id);
+  const run = n => { for (let i = 0; i < n; i++) stepEconomy(restored, 1 / 30); };
+  run(250);
+  assert.deepEqual(restored.projectiles.map(p => p.englishPort), [0, 1, 2]);
+  run(7);
+  assert.equal(restored.projectiles.length, 4);
+  fort.alive = false;
+  run(15);
+  assert.equal(restored.projectiles.length, 4);
+});
+
+test('British castle projectiles start at distinct painted guns on the target flank in every view', () => {
+  for (const rotation of [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2]) {
+    const c = Math.cos(rotation), s = Math.sin(rotation);
+    for (const side of [-1, 1]) {
+      const shot = { sx: 1000, sy: 900, tx: 1000 + side * 420 * c, ty: 900 - side * 420 * s };
+      const points = [0, 1, 2].map(englishPort => {
+        const port = englishCastleMuzzle({ ...shot, englishPort }, rotation);
+        const dx = port.x - shot.sx, dy = port.y - shot.sy;
+        return { x: dx * c - dy * s, y: dx * s + dy * c };
+      });
+      assert.ok(points.every(p => p.x * side > 0 && Math.abs(p.x) < 230));
+      assert.ok(points[1].y < -220 && points[0].y > -70 && points[2].y > -70);
+      assert.ok(Math.abs(points[0].x - points[2].x) > 40);
+    }
+  }
 });
