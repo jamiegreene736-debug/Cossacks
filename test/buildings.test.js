@@ -109,7 +109,8 @@ test('Hogwarts and StarWars buildings use role-specific presentation scale', () 
     const defaultTower = getBuildingPresentation('tower');
 
     assert.ok(townCenter.visualScale < defaultTownCenter.visualScale);
-    assert.ok(townCenter.displayArtWidth < defaultTownCenter.displayArtWidth);
+    if (nation === 'hogwarts') assert.ok(townCenter.displayArtWidth < defaultTownCenter.displayArtWidth);
+    else assert.equal(townCenter.displayArtWidth, townCenter.groundRadius * 2);
     assert.ok(townCenter.displayArtWidth > house.displayArtWidth * 2);
     assert.ok(castle.displayArtWidth > townCenter.displayArtWidth);
     assert.equal(tower.visualScale, defaultTower.visualScale);
@@ -235,15 +236,16 @@ test('construction art uses the completed building geometry instead of a fixed g
   }
 });
 
-test('StarWars source trimming removes authored transparent-canvas scale drift', () => {
-  const tower = getProductionBuildingVisibleSize('tower', 'starwars', 720, 560);
-  const house = getProductionBuildingVisibleSize('house', 'starwars', 720, 560);
-  const castle = getProductionBuildingVisibleSize('castle', 'starwars', 720, 560);
-
-  assert.deepEqual(tower.sourceRect, { x: 220, y: 48, width: 280, height: 512 });
-  assert.ok(tower.sourceRect.width < house.sourceRect.width);
-  assert.ok(castle.sourceRect.width > house.sourceRect.width);
-  assert.ok(tower.height > 220);
+test('frontier meshes keep their full silhouettes and their architectural hierarchy', () => {
+  const tower = getProductionBuildingVisibleSize('tower', 'starwars', 339, 940);
+  const house = getProductionBuildingVisibleSize('house', 'starwars', 894, 940);
+  const hall = getProductionBuildingVisibleSize('town_center', 'starwars', 940, 838);
+  const castle = getProductionBuildingVisibleSize('castle', 'starwars', 1320, 1294);
+  assert.deepEqual(tower.sourceRect, { x: 0, y: 0, width: 339, height: 940 });
+  assert.ok(tower.width < house.width);
+  assert.ok(house.height < hall.height * 0.6);
+  assert.ok(tower.height > hall.height * 1.2);
+  assert.ok(castle.height > tower.height && castle.width > hall.width * 1.55);
 });
 
 test('the Hogwarts castle uses its full cutout and meets the lane at its lowest tread', () => {

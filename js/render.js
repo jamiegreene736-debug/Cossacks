@@ -39,6 +39,7 @@ import { canOccupyWall, fortificationCorners, isFortificationType, isWallSegment
 import { getWomanVillagerFrame, getWorkerFrame } from './worker-animation.js';
 import { artilleryPoseFrames, cavalryPoseFrames, MILITARY_FRAME, getMilitaryFrame } from './military-animation.js';
 import { CIRCUS_COLUMNS, getCircusFrame } from './circus-animation.js';
+import { frontierExtent } from './gfx/frontier.js';
 import { STARWARS_COLUMNS, getStarWarsFrame } from './starwars-animation.js';
 import { getCharacterMotion } from './character-animation.js';
 import { drawPrintedModel } from './gfx/printed-models.js';
@@ -1451,7 +1452,9 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const regiment = unitType === 'musk' || unitType === 'pike' || unitType === 'cav';
   const aiming = circus ? Number.isFinite(u.performanceWindup) || (frame >= 9 && frame <= 14)
     : frame !== MILITARY_FRAME.READY;
-  const visualFacing = flightDirection?.facing ?? (regiment || sp.wizardStride || starWars || circus
+  const working = starWars && u.state === 'work' && !u.moving && Number.isFinite(u.workAngle);
+  const visualFacing = working ? (Math.cos(u.workAngle + rotation) >= 0 ? 1 : -1)
+    : flightDirection?.facing ?? (regiment || sp.wizardStride || starWars || circus
     ? regimentViewFacing(u, rotation, fallbackFacing, !u.moving && aiming) : fallbackFacing);
   const dir = visualFacing > 0 ? 0 : 1;
   context.save();
@@ -1639,7 +1642,7 @@ export function draw(
   livingMills.clear();
   for (const building of world.buildings) {
     if (building.alive && building.type === 'mill') livingMills.set(building.id, building);
-    if (building.alive && circleIntersectsBounds(building, visibleWorld, (building.nation || world.sides[building.side]?.nation) === 'ottoman' ? 410 : building.type === 'castle' ? 300 : 190)) {
+    if (building.alive && circleIntersectsBounds(building, visibleWorld, (building.nation || world.sides[building.side]?.nation) === 'ottoman' ? 410 : frontierExtent(building))) {
       visibleBuildings.push(building);
     }
   }
@@ -1714,7 +1717,7 @@ export function draw(
     }
   }
   for (const destruction of world.destructions || []) {
-    if (circleIntersectsBounds(destruction, visibleWorld, (destruction.nation || world.sides[destruction.side]?.nation) === 'ottoman' ? 410 : destruction.type === 'castle' ? 300 : 190)) {
+    if (circleIntersectsBounds(destruction, visibleWorld, (destruction.nation || world.sides[destruction.side]?.nation) === 'ottoman' ? 410 : frontierExtent(destruction))) {
       queueSceneItem('collapse', destruction, depthAt(destruction.x, destruction.y));
     }
   }
