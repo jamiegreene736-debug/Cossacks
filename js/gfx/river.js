@@ -3,6 +3,8 @@
 import { BANKS, BRIDGES, EAST, HALF_SPAN, NORTH, RIVER_STEP, SOUTH, WEST } from '../river.js';
 import { WORLD } from '../config.js';
 import { getProductionArt } from './art-assets.js';
+import { bridgeProps, drawBridgeMasonry, BRIDGE_POSTS, PIER, TOWER, WALL_OFFSET } from './bridge.js';
+export { bridgeProps };
 
 const TAU = Math.PI * 2;
 const span = HALF_SPAN;
@@ -161,81 +163,28 @@ function paintDeck(g, b) {
   for (const s of [-1, 1]) {
     g.save();
     g.scale(1, s);
-    for (const [offset, w, tone] of [[-24,6,'#514638'],[-22,2,'#d2c2a2'],[-16,1,'#655847'],
-      [-1,17,'#4d4335'],[0,13,stone],[0,2,'#f4dba8'],[10,2,'#826e51']]) {
-      g.fillStyle = tone; g.fillRect(-span,h + offset,2 * span,w);
+    // The paving extends beneath the raised wall. All visible coping,
+    // tower seats and pier faces are drawn together after the water.
+    g.fillStyle = flags;
+    g.fillRect(-TOWER, h - 1, 2 * TOWER, WALL_OFFSET + 3);
+    for (const [offset, w, tone] of [[-24,6,'#514638'],[-22,2,'#d2c2a2'],[-16,1,'#655847']]) {
+      g.fillStyle = tone; g.fillRect(-span, h + offset, 2 * span, w);
     }
-    for (let x = -span; x < span; x += 14) {
-      g.fillStyle = '#45372797'; g.fillRect(x,h,1,12);
-      g.fillStyle = '#fff5cf66'; g.fillRect(x + 1,h,1,12);
-    }
-    for (const x of [-177,-66,66,177]) {
-      const r = Math.abs(x) > 100 ? 24 : 12;
-      wash(g,x+6,h+12,r*1.9,r*1.4,'#211d17dd');
-      for (const [size, tone] of [[r,'#4b4237'],[r-2,stone],[r-5,'#75664d']]) {
-        g.fillStyle = tone; g.beginPath(); g.arc(x,h+10,size,0,TAU); g.fill();
-      }
+    for (const x of BRIDGE_POSTS) {
+      const r = Math.abs(x) === PIER ? 12 : 24;
+      wash(g, x + 4, h + WALL_OFFSET, r * 1.8, r * 1.4, '#211d17da');
     }
     g.restore();
   }
   g.restore();
 }
-
-// Raised downstream face. Rotate the plan with the camera but always expose
-// the side facing the viewer. The recesses show the water moving underneath.
-let arcade;
-function arcadeStamp() {
-  if (arcade) return arcade;
-  arcade = document.createElement('canvas');
-  arcade.width = 864; arcade.height = 120;
-  const g = arcade.getContext('2d');
-  g.scale(2,2); g.translate(216,0);
-  const face = new Path2D();
-  face.rect(-span,0,span*2,49);
-  for (const x of [-121,0,121]) {
-    face.moveTo(x-50,49);
-    face.bezierCurveTo(x-48,26,x-24,20,x,13);
-    face.bezierCurveTo(x+24,20,x+48,26,x+50,49);
-    face.closePath();
-  }
-  g.save(); g.clip(face, 'evenodd');
-  g.fillStyle = material(g, 'englishFortificationMasonry', .27, '#9e896c');
-  g.fillRect(-span,0,span*2,49);
-  const shade = g.createLinearGradient(0,0,0,49);
-  shade.addColorStop(0,'#201609aa'); shade.addColorStop(.22,'#3b302636'); shade.addColorStop(1,'#121a1cdb');
-  g.fillStyle = shade; g.fillRect(-span,0,span*2,49);
-  for (const x of [-121,0,121]) {
-    g.save(); g.translate(x,0);
-    const edge = new Path2D('M-50 49 Q-48 25 0 13 Q48 25 50 49');
-    band(g,edge,16,'#5a4934'); band(g,edge,13,'#c6ae84');
-    g.setLineDash([6,1]); band(g,edge,11,'#97805c'); g.setLineDash([]);
-    band(g,edge,4,'#362d25');
-    g.restore();
-  }
-  g.restore();
-  for (const x of [-181,-60,60,181]) {
-    g.save(); g.translate(x,0);
-    g.fillStyle = '#574938'; g.fill(new Path2D('M-10 0H10L14 46L0 55L-14 46Z'));
-    g.fillStyle = material(g, 'englishFortificationMasonry', .26, '#af9979');
-    g.fill(new Path2D('M-9 0H0V54L-13 45Z'));
-    g.fillStyle = '#d6c39e'; g.fillRect(-12,0,24,3);
-    g.restore();
-  }
-  return arcade;
-}
-
-export const bridgeProps = BRIDGES.flatMap(b => [-1,1].flatMap(s =>
-  [-177,-66,66,177].map(dx => ({
-    x: b.x + dx, y: b.y + s * (b.halfWidth + 10), side: Math.sign(dx),
-    tower: Math.abs(dx) > 100, height: 46, flamePhase: dx + s, color: b.color,
-  }))));
 
 export function drawBridgeTower(g, prop, rotation, time) {
   const tower = getProductionArt('gatehouseWatchtower');
   if (!tower) return;
   g.save();
   g.translate(prop.x, prop.y); g.rotate(-rotation);
-  g.drawImage(tower, -24, -106, 48, 116);
+  g.drawImage(tower, -24, -109, 48, 116);
   const flutter = Math.sin(time * 3 + prop.x) * 2;
   g.fillStyle = '#684f2c'; g.fillRect(-.7,-119,1.4,17);
   g.fillStyle = prop.color; g.strokeStyle = '#efcb7b'; g.lineWidth = .7;
@@ -289,7 +238,7 @@ export function drawCurrent(g, bounds, time, rotation) {
   // Broken wakes catch the light just downstream of the central piers.
   for (const b of BRIDGES) {
     if (b.y + b.halfWidth < top - 125 || b.y + b.halfWidth > bottom) continue;
-    for (const dx of [-60, 60]) {
+    for (const dx of [-PIER, PIER]) {
       const x = b.x + dx, y = b.y + b.halfWidth + 16;
       for (let i = 0; i < 9; i++) {
         const t = (i / 9 + time * .52) % 1;
@@ -304,12 +253,7 @@ export function drawCurrent(g, bounds, time, rotation) {
   g.restore();
   for (const b of BRIDGES) {
     if (bounds.top > b.y + b.halfWidth + 90 || bounds.bottom < b.y - b.halfWidth - 90) continue;
-    g.save(); g.translate(b.x,b.y);
-    if (Math.abs(Math.cos(rotation)) > .9) {
-      g.rotate(-rotation);
-      g.drawImage(arcadeStamp(), -216,b.halfWidth + 11,432,60);
-    }
-    g.restore();
+    drawBridgeMasonry(g, b, rotation);
   }
 }
 
