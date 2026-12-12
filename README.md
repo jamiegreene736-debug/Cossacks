@@ -71,7 +71,9 @@ and start. The gate begins selected. The local inspection uses a separate sessio
 - Expand population capacity to 1,200 and retain the optimized formation,
   morale, volley, cavalry-charge, artillery, and spatial-grid combat systems.
 - Marching trained soldiers automatically engage nearby enemies, reposition for
-  their weapon, and resume their original route after the skirmish. Villager
+  their weapon, and resume their original route after the skirmish. Player
+  troops hold their ground under morale pressure, including in multiplayer.
+  Computer-controlled armies can still rout. Villager
   weapons remain explicit-order only. Women villagers wheel out a compact
   cannon whose direct hit instantly defeats a soldier; civilians and buildings
   receive its ordinary damage instead.

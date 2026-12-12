@@ -284,7 +284,6 @@ export function applyAttackOrder(units, target) {
     ?.gaitDistance || 0;
   for (let index = 0; index < orderedUnits.length; index++) {
     const u = orderedUnits[index];
-    if (u.state === 'flee') continue;
     if (u.wallMount || u.wallOrder || u.wallTravel) u.wallCommand = 'attack';
     clearUnitPath(u);
     if (ANIMATED_MILITARY_TYPES.has(u.type) && !u.moving) {

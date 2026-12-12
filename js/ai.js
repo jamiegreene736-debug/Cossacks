@@ -384,7 +384,7 @@ export class Commander {
     if (!tc) return;
     const enemyUnits = hostileUnits(world, this.side);
     const defenders = unitsOf(world, this.side)
-      .filter(u => isMilitaryUnit(u) && !u.wallMount && !u.wallOrder && !u.wallTravel);
+      .filter(u => isMilitaryUnit(u) && u.state !== 'flee' && !u.wallMount && !u.wallOrder && !u.wallTravel);
     const nearbyEnemy = enemyUnits.find(unit => (
       Math.hypot(unit.x - tc.x, unit.y - tc.y) < this.profile.defenseRadius
     ));
@@ -446,6 +446,6 @@ export function updateDeferredAiOrders(world) {
     if (!unit.alive || !unit.deferredAttack || world.time < unit.deferredAttack.at) continue;
     const target = unit.deferredAttack.target;
     unit.deferredAttack = null;
-    if (target.alive) applyAttackOrder([unit], target);
+    if (target.alive && unit.state !== 'flee') applyAttackOrder([unit], target);
   }
 }

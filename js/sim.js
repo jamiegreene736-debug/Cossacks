@@ -330,8 +330,16 @@ function flash(world, x, y, big, elevation = 0, wandHeading) {
 
 // ---------- Damage, morale, death ----------
 
+// Both nearby losses and direct damage can trigger a rout. Players decide
+// when their troops withdraw. Workers retain civilian behavior off duty.
+function standsGround(world, u) {
+  const controller = world.sides[u.side].controller;
+  return u.type === 'gun' || ((controller === 'human' || controller === 'remote-human')
+    && (u.type !== 'villager' || !!u.orderTarget));
+}
+
 function flee(world, u) {
-  if (u.type === 'gun') return; // crews stand by their guns
+  if (standsGround(world, u)) return;
   dismountWallUnits(world, [u]);
   u.state = 'flee';
   u.orderX = NaN;
@@ -805,6 +813,11 @@ function updateUnit(world, u, dt, routes) {
   const animateAttack = hasAttackPoses(u);
   if (animateAttack) u.performanceWindup = null;
 
+  // Older saves may have been made mid-retreat.
+  if (u.state === 'flee' && standsGround(world, u)) {
+    u.state = Number.isFinite(u.orderX) || u.orderTarget ? 'move' : 'idle';
+    u.acquireT = 0;
+  }
   if (u.state === 'flee') {
     if (u.wallTravel || u.wallMount) {
       const wallState = updateWallAssignment(world, u, dt);
@@ -857,7 +870,11 @@ function updateUnit(world, u, dt, routes) {
     u.orderTarget = null;
     u.deferredAttack = null;
   }
-  if (u.target && !u.target.alive) u.target = null;
+  if (u.target && !u.target.alive) {
+    u.target = null;
+    // Check for another threat before resuming a march back to a rally point.
+    if (Number.isFinite(u.orderX)) u.acquireT = 0;
+  }
   if (u.orderTarget && !u.orderTarget.alive) {
     u.orderTarget = null;
     clearUnitPath(u);

@@ -733,10 +733,11 @@ function attackUnits(world, units, target) {
       'danger',
     );
   } else {
-    const ready = units.filter(unit => unit.orderTarget === target).length;
-    callbacks.onToast?.(ready
-      ? 'Attack order · ' + ready + (ready === 1 ? ' soldier' : ' soldiers') + ' → ' + (def?.short || def?.label || 'enemy')
-      : 'These troops are retreating. Wait for them to regroup.', ready ? 'good' : 'danger');
+    const count = units.length;
+    callbacks.onToast?.(
+      'Attack order · ' + count + (count === 1 ? ' soldier' : ' soldiers') + ' → ' + (def?.short || def?.label || 'enemy'),
+      'good',
+    );
   }
   callbacks.onOrder?.('attack', units);
   callbacks.onPlayerCommand?.({
