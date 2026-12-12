@@ -1,3 +1,4 @@
+import { zoomStamp } from '../render-performance.js';
 // Directional passenger stock. The atlas cells share one ground anchor so a
 // coach turns around its bogies without folding its roof into the track plane.
 import { getProductionArt } from './art-assets.js';
@@ -86,7 +87,9 @@ export function drawTrainCarriage(ctx, role, viewAngle, phase = 0, styleIndex = 
   const frame = (Math.round(angle * HEADINGS / (Math.PI * 2)) % HEADINGS + HEADINGS) % HEADINGS;
   ctx.save();
   if (art) {
-    ctx.drawImage(art, frame % 8 * CELL, Math.floor(frame / 8) * CELL, CELL, CELL,
+    const sheet = zoomStamp(ctx, art, WORLD_SIZE * 8);
+    const cell = sheet === art ? CELL : CELL * sheet.width / art.width;
+    ctx.drawImage(sheet, frame % 8 * cell, Math.floor(frame / 8) * cell, cell, cell,
       -ANCHOR_X, -ANCHOR_Y, WORLD_SIZE, WORLD_SIZE);
     const frameAngle = frame * Math.PI * 2 / HEADINGS;
     if (!tender) drawLitWindows(ctx, frameAngle, styleIndex, worldTime);

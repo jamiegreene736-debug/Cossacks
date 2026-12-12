@@ -1,3 +1,4 @@
+import { zoomStamp } from '../render-performance.js';
 // The painted building is a billboard, but its shadow belongs to the land.
 // Sample the roof and sill at each column of the registered cutout. This
 // keeps turrets, stacks and steep roof breaks visible in the projected edge.
@@ -138,5 +139,5 @@ export function drawHogwartsShadow(ctx, profile, rotation, facing, height = 1) {
     profile.stamps.set(key, bakeProjection(profile, hogwartsLocalSun(rotation, facing), stage / 6));
   }
   const stamp = profile.stamps.get(key);
-  if (stamp) ctx.drawImage(stamp.c, stamp.x, stamp.y, stamp.width, stamp.height);
+  if (stamp) ctx.drawImage(zoomStamp(ctx, stamp.c, stamp.width), stamp.x, stamp.y, stamp.width, stamp.height);
 }

@@ -16,7 +16,7 @@ shipyard launches amphibious Phantom Ships and armored siege crabs. Undead
 cavalry ride from the stables. Skull Keep can call one Kraken after the
 ten-minute truce. Captains give nearby crew a non-stacking 15% damage bonus.
 Pirate kills have a 15% chance to raise a fallen enemy soldier as a skeleton
-when population space permits. Click a pirate or building to inspect it.
+when population space permits. Click a pirate or building with no troops selected to inspect it.
 
 The game has no runtime dependencies or build step. Military troops, effects,
 sound, and the Ottoman settlement are generated procedurally with plain HTML,
@@ -120,6 +120,7 @@ does not alter unit combat stats or give the CPU free resources.
 
 - **Left-click / drag** — select a building, villager, or regiment
 - **Select infantry, cavalry, artillery, or villagers, then left-click open ground** — move the formation to a flagged waypoint
+- **Option-click or Alt-click** — inspect a soldier or building without giving an attack order
 - **Select units, then left-click an enemy** — focus the selection on that attack target
 - **Select villagers, then hover and left-click a deposit or economic building** — gather resources or work there
 - **Select villagers, then hover and left-click a damaged friendly building** — use the hammer cursor to assign repairs, suppress any fire, and rebuild it to full integrity

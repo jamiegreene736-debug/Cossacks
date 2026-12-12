@@ -1,10 +1,16 @@
-// Small, pure helpers for keeping the canvas renderer inside a predictable
+// Small helpers for keeping the canvas renderer inside a predictable
 // pixel budget and excluding world objects that cannot affect this frame.
 
 import { rotatedViewHalfExtents } from './camera.js';
 import { UNIT_TYPES } from './config.js';
 
 export const MAX_RENDER_DPR = 1.5;
+
+// Retina scaling costs up to 2.25 times as many pixels. Separate entry
+// and exit thresholds avoid resizing on every small change in army size.
+export function useWideBattleScale(zoom, livingUnits, active = false) {
+  return active ? zoom < .85 && livingUnits >= 600 : zoom < .70 && livingUnits >= 800;
+}
 
 export function chooseRenderDpr(devicePixelRatio) {
   const value = Number(devicePixelRatio);
@@ -46,4 +52,32 @@ export function shouldRenderUnitHealthBar(unit) {
     || unit.fireT > 0
     || unit.healthBarT > 0,
   );
+}
+
+// Settlements have large, immutable high-resolution stamps. When the camera
+// pulls back, resize each once per resolution tier instead of asking the GPU
+// to filter the full-size source on every frame. Weak keys follow the lifetime
+// of the original stamp, including depleted resources and damage variants.
+const reducedStamps = new WeakMap();
+export function zoomStamp(ctx, source, worldWidth, pixelsPerUnit) {
+  if (source.width < 180) return source;
+  if (pixelsPerUnit === undefined) {
+    if (!ctx.getTransform) return source;
+    const matrix = ctx.getTransform();
+    pixelsPerUnit = Math.hypot(matrix.a, matrix.b);
+  }
+  const pixels = Math.ceil(worldWidth * pixelsPerUnit);
+  if (!pixels || pixels * 2 > source.width) return source;
+  const divisor = Math.min(8, 2 ** Math.floor(Math.log2(source.width / pixels)));
+  let levels = reducedStamps.get(source);
+  if (!levels) reducedStamps.set(source, levels = new Map());
+  if (levels.has(divisor)) return levels.get(divisor);
+  const small = document.createElement('canvas');
+  small.width = Math.ceil(source.width / divisor);
+  small.height = Math.max(1, Math.ceil(source.height / divisor));
+  const g = small.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(source, 0, 0, small.width, small.height);
+  levels.set(divisor, small);
+  return small;
 }

@@ -1,3 +1,4 @@
+import { zoomStamp } from '../render-performance.js';
 import { PIRATE_PORT, drawDockWisps, drawPirateLife } from './pirate-village.js';
 
 import { FRONTIER, frontierFireSites, drawWelders, drawFrontierLife, drawImpactDust } from './frontier.js';
@@ -9057,8 +9058,9 @@ function drawOccludingStamp(stamp, outlines, marked) {
   if (!stamp) return;
   const { c, x, y, w, h } = stamp;
   if (marked) drawWallBlockerRim(stamp);
-  ctx.drawImage(c, x, y, w, h);
-  outlines?.cover(ctx, x, y, w, h, mask => mask.drawImage(c, x, y, w, h));
+  const image = zoomStamp(ctx, c, w);
+  ctx.drawImage(image, x, y, w, h);
+  outlines?.cover(ctx, x, y, w, h, mask => mask.drawImage(image, x, y, w, h));
 }
 
 function drawCompleteBuilding(building, nation, worldTime, world = null, fieldMill = null, outlines = null, marked = false) {
@@ -9243,7 +9245,7 @@ function drawResourceNode(resource, markedTrees, marked = false) {
   ctx.translate(resource.x, resource.y);
   ctx.rotate(-(camera.rotation || 0));
   if (marked) drawWallBlockerRim(s);
-  ctx.drawImage(s.c, s.x, s.y, s.w, s.h);
+  ctx.drawImage(zoomStamp(ctx, s.c, s.w), s.x, s.y, s.w, s.h);
   if (markedTrees?.size) {
     const profile = getResourceVisualProfile(resource);
     const art = redTreeArt(getProductionArt('countryTrees'));
