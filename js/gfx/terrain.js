@@ -1,3 +1,4 @@
+import { zoomStamp } from '../render-performance.js';
 // Terrain: modelled diorama board — material field, parcels, hedgerows,
 // road and stream baked into tiles, with depth-sorted woodland canopies.
 import { TEAM_START_SLOTS, WORLD } from '../config.js';
@@ -2826,12 +2827,15 @@ function visitVisibleTerrainTrees(bounds, callback) {
   visibleTreeIndex?.(bounds, tree => { if (!clearedTrees.has(tree) && !wallClearedTrees.has(tree)) callback(tree); });
 }
 
-function drawTerrainTree(g, tree, rotation, marked = false) {
+function drawTerrainTree(g, tree, rotation, marked = false, pixelsPerUnit) {
   g.save();
   g.translate(tree.x, tree.y);
   if (rotation) g.rotate(-rotation);
   if (tree.flip) g.scale(-1, 1);
-  g.drawImage(marked ? redTreeArt(tree.image) : tree.image, tree.sourceX, 0, tree.sourceSize, tree.sourceSize,
+  const source = marked ? redTreeArt(tree.image) : tree.image;
+  const image = pixelsPerUnit ? zoomStamp(g, source, tree.width * source.width / tree.sourceSize, pixelsPerUnit) : source;
+  const scale = image === source ? 1 : image.width / source.width;
+  g.drawImage(image, tree.sourceX * scale, 0, tree.sourceSize * scale, tree.sourceSize * scale,
     -tree.width * (tree.rootX ?? 0.5), tree.foot - tree.width, tree.width, tree.width);
   g.restore();
 }

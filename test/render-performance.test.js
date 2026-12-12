@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  MAX_RENDER_DPR, chooseRenderDpr, circleIntersectsBounds, getVisibleWorldBounds,
+  MAX_RENDER_DPR, chooseRenderDpr, useWideBattleScale, zoomStamp, circleIntersectsBounds, getVisibleWorldBounds,
   shouldRenderUnitHealthBar,
 } from '../js/render-performance.js';
 
@@ -42,4 +42,31 @@ test('unit health bars stay quiet until soldiers need combat status', () => {
     alive: true, type: 'witch_worker', unitType: 'witch_worker', hp: 38, maxHp: 38,
   }), false);
   assert.equal(shouldRenderUnitHealthBar({ ...soldier, alive: false }), false);
+});
+
+test('wide battle scaling restores detail on zoom-in and avoids toggling around the thresholds', () => {
+  assert.equal(useWideBattleScale(.39,1624),true);
+  assert.equal(useWideBattleScale(.39,100),false);
+  assert.equal(useWideBattleScale(.75,750,true),true);
+  assert.equal(useWideBattleScale(.75,750,false),false);
+  assert.equal(useWideBattleScale(1.2,1624,true),false);
+});
+
+test('wide views reuse reduced artwork and zoom-in uses the untouched full resolution', () => {
+  const previous = globalThis.document;
+  let draws = 0;
+  globalThis.document = { createElement: () => ({
+    getContext: () => ({ drawImage() { draws++; } }),
+  }) };
+  try {
+    const original = {width:1024, height:512};
+    const wide = zoomStamp(null, original, 512, .4);
+    assert.equal(wide.width,256);
+    assert.equal(wide.height,128);
+    assert.equal(zoomStamp(null, original, 512, .45),wide);
+    assert.equal(zoomStamp(null, original, 512, 1.8),original);
+    assert.equal(draws,1);
+  } finally {
+    globalThis.document = previous;
+  }
 });

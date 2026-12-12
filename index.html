@@ -89,7 +89,7 @@
     <canvas id="minimap" class="hidden" width="244" height="150"></canvas>
 
     <div id="hint-bar" class="hud hidden">
-      Ten-minute opening peace: build, gather, train and move, but neither realm can attack · Click allies or enemies to inspect · Double-click a soldier to count its group or select your own troops of that type · Click ground to move · Right-click or Control-click enemies to attack · Town Center: click a resource or worksite to rally villagers · Villagers auto-continue nearby work · Two-finger or Control-click for alternate orders · Select a gate to toggle · Three-finger / horizontal trackpad swipe or Q/E turns through South, East, North and West · WASD pan · Wheel or -/+ zooms to full-map command view
+      <span id="combat-hint">Opening peace · Build, train and move until the timer ends</span> · Click ground to move · Option/Alt-click to inspect · Double-click your soldier to select its type · Town Center: click a resource or worksite to rally villagers · Villagers auto-continue nearby work · Two-finger or Control-click for alternate orders · Select a gate to toggle · Three-finger / horizontal trackpad swipe or Q/E turns through South, East, North and West · WASD pan · Wheel or -/+ zooms to full-map command view
     </div>
     <div id="placement-tip" class="hud hidden" role="status" aria-live="polite">
       <span id="placement-message">Move to place · Click terrain to build</span>
@@ -243,32 +243,34 @@
   <script type="importmap">
     {
       "imports": {
+        "./js/render-performance.js": "./js/render-performance.js?battle-orders=1",
+        "./js/gfx/train-carriages.js": "./js/gfx/train-carriages.js?battle-orders=1",
         "./js/gfx/pirate-village.js": "./js/gfx/pirate-village.js?pirates=1",
         "./js/gfx/pirate-crew.js": "./js/gfx/pirate-crew.js?pirates=1",
         "./js/formations.js": "./js/formations.js?pirates=1",
         "./js/starwars-animation.js": "./js/starwars-animation.js?frontier-roster=3",
-        "./js/gfx/hogwarts-shadows.js": "./js/gfx/hogwarts-shadows.js?frontier=2",
+        "./js/gfx/hogwarts-shadows.js": "./js/gfx/hogwarts-shadows.js?battle-orders=1",
         "./js/gfx/frontier.js": "./js/gfx/frontier.js?frontier=2",
         "./js/camera.js": "./js/camera.js?campaign-audio=1",
-        "./js/render.js": "./js/render.js?pirates=1",
-        "./js/sim.js": "./js/sim.js?pirates=1",
+        "./js/render.js": "./js/render.js?battle-orders=1",
+        "./js/sim.js": "./js/sim.js?battle-orders=1",
         "./js/audio.js": "./js/audio.js?pirates=1",
         "./js/gfx/effects.js": "./js/gfx/effects.js?pirates=1",
-        "./js/gfx/buildings.js": "./js/gfx/buildings.js?pirates=1",
+        "./js/gfx/buildings.js": "./js/gfx/buildings.js?battle-orders=1",
         "./js/gfx/british-village.js": "./js/gfx/british-village.js?british-village=1",
         "./js/gfx/hogwarts-village.js": "./js/gfx/hogwarts-village.js?frontier=2",
         "./js/gfx/hogwarts-damage.js": "./js/gfx/hogwarts-damage.js?frontier=2",
         "./js/gfx/composite.js": "./js/gfx/composite.js?pirates=1",
         "./js/gfx/settlement-paths.js": "./js/gfx/settlement-paths.js?estate=1",
         "./js/gfx/settlement-lantern.js": "./js/gfx/settlement-lantern.js?estate=1",
-        "./js/gfx/terrain.js": "./js/gfx/terrain.js?river-stone=1",
+        "./js/gfx/terrain.js": "./js/gfx/terrain.js?battle-orders=1",
         "./js/economy.js": "./js/economy.js?pirates=1",
         "./js/config.js": "./js/config.js?pirates=1",
         "./js/production-rally.js": "./js/production-rally.js?wall-armies=1",
         "./js/wall-enclosure.js": "./js/wall-enclosure.js?wall-armies=1",
         "./js/fortifications.js": "./js/fortifications.js?wall-armies=1",
-        "./js/input.js": "./js/input.js?wall-armies=1",
-        "./js/ui.js": "./js/ui.js?pirates=1",
+        "./js/input.js": "./js/input.js?battle-orders=1",
+        "./js/ui.js": "./js/ui.js?battle-orders=1",
         "./js/witch-flight.js": "./js/witch-flight.js?wall-rally=1",
         "./js/savegame.js": "./js/savegame.js?river-stone=1",
         "./js/gfx/character-registration.js": "./js/gfx/character-registration.js?frontier-roster=3",
@@ -276,12 +278,12 @@
         "./js/gfx/river.js": "./js/gfx/river.js?river-stone=1",
         "./js/gfx/bridge.js": "./js/gfx/bridge.js?river-stone=1",
         "./js/river.js": "./js/river.js?river-stone=1",
-        "./js/navigation.js": "./js/navigation.js?pirates=1",
+        "./js/navigation.js": "./js/navigation.js?battle-orders=1",
         "./js/railways.js": "./js/railways.js?river-stone=1",
         "./js/ai.js": "./js/ai.js?pirates=1"
       }
     }
   </script>
-  <script type="module" src="js/main.js?pirates=1"></script>
+  <script type="module" src="js/main.js?battle-orders=1"></script>
 </body>
 </html>

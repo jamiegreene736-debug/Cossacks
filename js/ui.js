@@ -442,6 +442,10 @@ export function updateHud(world, selection, inspection = null) {
   const truce = $('hud-truce');
   const peaceActive = isPeaceTime(world);
   truce.classList.toggle('hidden', !peaceActive);
+  const combatHint = $('combat-hint');
+  if (combatHint) setText(combatHint, peaceActive
+    ? 'Opening peace · Build, train and move until the timer ends'
+    : 'Combat active · Select troops and click or right-click an enemy to attack');
   if (peaceActive) setText(truce.querySelector('b'), formatPeaceTime(world));
 
   while (world.events.length) {
@@ -748,8 +752,8 @@ function renderSelection(world, selection) {
     const carrying = villagers.filter(worker => (Number(worker.job?.carriedAmount) || 0) > 0).length;
     setText(info, `${working} working · ${villagers.length - working} ready for orders${carrying ? ` · ${carrying} carrying` : ''}${women ? ` · ${women} cannon-trained` : ''}`);
     const attackInstruction = women
-      ? 'right-click an enemy to wheel out their cannon'
-      : 'right-click an enemy to draw muskets';
+      ? 'click an enemy to wheel out their cannon'
+      : 'click an enemy to draw muskets';
     setText(detail, gatherers
       ? `${gatherers} working · ${formatHourly(projected)} assigned · ${attackInstruction}`
       : `Click ground to move or a worksite to gather or build · ${attackInstruction}`);
@@ -782,7 +786,7 @@ function renderSelection(world, selection) {
   info.textContent = Object.entries(byType).map(([type, count]) => `${count} ${UNIT_TYPES[type].label}`).join(' · ');
   detail.textContent = wallDefenders
     ? `${wallDefenders} defending the wall · click ground to descend or right-click an enemy to focus fire.`
-    : 'Click to march or inspect. Right-click an enemy to attack.';
+    : 'Click ground to march · Click an enemy to attack · Option/Alt-click to inspect';
   const waiting = units.filter(unit => unit.wallOrder?.ticket).length;
   if (waiting) detail.textContent = `${waiting} waiting at the stairs · ${wallDefenders} on the wall walk`;
   context.textContent = 'Formation and movement';
@@ -981,7 +985,7 @@ export function setResourceHover(world, hover) {
     const output = document.createElement('span');
     output.textContent = `${hover.workers.length} villager${hover.workers.length === 1 ? '' : 's'} · ${villager.dmg} damage · ${villager.range} range · ${Math.round(villager.acc * 100)}% accuracy`;
     const instruction = document.createElement('small');
-    instruction.textContent = 'Click to inspect. Right-click or Control-click to attack.';
+    instruction.textContent = 'Click to attack. Option/Alt-click to inspect.';
     tooltip.replaceChildren(title, output, instruction);
     tooltip.style.left = `${Math.max(12, Math.min(window.innerWidth - 294, hover.screenX + 18))}px`;
     tooltip.style.top = `${Math.max(90, Math.min(window.innerHeight - 235, hover.screenY + 18))}px`;

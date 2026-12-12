@@ -519,7 +519,41 @@ export function travelMap(world, unit) {
   return sailingMaps.get(world);
 }
 
-export function assignUnitPath(world, unit, goalX, goalY) {
+// A regiment crossing the map usually needs the same bridge or gate.
+// Reuse only the interior legs. Verify both joins against the live terrain,
+// keeping each soldier's own endpoint and independent waypoint cursor.
+// The narrow cache lives for one simulation tick, so no route can survive
+// a changed gate or a new foundation. Ships have a distinct travel map.
+function sharedMarch(map, unit, x, y, clearance, routes) {
+  const long = Math.abs(unit.x-x) + Math.abs(unit.y-y) > 800;
+  if (long) {
+    for (const route of routes.paths) {
+      if (route.map !== map || route.clearance !== clearance
+        || Math.abs(route.x-x) + Math.abs(route.y-y) > 420
+        || Math.abs(route.sx-unit.x) + Math.abs(route.sy-unit.y) > 600) continue;
+      const path = route.path, first = path[0], last = path[path.length-2];
+      if (segmentBlocksGround(map, unit.x, unit.y, first.x, first.y, clearance)
+        || segmentBlocksGround(map, last.x, last.y, x, y, clearance)) continue;
+      const copy = path.slice();
+      copy[copy.length-1] = { x, y };
+      return copy;
+    }
+  }
+  // A deferred order remains active. Use separate limits for local and
+  // cross-map searches so expensive detours cannot starve nearby troops.
+  const pool = map.sides[unit.side]?.controller === 'ai' ? routes.ai : routes.player;
+  const kind = long ? 'long' : 'local';
+  if (!pool[kind]) return null;
+  pool[kind]--;
+  const path = findUnitPath(map, unit.x, unit.y, x, y, clearance);
+  if (long && path.length > 1 && path.at(-1).x === x && path.at(-1).y === y
+    && !path.at(-1).lane && !pointBlocksGround(map, unit.x, unit.y, clearance)) {
+    routes.paths.push({ map, clearance, path, x, y, sx: unit.x, sy: unit.y });
+  }
+  return path;
+}
+
+export function assignUnitPath(world, unit, goalX, goalY, routes = null) {
   if (!unit?.alive || unit.wallMount || unit.wallTravel || unit.wallAscent) return false;
   // A sealed or crowded frontage should not trigger a full-map A* search on
   // every animation frame. A new destination or changed structure retries immediately.
@@ -527,7 +561,12 @@ export function assignUnitPath(world, unit, goalX, goalY) {
     && Math.hypot(goalX - unit.navigationFailedX, goalY - unit.navigationFailedY) < 3
     && Math.hypot(unit.x - unit.navigationFailedFromX, unit.y - unit.navigationFailedFromY) < 3
     && world.time < unit.navigationRetryAt) return false;
-  const path = findUnitPath(travelMap(world, unit), unit.x, unit.y, goalX, goalY, unit.radius + 2);
+  const map = travelMap(world, unit);
+  const path = routes && !unit.job && !unit.wallOrder && !unit.trainRide
+    ? sharedMarch(map, unit, goalX, goalY, unit.radius + 2, routes)
+    : findUnitPath(map, unit.x, unit.y, goalX, goalY, unit.radius + 2);
+  if (path === null) return null;
+  unit.navigationChase = null;
   unit.navigationPath = path;
   unit.navigationIndex = 0;
   unit.navigationGoalX = goalX;
@@ -543,6 +582,7 @@ export function assignUnitPath(world, unit, goalX, goalY) {
 }
 
 export function clearUnitPath(unit) {
+  unit.navigationChase = null;
   unit.navigationPath = null;
   unit.navigationIndex = 0;
   unit.navigationGoalX = NaN;

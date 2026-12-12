@@ -969,10 +969,11 @@ function updateUnit(world, u, dt, routes) {
     destY = u.y + (u.y - t.y) / safeDistance * 40;
   } else if (t && !isRanged && shouldEngageTarget) {
     if (targetBlocksGround) {
-      const approach = nearestPointOutsideStructure(t, u.x, u.y, u.radius + 7);
+      const approach = nearestPointOutsideStructure(t, u.x, u.y, u.radius + 3);
       destX = approach?.x ?? t.x;
       destY = approach?.y ?? t.y;
-      stopAt = 4;
+      // Stop inside melee reach even on a diagonal approach to a corner.
+      stopAt = 1.5;
     } else {
       destX = t.x; destY = t.y; stopAt = meleeReach - 1;
     }
@@ -986,27 +987,22 @@ function updateUnit(world, u, dt, routes) {
       destX = t.x; destY = t.y; stopAt = Math.max(u.range * 0.85, u.minRange + 20);
     }
   } else if (!Number.isNaN(u.orderX)) {
+    if (u.navigationChase != null) clearUnitPath(u);
     const routeAlreadyFailed = world.time < u.navigationRetryAt
       && u.navigationFailedVersion === (world.navigationVersion || 0)
       && Math.abs(u.navigationFailedX - u.orderX) < 0.01
       && Math.abs(u.navigationFailedY - u.orderY) < 0.01;
     if (!u.navigationPath?.length && !routeAlreadyFailed
       && segmentBlocksGround(ground, u.x, u.y, u.orderX, u.orderY, u.radius + 2)) {
-      // Spread large AI deployments over several ticks. Leave the order
-      // intact for the next tick, without walking into an unplanned obstacle.
-      if (world.sides[u.side]?.controller === 'ai' && !u.job && !u.wallOrder
-        && !u.trainRide && !u.orderTarget && !u.target) {
-        if (!routes.remaining) return;
-        routes.remaining--;
-      }
-      assignUnitPath(world, u, u.orderX, u.orderY);
+      if (assignUnitPath(world, u, u.orderX, u.orderY, routes) === null) return;
     }
     if (u.navigationPath?.length) {
       let waypoint = u.navigationPath[u.navigationIndex];
       if (u.navigationVersion !== world.navigationVersion) {
-        u.navigationVersion = world.navigationVersion;
         if (segmentBlocksGround(ground, u.x, u.y, waypoint.x, waypoint.y, u.radius + 2)) {
-          if (!assignUnitPath(world, u, u.navigationGoalX, u.navigationGoalY)) {
+          const routed = assignUnitPath(world, u, u.navigationGoalX, u.navigationGoalY, routes);
+          if (routed === null) return;
+          if (!routed) {
             u.orderX = NaN;
             u.orderY = NaN;
             clearUnitPath(u);
@@ -1014,7 +1010,7 @@ function updateUnit(world, u, dt, routes) {
             return;
           }
           waypoint = u.navigationPath[0];
-        }
+        } else u.navigationVersion = world.navigationVersion;
       }
       // Another soldier can occupy the exact grid corner. Advance as soon
       // as the next leg is clear instead of pushing forever against that unit.
@@ -1031,25 +1027,40 @@ function updateUnit(world, u, dt, routes) {
     }
   }
 
-  // A chase has a moving destination and no formation orderX. Follow its
-  // waypoints between ticks just as a ground order does, including corners.
-  if (shouldEngageTarget && Number.isFinite(destX)
-    && segmentBlocksGround(ground, u.x, u.y, destX, destY, u.radius + 2)) {
-    const goalMoved = !Number.isFinite(u.navigationGoalX)
-      || Math.hypot(u.navigationGoalX - destX, u.navigationGoalY - destY) > 18;
-    if (goalMoved || u.navigationVersion !== world.navigationVersion || !u.navigationPath) {
-      assignUnitPath(world, u, destX, destY);
+  // Keep following a valid route instead of recalculating the approach
+  // point on the target's footprint every time the column turns a corner.
+  if (shouldEngageTarget && Number.isFinite(destX)) {
+    const clearance = u.radius + 2;
+    const following = u.navigationChase === t.id && u.navigationPath?.length
+      && (targetBlocksGround || Math.hypot(u.navigationGoalX-destX, u.navigationGoalY-destY) <= 32);
+    let waypoint = following && u.navigationPath[u.navigationIndex];
+    if (waypoint && (u.navigationVersion !== world.navigationVersion
+      || Math.hypot(u.x-waypoint.x, u.y-waypoint.y) < NAV_CELL)) {
+      // Collision separation can push a follower just off a narrow corner.
+      if (segmentBlocksGround(ground, u.x, u.y, waypoint.x, waypoint.y, clearance)) waypoint = null;
+      else u.navigationVersion = world.navigationVersion;
     }
-    let waypoint = u.navigationPath?.[u.navigationIndex];
-    while (waypoint && u.navigationIndex + 1 < u.navigationPath.length
-      && Math.hypot(waypoint.x - u.x, waypoint.y - u.y) < 4) {
-      waypoint = u.navigationPath[++u.navigationIndex];
+    if (!waypoint && segmentBlocksGround(ground, u.x, u.y, destX, destY, clearance)) {
+      const planned = assignUnitPath(world, u, destX, destY, routes);
+      if (!planned) return;
+      u.navigationChase = t.id;
+      waypoint = u.navigationPath[0];
     }
     if (waypoint) {
+      const next = u.navigationPath[u.navigationIndex + 1];
+      const near = Math.hypot(u.x-waypoint.x, u.y-waypoint.y);
+      if (next && near < NAV_CELL && !segmentBlocksGround(ground, u.x, u.y, next.x, next.y, clearance)) {
+        waypoint = next;
+        u.navigationIndex++;
+      } else if (near < 2) {
+        // Do not stall on the last reachable point of a displaced target.
+        clearUnitPath(u);
+        return;
+      }
       destX = waypoint.x;
       destY = waypoint.y;
-      stopAt = 3;
-    }
+      stopAt = 1.5;
+    } else if (u.navigationChase != null) clearUnitPath(u);
   }
   if (!Number.isNaN(destX)) {
     const mx = destX - u.x, my = destY - u.y;
@@ -1075,9 +1086,10 @@ function updateUnit(world, u, dt, routes) {
           pointBlocksGround(ground, nextX, nextY, clearance)
           || segmentBlocksGround(ground, oldX, oldY, nextX, nextY, clearance)
         )) {
-          const routeX = Number.isFinite(u.orderX) ? u.orderX : destX;
-          const routeY = Number.isFinite(u.orderY) ? u.orderY : destY;
-          const routed = assignUnitPath(world, u, routeX, routeY);
+          const routeX = shouldEngageTarget ? (u.navigationChase === t.id ? u.navigationGoalX : destX) : u.orderX;
+          const routeY = shouldEngageTarget ? (u.navigationChase === t.id ? u.navigationGoalY : destY) : u.orderY;
+          const routed = assignUnitPath(world, u, routeX, routeY, routes);
+          if (routed && shouldEngageTarget) u.navigationChase = t.id;
           const waypoint = routed && u.navigationPath?.[u.navigationIndex || 0];
           if (waypoint) {
             const wx = waypoint.x - oldX;
@@ -1255,7 +1267,7 @@ export function step(world, dt) {
     }
   }
 
-  const routes = { remaining: 32 };
+  const routes = { paths: [], ai: { long: 2, local: 24 }, player: { long: 2, local: 24 } };
   for (let i = 0; i < active.length; i++) {
     const u = active[i];
     if (u.alive) {

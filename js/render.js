@@ -64,7 +64,7 @@ import {
 } from './witch-flight.js';
 import { getTrainCarriagePoses, STATION_CONSTRUCTOR_TYPE, STATION_TYPE, TRACK_TYPE } from './railways.js';
 import {
-  chooseRenderDpr, circleIntersectsBounds, getVisibleWorldBounds,
+  chooseRenderDpr, useWideBattleScale, circleIntersectsBounds, getVisibleWorldBounds,
 } from './render-performance.js';
 import {
   clampCameraZoom, normalizeViewRotation, openingZoom, rotatedViewHalfExtents, screenPointToWorld,
@@ -114,6 +114,7 @@ export const camera = { x: 660, y: WORLD.h / 2, zoom: 0.9, rotation: 0 };
 
 let canvas, ctx, mmCanvas, mmCtx;
 let cw = 0, ch = 0, dpr = 1;
+let wideBattle = false;
 
 let nextDecalFadeRepaintAt = 0;
 let decalRevision = 0;
@@ -286,7 +287,7 @@ export function initRender(gameCanvas, minimapCanvas) {
 }
 
 function resize() {
-  dpr = chooseRenderDpr(window.devicePixelRatio);
+  dpr = wideBattle ? 1 : chooseRenderDpr(window.devicePixelRatio);
   cw = window.innerWidth;
   ch = window.innerHeight;
   canvas.width = Math.round(cw * dpr);
@@ -1640,6 +1641,12 @@ export function draw(
   hoverKind = null, inspection = null,
 ) {
   const z = camera.zoom;
+  const living = world.sides.reduce((sum, side) => sum + side.alive, 0);
+  const wide = window.devicePixelRatio > 1 && useWideBattleScale(z, living, wideBattle);
+  if (wide !== wideBattle) {
+    wideBattle = wide;
+    resize();
+  }
   const rotation = normalizeViewRotation(camera.rotation);
   const cos = Math.cos(rotation), sin = Math.sin(rotation);
   ctx.setTransform(
@@ -1841,7 +1848,7 @@ export function draw(
         } else drawBuilding(entity, world, entity.type === 'farm' ? livingMills.get(entity.millId) : null, buildingOutlines, blockers?.includes(entity));
         break;
       case 'resource': drawResourceNode(entity, marked?.resources.get(entity), blockers?.includes(entity)); break;
-      case 'terrainTree': drawTerrainTree(ctx, entity, rotation, marked?.scenery.has(entity)); break;
+      case 'terrainTree': drawTerrainTree(ctx, entity, rotation, marked?.scenery.has(entity), z * dpr); break;
       case 'bridgeTower': {
         const paint = g => drawBridgeTower(g, entity, rotation, world.time);
         paint(ctx);

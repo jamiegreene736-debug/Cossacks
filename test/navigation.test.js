@@ -353,3 +353,36 @@ test('a rotated wall becoming solid pushes idle troops across a spatial cell bou
   step(world, 1 / 30);
   assert.equal(pointInsideFortification(wall, unit.x, unit.y, unit.radius + 2), false);
 });
+
+test('mass attack orders share safe detours and keep moving past the northern bridge', () => {
+  const world = navigationWorld();
+  world.time = 678;
+  const target = world.buildings.find(b=>b.side===5);
+  const troops = Array.from({length:90},(_,i)=>spawnUnit(world,0,'musk',3890+i%15*12,1290+Math.floor(i/15)*12));
+  applyAttackOrder(troops,target);
+  step(world,1/30);
+  const moving = troops.filter(u=>u.moving);
+  assert.ok(moving.length>2,'the first two searches serve multiple soldiers');
+  assert.equal(new Set(moving.map(u=>u.navigationPath)).size,moving.length);
+  for(const unit of moving) {
+    let previous=unit;
+    for(const point of unit.navigationPath) {
+      assert.ok(!segmentBlocksGround(world,previous.x,previous.y,point.x,point.y,unit.radius+2));
+      previous=point;
+    }
+  }
+  for(let i=0;i<1170;i++) step(world,1/30);
+  assert.ok(troops.every(u=>u.x>5000 && u.orderTarget===target));
+});
+
+test('melee troops finish the last few steps into attack range of a building', () => {
+  const world = navigationWorld();
+  world.time = 678;
+  const target = createBuilding(1,'house',1600,1600,true);
+  world.buildings.push(target);
+  const unit = spawnUnit(world,0,'pike',1300,1340);
+  applyAttackOrder([unit],target);
+  for(let i=0;i<390;i++) step(world,1/30);
+  assert.ok(target.hp < target.maxHp);
+  assert.ok(!pointInsideStructure(target,unit.x,unit.y,unit.radius));
+});

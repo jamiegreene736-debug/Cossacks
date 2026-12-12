@@ -41,6 +41,7 @@ function mouseEvent(type, button, extra = {}) {
     clientY: { value: extra.clientY || 0 },
     shiftKey: { value: Boolean(extra.shiftKey) },
     ctrlKey: { value: Boolean(extra.ctrlKey) },
+    altKey: { value: Boolean(extra.altKey) },
     metaKey: { value: Boolean(extra.metaKey) },
     detail: { value: Number(extra.detail) || 0 },
   });
@@ -922,7 +923,7 @@ test('a ground order through the open gate mouth differs from an order onto its 
   assert.equal(isOpenGroundMoveTarget(world, gate.x, gate.y), false);
 });
 
-test('enemy and allied clicks inspect without issuing orders or joining the control selection', () => {
+test('Option-clicking enemies or clicking allies inspects without issuing orders', () => {
   const oldWindow = globalThis.window, oldDocument = globalThis.document;
   const canvas = new FakeElement('CANVAS'), minimap = new FakeElement();
   globalThis.window = new FakeElement('WINDOW');
@@ -938,8 +939,8 @@ test('enemy and allied clicks inspect without issuing orders or joining the cont
     initInput(canvas,minimap,()=>world,{onPlayerCommand: c => commands.push(c)});
     setControlledSide(0);
     const own = spawnUnit(world,0,'musk',x-180,y);
-    const primary = () => {
-      canvas.dispatchEvent(mouseEvent('mousedown',0,click));
+    const primary = (altKey = false) => {
+      canvas.dispatchEvent(mouseEvent('mousedown',0,{...click,altKey}));
       window.dispatchEvent(mouseEvent('mouseup',0,click));
     };
     for (const side of [1,2]) {
@@ -951,7 +952,7 @@ test('enemy and allied clicks inspect without issuing orders or joining the cont
       spawnUnit(world,side,'pike',x+30,y);
       spawnUnit(world,0,type,x+64,y);
       selectEntitiesById(world,[own.id]);
-      primary();
+      primary(side === 1);
       assert.equal(getInspection().entity,soldier);
       assert.equal(getInspection().group,false);
       assert.deepEqual(getSelection(),[]);
@@ -981,6 +982,66 @@ test('enemy and allied clicks inspect without issuing orders or joining the cont
     assert.deepEqual(commands,[]);
   } finally {
     setControlledSide(0);
+    Object.assign(camera,previous);
+    globalThis.window=oldWindow;
+    globalThis.document=oldDocument;
+  }
+});
+
+test('after peace the actual mouse handlers attack a visible enemy, retaining the selected army', () => {
+  const oldWindow = globalThis.window, oldDocument = globalThis.document, previous = {...camera};
+  const canvas = new FakeElement('CANVAS'), minimap = new FakeElement();
+  globalThis.window = new FakeElement('WINDOW');
+  globalThis.document = new FakeElement('DOCUMENT');
+  document.getElementById = () => minimap;
+  try {
+    const w = makeWorld(), orders = [], notices = [];
+    Object.assign(camera, { x:3000, y:1850, zoom:.39, rotation:0 });
+    const click = {clientX:120,clientY:100};
+    const {x,y} = screenToWorld(click.clientX,click.clientY);
+    initInput(canvas,minimap,()=>w,{
+      onPlayerCommand: c => orders.push(c), onToast: text => notices.push(text),
+    });
+    setControlledSide(0);
+    const army = [spawnUnit(w,0,'musk',x-150,y), spawnUnit(w,0,'pike',x-125,y)];
+    const ship = spawnUnit(w,5,'phantom_ship',x,y+63);
+    const press = (button=0, extra={}) => {
+      canvas.dispatchEvent(mouseEvent('mousedown',button,{...click,...extra}));
+      window.dispatchEvent(mouseEvent('mouseup',button,{...click,...extra}));
+    };
+    selectEntitiesById(w,army.map(u=>u.id));
+    w.time = OPENING_PEACE_SECONDS - 1;
+    press();
+    assert.equal(orders.length,0);
+    assert.match(notices.at(-1),/peace/);
+    assert.deepEqual(getSelection(),army);
+
+    w.time = 678;
+    window.dispatchEvent(mouseEvent('mousemove',0,click));
+    assert.equal(getMovePreview()?.target,ship);
+    press();
+    canvas.dispatchEvent(mouseEvent('dblclick',0,click));
+    assert.equal(orders.length,1);
+    assert.ok(army.every(u=>u.orderTarget===ship));
+    assert.equal(getInspection(),null);
+    assert.deepEqual(getSelection(),army);
+
+    ship.alive = false;
+    const hall = createBuilding(5,'town_center',x,y,true,{nation:'pirates'});
+    w.buildings.push(hall);
+    press();
+    press(2);
+    press(0,{ctrlKey:true});
+    assert.equal(orders.length,4);
+    assert.ok(orders.slice(1).every(c=>c.kind==='attack' && c.targetId===hall.id));
+    assert.ok(army.every(u=>u.orderTarget===hall));
+    press(0,{altKey:true});
+    assert.equal(getInspection().entity,hall);
+    assert.deepEqual(getSelection(),[]);
+    press();
+    assert.equal(getInspection().entity,hall);
+    assert.equal(orders.length,4);
+  } finally {
     Object.assign(camera,previous);
     globalThis.window=oldWindow;
     globalThis.document=oldDocument;

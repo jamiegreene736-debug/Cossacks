@@ -117,7 +117,7 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
         const point = screenToWorld(event.clientX, event.clientY);
         const inspect = inspectionTargetAt(world, point.x, point.y);
         if (inspect) {
-          drag = { x0:event.clientX, y0:event.clientY, x1:event.clientX, y1:event.clientY, inspect };
+          drag = { x0:event.clientX, y0:event.clientY, x1:event.clientX, y1:event.clientY, inspect, inspectOnly:event.altKey };
           return;
         }
         const rally = primaryBuildingRallyArmed
@@ -145,6 +145,10 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
     if (isSecondaryPointerEvent(event)) return;
     const inspected = inspectionTargetAt(world, point.x, point.y);
     if (inspected) {
+      // The click events already submitted the attack. A fast second click
+      // must not discard the army selection or replace its order.
+      if (!event.altKey && areHostileSides(world, controlledSide, inspected.side)
+        && getSelection().some(u => u.entityKind !== 'building')) return;
       event.preventDefault();
       inspectEntity(inspected, inspected.entityKind !== 'building');
       return;
@@ -382,6 +386,10 @@ export function findSelectableUnitsOfType(world, entity) {
     && unit.type === entity.type);
 }
 
+// Visible body width, centre height and vertical radius in world pixels.
+const LARGE_TARGETS = { phantom_ship:[46,41,48], kraken:[49,34,48],
+  siege_crab:[42,19,25], undead_cavalry:[32,26,36] };
+
 export function inspectionTargetAt(world,x,y) {
   if (!world?.units || !world.buildings) return null;
   const rotation = camera.rotation || 0, sin = Math.sin(rotation), cos = Math.cos(rotation);
@@ -393,7 +401,10 @@ export function inspectionTargetAt(world,x,y) {
       if (!unit.alive || unit.trainRide?.aboard || isBroomWitch(unit)) continue;
       const dx = x-unit.x, dy = y-unit.y;
       const across = dx*cos-dy*sin, down = dx*sin+dy*cos+unitElevation(unit);
-      const distance = (across/(unit.radius+7))**2 + ((down+16)/25)**2;
+      const size = LARGE_TARGETS[unit.type];
+      const distance = size
+        ? (across/size[0])**2 + ((down+size[1])/size[2])**2
+        : (across/(unit.radius+7))**2 + ((down+16)/25)**2;
       if (distance <= 1 && distance < best) { best = distance; target = unit; }
     }
   }
@@ -476,7 +487,12 @@ function finishSelect(additive) {
 
   if (dx < 6 && dy < 6) {
     if (drag.inspect) {
-      inspectEntity(drag.inspect);
+      const target = drag.inspect;
+      if (!drag.inspectOnly && areHostileSides(world, controlledSide, target.side)) {
+        const troops = getSelection().filter(u => u.entityKind !== 'building');
+        if (attackUnits(world, troops, target)) return;
+      }
+      inspectEntity(target);
       return;
     }
     const point = screenToWorld(drag.x1, drag.y1);
@@ -660,8 +676,10 @@ function moveUnitsTo(world, units, x, y, formation) {
   fromY /= units.length;
   clearWorkerJobs(units);
   applyMoveOrder(units, x, y, formation);
-  for (const unit of units) {
-    assignUnitPath(world, unit, unit.orderX, unit.orderY);
+  // Large groups use the simulation's shared route planner on the next
+  // tick. Never block the mouse handler on hundreds of full-map searches.
+  if (units.length <= 8) {
+    for (const unit of units) assignUnitPath(world, unit, unit.orderX, unit.orderY);
   }
   world.flags.push({
     kind: 'move', route: true,
@@ -689,17 +707,20 @@ function attackUnits(world, units, target) {
     );
     return true;
   }
+  if (target.entityKind === 'building' && BUILDING_TYPES[target.type]?.peacefulCivic) {
+    callbacks.onToast?.('This civilian building is protected. Choose another target.', 'good');
+    return true;
+  }
   clearWorkerJobs(units);
   const villagers = units.filter(unit => unit.type === 'villager');
-  for (const unit of units) clearUnitPath(unit);
   applyAttackOrder(units, target);
   world.flags.push({
     kind: 'attack', attack: true,
     x: target.x, y: target.y,
     life: 1.2, max: 1.2,
   });
+  const def = target.entityKind === 'building' ? BUILDING_TYPES[target.type] : UNIT_TYPES[target.unitType || target.type];
   if (villagers.length) {
-    const def = target.entityKind === 'building' ? BUILDING_TYPES[target.type] : UNIT_TYPES[target.type];
     const women = villagers.filter(villager => villager.unitType === 'woman_villager').length;
     const men = villagers.length - women;
     const groups = [];
@@ -711,6 +732,11 @@ function attackUnits(world, units, target) {
       `${groups.join(' and ')} to attack ${def?.short || def?.label || 'the enemy'}.`,
       'danger',
     );
+  } else {
+    const ready = units.filter(unit => unit.orderTarget === target).length;
+    callbacks.onToast?.(ready
+      ? 'Attack order · ' + ready + (ready === 1 ? ' soldier' : ' soldiers') + ' → ' + (def?.short || def?.label || 'enemy')
+      : 'These troops are retreating. Wait for them to regroup.', ready ? 'good' : 'danger');
   }
   callbacks.onOrder?.('attack', units);
   callbacks.onPlayerCommand?.({
@@ -779,7 +805,7 @@ export function issuePrimaryUnitCommand(world, selected, x, y, formation = 'line
   if (!world || units.length === 0) return false;
   const surface = pickRampartSurface(world, x, y, camera.rotation, side);
   if (surface && !elevatedUnitAt(world, x, y) && orderRampart(world, units, surface.building, surface)) return true;
-  const enemy = visibleEntityAt(world, x, y);
+  const enemy = inspectionTargetAt(world,x,y) || visibleEntityAt(world, x, y);
   if (boardAtStation(world, units, enemy)) return true;
   if (!surface && isOpenGateFloor(world, enemy, x, y) && !areHostileSides(world, side, enemy.side)) {
     return moveUnitsTo(world, units, x, y, formation);
@@ -820,7 +846,7 @@ export function getVillagerAttackTargetAt(world, selected, x, y) {
   if (!world || isPeaceTime(world) || workers.length === 0) return null;
   const side = workers[0].side;
   if (workers.some(worker => worker.side !== side)) return null;
-  const target = visibleEntityAt(world, x, y);
+  const target = inspectionTargetAt(world, x, y) || visibleEntityAt(world, x, y);
   return target?.alive && areHostileSides(world, side, target.side) ? target : null;
 }
 
@@ -862,7 +888,7 @@ function updateResourceHover(screenX, screenY) {
     && entity.entityKind !== 'building');
   const point = !target && hasMobileSelection
     ? screenToWorld(screenX, screenY) : null;
-  const enemy = point ? visibleEntityAt(getWorld(), point.x, point.y) : null;
+  const enemy = point && !isPeaceTime(getWorld()) ? inspectionTargetAt(getWorld(), point.x, point.y) : null;
   const hostileEnemy = enemy && areHostileSides(getWorld(), controlledSide, enemy.side) ? enemy : null;
   const deck = point && !hostileEnemy && selected.some(unit => unit.alive && canOccupyWall(unit))
     && !elevatedUnitAt(getWorld(), point.x, point.y)
