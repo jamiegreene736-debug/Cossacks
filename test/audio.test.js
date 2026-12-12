@@ -468,3 +468,48 @@ test('finishing a military training queue is silent and still rallies the soldie
   assert.ok(recruit && Number.isFinite(recruit.orderX));
   assert.ok(sounds.every(sound => !sound.mock.callCount()));
 });
+
+test('gunfire plays on the first frame, groups volleys and discards muted shots', t => {
+  const sound = new Soundscape();
+  sound.ctx = createAudioContext();
+  sound.muted = false;
+  const bursts = t.mock.method(sound, 'playMusketBurst', () => {});
+  sound.musket(200);
+  sound.update(1 / 60);
+  assert.equal(bursts.mock.callCount(), 1);
+  assert.equal(sound.musketQueue, 0);
+  for (let i = 0; i < 100; i++) sound.musket(300);
+  sound.update(1 / 60);
+  assert.equal(bursts.mock.callCount(), 1);
+  sound.update(0.15);
+  assert.equal(bursts.mock.calls[1].arguments[0], 100);
+  sound.muted = true;
+  sound.musket(400);
+  sound.update(0.15);
+  sound.muted = false;
+  sound.update(0.15);
+  assert.equal(bursts.mock.callCount(), 2);
+});
+
+test('pirate volleys and close combat have bounded layers without metallic ringing', t => {
+  const sound = new Soundscape();
+  sound.ctx = { ...createAudioContext(), currentTime: 0 };
+  sound.muted = false;
+  const tones = t.mock.method(sound, 'tone', () => {});
+  const bursts = t.mock.method(sound, 'noiseBurst', () => {});
+  sound.melee(300);
+  assert.equal(tones.mock.callCount(), 0);
+  assert.ok(bursts.mock.callCount() > 0);
+  bursts.mock.resetCalls();
+  for (let i = 0; i < 500; i++) sound.specialShot('balefire', 300);
+  sound.update(1 / 30);
+  assert.equal(sound.musketQueue, 0);
+  assert.ok(bursts.mock.callCount() <= 6);
+  assert.equal(tones.mock.callCount(), 1);
+  assert.ok(tones.mock.calls[0].arguments[0] < 200);
+  for (let i = 0; i < 50; i++) {
+    sound.specialShot('broadside', 400);
+    sound.specialImpact('broadside', 300);
+  }
+  assert.equal(tones.mock.callCount(), 3);
+});

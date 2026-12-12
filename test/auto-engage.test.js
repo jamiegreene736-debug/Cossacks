@@ -123,3 +123,54 @@ test('villagers still ignore nearby enemies until explicitly ordered to fight', 
   assert.equal(villager.target, null);
   assert.ok(villager.x < 2200, 'the villager continues the move order instead of auto-engaging');
 });
+
+test('local and remote soldiers keep their attack through casualties and direct damage', t => {
+  const world = makeEmptyWorld();
+  world.sides[2].controller = 'remote-human';
+  const target = spawnUnit(world, 1, 'siege_crab', 2500, 1500);
+  const local = spawnUnit(world, 0, 'cav', 2200, 1500);
+  const remote = spawnUnit(world, 2, 'musk', 2200, 1520);
+  const ally = spawnUnit(world, 0, 'pike', 2220, 1510);
+  const ai = spawnUnit(world, 1, 'musk', 2600, 1500);
+  step(world, 1 / 30); // Populate the nearby casualty grid.
+  local.morale = remote.morale = ai.morale = 1;
+  applyAttackOrder([local], target);
+  applyAttackOrder([remote], target);
+  t.mock.method(Math, 'random', () => 0); // Force every eligible morale check.
+  damage(world, ally, ally.maxHp, target);
+  damage(world, local, 1, target);
+  damage(world, ai, 1, local);
+  step(world, 1 / 30);
+  for (const unit of [local, remote]) {
+    assert.ok(unit.morale < 1);
+    assert.equal(unit.state, 'move');
+    assert.equal(unit.orderTarget, target);
+    assert.ok(unit.x > unit.px);
+  }
+  assert.equal(ai.state, 'flee');
+});
+
+test('an attack immediately rallies a retreating soldier and fires without resetting reload', () => {
+  const world = makeEmptyWorld();
+  const unit = spawnUnit(world, 0, 'musk', 2200, 1500);
+  const enemy = spawnUnit(world, 1, 'pike', 2340, 1500);
+  Object.assign(unit, { state: 'flee', morale: 0, reload: 0.05 });
+  applyAttackOrder([unit], enemy);
+  assert.equal(unit.orderTarget, enemy);
+  step(world, 1 / 30);
+  assert.ok(unit.fireT <= 0);
+  step(world, 1 / 30);
+  assert.ok(unit.fireT > 0);
+  assert.equal(unit.x, 2200);
+});
+
+test('a marching soldier engages the next threat before returning to a rear waypoint', () => {
+  const { world, soldier, enemy } = spawnAlertPair('musk', 240);
+  const next = spawnUnit(world, 1, 'pike', 2460, 1500);
+  step(world, 1 / 30);
+  damage(world, enemy, enemy.maxHp, soldier);
+  step(world, 1 / 30);
+  assert.equal(soldier.target, next);
+  assert.ok(soldier.x > soldier.px);
+  assert.equal(soldier.orderX, 1800);
+});

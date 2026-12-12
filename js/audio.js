@@ -233,6 +233,8 @@ export class Soundscape {
     this.sideNations = [];
     this.musketQueue = 0;
     this.musketX = 0;
+    this.musketCooldown = 0;
+    this.broadsideImpactCooldown = 0;
     this.workCooldown = 0;
     this.movementCooldown = 0;
     this.siegeScanCooldown = 0;
@@ -470,6 +472,9 @@ export class Soundscape {
   }
 
   stopBattle() {
+    this.musketQueue = 0;
+    this.musketCooldown = 0;
+    this.broadsideImpactCooldown = 0;
     this.opening = false;
     this.unitAudio.reset();
     this.clearSiegeEmitters();
@@ -622,6 +627,7 @@ export class Soundscape {
   }
 
   musket(x) {
+    if (!this.ctx || !this.pageActive || this.paused || this.muted || !this.settings.effects) return;
     this.musketX = (this.musketX * this.musketQueue + (Number.isFinite(x) ? x : this.listenerX)) / (this.musketQueue + 1);
     this.musketQueue++;
   }
@@ -630,16 +636,38 @@ export class Soundscape {
     const time = this.ctx.currentTime;
     const pan = this.spatialPan(this.musketX);
     const level = this.spatialLevel(this.musketX);
-    const volume = Math.min(0.46, (0.07 + Math.log2(count + 1) * 0.075) * level);
-    this.noiseBurst(time, 0.028, { filter: 3400, q: 0.42, volume: volume * 1.08, pan, reverb: 0.08 });
-    this.noiseBurst(time + 0.009, 0.16, { filter: 760, q: 0.48, volume: volume * 0.62, pan, reverb: 0.26 });
-    this.tone(96, time, 0.16, { type: 'triangle', endFrequency: 48, volume: volume * 0.22, pan, reverb: 0.18 });
-    this.noiseBurst(time + 0.07, 0.54, { filter: 1180, q: 0.22, volume: volume * 0.15, pan, reverb: 0.58 });
-    if (count >= 5) this.noiseBurst(time + 0.16, 0.26, { filter: 2200, q: 0.7, volume: volume * 0.08, pan, reverb: 0.42 });
+    const volume = Math.min(0.48, 0.16 + Math.log2(count + 1) * 0.085) * level;
+    const pitch = 0.88 + Math.random() * 0.24;
+
+    // A short, dry crack over a deeper thump. Stagger just a few extra
+    // transients so even a whole regiment has a bounded number of voices.
+    const cracks = Math.min(4, Math.ceil(Math.log2(count + 1)));
+    for (let i = 0; i < cracks; i++) {
+      const at = time + i * (0.019 + Math.random() * 0.009);
+      const position = i ? pan + (i % 2 ? -0.12 : 0.12) : pan;
+      this.noiseBurst(at, 0.048, {
+        filter: (2050 + Math.random() * 950) * pitch, q: 0.4, attack: 0.0006,
+        volume: volume * (i ? 0.55 : 0.96), pan: position, reverb: 0.08,
+      });
+    }
+    this.noiseBurst(time, 0.24, {
+      filterType: 'lowpass', filter: 1120 * pitch, attack: 0.001, sustain: 0.06,
+      volume: volume * 1.32, pan, reverb: 0.22,
+    });
+    this.tone(148 * pitch, time, 0.165, {
+      endFrequency: 53, attack: 0.0015, release: 0.15, volume: volume * 0.37, pan, reverb: 0.09,
+    });
+    this.noiseBurst(time + 0.035, 0.68, {
+      filterType: 'lowpass', filter: 630 * pitch, attack: 0.008,
+      volume: volume * 0.52, pan, reverb: 0.48,
+    });
   }
 
   specialShot(kind, x) {
     if (!this.ctx || this.muted) return;
+    // Pirate volleys share the same audio budget as the opposing army.
+    if (kind === 'balefire') return this.musket(x);
+    if (kind === 'broadside') return this.cannonFire(x);
     const profile = specialProjectileProfile(kind);
     const time = this.ctx.currentTime;
     const pan = this.spatialPan(x);
@@ -673,6 +701,11 @@ export class Soundscape {
 
   specialImpact(kind, x) {
     if (!this.ctx || this.muted) return;
+    if (kind === 'broadside') {
+      // Ships, crabs and the Kraken can all land this effect together.
+      if (this.broadsideImpactCooldown > 0) return;
+      this.broadsideImpactCooldown = 0.085;
+    }
     const profile = specialProjectileProfile(kind);
     const time = this.ctx.currentTime;
     const pan = this.spatialPan(x);
@@ -701,10 +734,14 @@ export class Soundscape {
     const time = this.ctx.currentTime;
     const pan = this.spatialPan(x);
     const level = this.spatialLevel(x) * (heavy ? 1.18 : 1);
-    const ring = 860 + Math.random() * 1050;
-    this.noiseBurst(time, 0.045, { filter: 1900, q: 1.2, volume: 0.08 * level, pan, reverb: 0.12 });
-    this.tone(ring, time, 0.13, { type: 'triangle', endFrequency: ring * 0.64, volume: 0.045 * level, pan, reverb: 0.22 });
-    this.tone(ring * 1.47, time + 0.004, 0.09, { type: 'sine', volume: 0.025 * level, pan, reverb: 0.25 });
+    const pitch = 0.85 + Math.random() * 0.3;
+    this.noiseBurst(time, 0.038, {
+      filter: 1440 * pitch, q: 0.48, volume: 0.065 * level, pan, reverb: 0.06,
+    });
+    this.noiseBurst(time + 0.003, 0.14, {
+      filterType: 'lowpass', filter: (heavy ? 470 : 710) * pitch,
+      volume: 0.15 * level, pan, reverb: 0.1,
+    });
   }
 
   torchThrow(x, mounted = false) {
@@ -1253,6 +1290,7 @@ export class Soundscape {
       this.pendingTrack = null;
     }
     this.musketCooldown -= dt;
+    this.broadsideImpactCooldown -= dt;
     this.meleeCooldown -= dt;
     this.cannonCooldown -= dt;
     this.collapseCooldown -= dt;
