@@ -1,3 +1,4 @@
+import { royalFrame, royalSprite } from './gfx/royal-guard.js';
 import { buildPirateSprites, piratePose } from './gfx/pirate-crew.js';
 // Rendering: procedural sprite atlases plus selected production building art,
 // terrain and corpse-decal canvases, camera transform, effects, and minimap.
@@ -1100,6 +1101,9 @@ function buildNationSprites(nationKey, side = 0) {
       },
     };
   }
+  if (nationKey === 'england') {
+    for (const type of ['royal_lancer', 'foot_guard', 'lion_bombard']) out[type] = royalSprite(type);
+  }
   return out;
 }
 
@@ -1424,6 +1428,35 @@ function drawUnit(u, alpha, rotation, hoverKind, worldTime, context = ctx, outli
   const elevation = unitElevation(u, alpha);
   const ix = u.px + (u.x - u.px) * alpha - Math.sin(rotation) * elevation;
   const iy = u.py + (u.y - u.py) * alpha - Math.cos(rotation) * elevation;
+  if (sp.royal) {
+    const frame = royalFrame(u, worldTime);
+    const face = u.moving && Number.isFinite(u.visualFacing) ? u.visualFacing : u.facing;
+    const fallback = (face >= 0) !== viewMirrorsHorizontalFacing(rotation) ? 1 : -1;
+    const dir = regimentViewFacing(u, rotation, fallback, frame >= 24);
+    const image = sp.getPose(frame, dir < 0);
+    context.save();
+    context.translate(ix, iy);
+    context.rotate(-rotation);
+    drawPoseImage(context, image, -sp.ax, -sp.ay, sp.w, sp.h, outline);
+    if (!outline) {
+      if (u.torchT > 0) drawThrowingTorch(u, 0, 0, dir);
+      if (frame === 30 || frame === 31) {
+        const heavy = u.type === 'gun';
+        context.scale(dir, 1);
+        context.translate(heavy ? 26 : 14, heavy ? -26 : -29);
+        context.globalAlpha *= frame === 30 ? .98 : .55;
+        context.fillStyle = '#ffa328';
+        context.beginPath();
+        context.moveTo(-2, 0); context.lineTo(5, -6); context.lineTo(4, -2);
+        context.lineTo(heavy ? 16 : 9, -5); context.lineTo(6, 0);
+        context.lineTo(9, 3); context.closePath(); context.fill();
+        context.fillStyle = '#fffee0';
+        context.beginPath(); context.arc(1, 0, heavy ? 3 : 1.6, 0, Math.PI * 2); context.fill();
+      }
+    }
+    context.restore();
+    return;
+  }
   if (sp.pirate) {
     const face = u.moving && Number.isFinite(u.visualFacing) ? u.visualFacing : u.facing;
     const fallback = (face >= 0) !== viewMirrorsHorizontalFacing(rotation) ? 1 : -1;
@@ -1790,6 +1823,12 @@ export function draw(
     const x = unit.px + (unit.x - unit.px) * alpha;
     const y = unit.py + (unit.y - unit.py) * alpha;
     const type = unit.unitType || unit.type;
+    if (!unit.trainRide?.aboard && !unit.wallElevation && sprites[unit.side][type]?.royal) {
+      const sp = sprites[unit.side][type];
+      const frame = royalFrame(unit, world.time);
+      const facing = regimentViewFacing(unit, 0, unit.facing, frame >= 24);
+      drawRegimentShadow(ctx, sp.getPose(frame, facing < 0), sp, x, y, SCALE);
+    }
     if (!unit.trainRide?.aboard && !unit.wallElevation && (type === 'musk' || type === 'pike' || type === 'cav')) {
       const regiment = sprites[unit.side][type];
       const facing = unit.moving && Number.isFinite(unit.visualFacing) ? unit.visualFacing : unit.facing;

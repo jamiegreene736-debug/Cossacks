@@ -8,6 +8,13 @@ the central river. Troops can march abreast across each deck or take the
 long way around the north or south end. The minimap marks all three spans.
 Older campaigns keep their original terrain and lineups when loaded.
 
+[Watch the three British regiments in motion](docs/images/british-regiments.mp4)
+
+Playing as England, recruit Royal Lancers at the Stable, Foot Guards at the
+Barracks and Lion Bombards at the Artillery Foundry. The Grand Artillery
+Castle trains all three. Double-click a recruit to select its regiment
+separately from regular cavalry, musketeers or cannon.
+
 [Watch the pirate port, construction and a staged battle](docs/images/undead-pirate-empire.mp4)
 
 The pirate port stands on the northeast bank. Shipwreck Hall trains deckhands,

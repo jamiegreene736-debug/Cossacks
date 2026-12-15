@@ -189,7 +189,7 @@ export const NATIONS = {
     name: 'England', adjective: 'English',
     coat: '#b33a38', trim: '#f0e7d0', skin: '#e0ad82', roof: '#536274',
     headgear: 'tricorn',
-    blurb: 'A balanced 1700s realm with the same economy and troop strength as every side.',
+    blurb: 'Field Foot Guards, Royal Lancers and Lion Bombards alongside the regular army.',
     mults: {},
   },
   ottoman: {
@@ -310,6 +310,27 @@ export const UNIT_TYPES = {
     range: 670, minRange: 105, acquire: 730, reload: 9.5, dmg: 48, acc: 1,
     meleeDmg: 2, meleeRate: 1.6, chase: 0, splash: 34,
     cost: { wood: 70, gold: 105 }, trainTime: 12, pop: 5,
+  },
+  foot_guard: {
+    label: 'Foot Guards', short: 'Foot Guard', combatRole: 'musk',
+    description: 'Armored infantry with accurate volleys and a strong close attack.',
+    hp: 53, speed: 43, radius: 5, range: 205, acquire: 285, reload: 4.6, dmg: 14, acc: .53,
+    meleeDmg: 8, meleeRate: 1.12, chase: 0,
+    cost: { food: 44, gold: 34 }, trainTime: 5, pop: 2,
+  },
+  royal_lancer: {
+    label: 'Royal Lancers', short: 'Royal Lancer', combatRole: 'cav',
+    description: 'Fast shock cavalry with a powerful first charge. Vulnerable to formed squares.',
+    hp: 84, speed: 121, radius: 8, range: 0, acquire: 355, reload: 0, dmg: 0, acc: 0,
+    meleeDmg: 17, meleeRate: 1.14, chase: 300,
+    cost: { food: 78, gold: 72 }, trainTime: 8, pop: 3,
+  },
+  lion_bombard: {
+    label: 'Lion Bombards', short: 'Lion Bombard', combatRole: 'gun',
+    description: 'Slow heavy artillery with a wider impact area and a long reload.',
+    hp: 125, speed: 22, radius: 12, range: 740, minRange: 135, acquire: 795,
+    reload: 12, dmg: 68, acc: 1, splash: 49, meleeDmg: 2, meleeRate: 1.8, chase: 0,
+    cost: { wood: 125, gold: 170 }, trainTime: 18, pop: 7,
   },
   wizard_duelist: {
     label: 'Wizard Duelists', short: 'Wizard Duelist', hp: 34, speed: 46, radius: 5,
@@ -638,6 +659,13 @@ const DEFAULT_TRAINING_ROSTER = Object.freeze({
 });
 
 export const NATION_TRAINING_ROSTERS = Object.freeze({
+  england: Object.freeze({
+    ...DEFAULT_TRAINING_ROSTER,
+    barracks: Object.freeze(['musk', 'pike', 'foot_guard']),
+    stable: Object.freeze(['cav', 'royal_lancer']),
+    foundry: Object.freeze(['gun', 'lion_bombard']),
+    castle: Object.freeze([...DEFAULT_TRAINING_ROSTER.castle, 'foot_guard', 'royal_lancer', 'lion_bombard']),
+  }),
   pirates: Object.freeze({
     town_center: Object.freeze(['deckhand']),
     barracks: Object.freeze(['skeleton_pirate', 'cursed_musketeer', 'pirate_captain']),
