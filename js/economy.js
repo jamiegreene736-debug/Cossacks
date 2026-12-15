@@ -2246,7 +2246,17 @@ function updatePrintQueues(world, dt) {
   }
 }
 
-function updateTowers(world, dt) {
+// Preserve world order for equal-distance ties. A standalone economy update
+// or a fresh production batch may have units outside the step's snapshot.
+function nearbyUnits(world, grid, building, range) {
+  if (!grid) return world.units;
+  const indices = [];
+  grid.forEach(building.x, building.y, range, i => indices.push(i), building.side);
+  indices.sort((a, b) => a - b);
+  return indices.map(i => world.active[i]);
+}
+
+function updateTowers(world, dt, grid) {
   if (isPeaceTime(world)) return;
   for (const tower of world.buildings) {
     if (!tower.alive || !tower.complete || tower.type !== 'tower') continue;
@@ -2256,7 +2266,7 @@ function updateTowers(world, dt) {
     if (tower.reload > 0) continue;
     let target = null;
     let best = def.range;
-    for (const unit of world.units) {
+    for (const unit of nearbyUnits(world, grid, tower, def.range)) {
       if (!unit.alive || !areHostileSides(world, tower.side, unit.side)) continue;
       const d = Math.hypot(unit.x - tower.x, unit.y - tower.y);
       if (d <= best) { best = d; target = unit; }
@@ -2293,9 +2303,9 @@ function updateTowers(world, dt) {
   }
 }
 
-function nearestEnemyUnitsInRange(world, building, range, limit) {
+function nearestEnemyUnitsInRange(world, building, range, limit, grid) {
   const targets = [];
-  for (const unit of world.units) {
+  for (const unit of nearbyUnits(world, grid, building, range)) {
     if (!unit.alive || !areHostileSides(world, building.side, unit.side)) continue;
     const distance = Math.hypot(unit.x - building.x, unit.y - building.y);
     if (distance > range) continue;
@@ -2333,7 +2343,7 @@ function fireCastleShot(world, castle, def, target, index, english) {
   });
 }
 
-function updateCastles(world, dt) {
+function updateCastles(world, dt, grid) {
   if (isPeaceTime(world)) return;
   const def = BUILDING_TYPES.castle;
   for (const building of world.buildings) {
@@ -2344,7 +2354,7 @@ function updateCastles(world, dt) {
     if (index ? def.reload - building.reload < index * CASTLE_SHOT_INTERVAL : building.reload > 0) continue;
 
     // Recheck hostility and distance at each discharge, including after a load.
-    const targets = nearestEnemyUnitsInRange(world, building, def.range, def.volley);
+    const targets = nearestEnemyUnitsInRange(world, building, def.range, def.volley, grid);
     if (!targets.length) {
       building.nextCastleShot = 0;
       continue;
@@ -2359,14 +2369,16 @@ function updateCastles(world, dt) {
   }
 }
 
-export function stepEconomy(world, dt) {
+export function stepEconomy(world, dt, grid = null) {
+  const priorCount = world.units.length;
   updateWorkers(world, dt);
   completeGeneratedStations(world, createBuilding);
   updateBuildingProduction(world, dt);
   updateIncomeTelemetry(world, dt);
   updatePrintQueues(world, dt);
-  updateTowers(world, dt);
-  updateCastles(world, dt);
+  if (world.units.length !== priorCount) grid = null;
+  updateTowers(world, dt, grid);
+  updateCastles(world, dt, grid);
 }
 
 export function onUnitKilled(world, unit) {

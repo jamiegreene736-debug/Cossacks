@@ -3,6 +3,7 @@
 import { WALL_BODY_WIDTH, GATE_BODY_WIDTH, WALL_STAIR_GEOMETRY } from './fortification-dimensions.js';
 
 export const WORLD = { w: 9600, h: 6000 };
+export const UNIT_MAP_MARGIN = 30;
 export const SIM_STEP = 1 / 30;
 export const MAX_POPULATION = 1200;
 

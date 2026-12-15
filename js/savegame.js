@@ -2,9 +2,10 @@
 // functions and canvas state) are rebuilt on restore; durable entity links are
 // stored as ids and rehydrated after the fresh world has been constructed.
 
+import { clearUnitPath } from './navigation.js';
 import { Commander } from './ai.js';
 import {
-  NATIONS, DEFAULT_CPU_DIFFICULTY, defaultStartPositionForSide,
+  WORLD, UNIT_MAP_MARGIN, NATIONS, DEFAULT_CPU_DIFFICULTY, defaultStartPositionForSide,
   normalizeCpuDifficulty,
 } from './config.js';
 import {
@@ -228,6 +229,16 @@ export function restoreGameSnapshot(snapshot) {
   for (const entity of [...world.units, ...world.buildings, ...world.resources]) entities.set(entity.id, entity);
   for (const unit of world.units) {
     applyCurrentUnitBalance(unit);
+    // Old formations could leave a soldier marching toward an unreachable
+    // point outside the battlefield. Keep the order on the nearest edge.
+    if (unit.formation && !unit.job && !unit.orderTargetId && !unit.wallOrder && !unit.trainRide
+      && Number.isFinite(unit.orderX) && Number.isFinite(unit.orderY)
+      && (unit.orderX < UNIT_MAP_MARGIN || unit.orderX > WORLD.w - UNIT_MAP_MARGIN
+        || unit.orderY < UNIT_MAP_MARGIN || unit.orderY > WORLD.h - UNIT_MAP_MARGIN)) {
+      unit.orderX = Math.max(UNIT_MAP_MARGIN, Math.min(WORLD.w - UNIT_MAP_MARGIN, unit.orderX));
+      unit.orderY = Math.max(UNIT_MAP_MARGIN, Math.min(WORLD.h - UNIT_MAP_MARGIN, unit.orderY));
+      clearUnitPath(unit);
+    }
     initializeWitchFlight(unit);
     unit.selected = false;
     unit.target = entities.get(unit.targetId) || null;

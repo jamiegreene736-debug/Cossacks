@@ -38,7 +38,7 @@ const LOCAL_COLUMNS = Math.ceil(WORLD.w / LOCAL_CELL);
 const localMaps = new WeakMap();
 const EMPTY_CELL = Object.freeze({ buildings: [], resources: [] });
 
-function localCell(world, x, y) {
+function localCells(world) {
   let map = localMaps.get(world);
   if (!map || map.time !== world.time || map.version !== world.navigationVersion
     || map.buildings !== world.buildings || map.resources !== world.resources
@@ -75,7 +75,11 @@ function localCell(world, x, y) {
     }
     localMaps.set(world, map);
   }
-  return map.cells.get(Math.floor(y / LOCAL_CELL) * LOCAL_COLUMNS + Math.floor(x / LOCAL_CELL)) || EMPTY_CELL;
+  return map.cells;
+}
+
+function localCell(world, x, y) {
+  return localCells(world).get(Math.floor(y / LOCAL_CELL) * LOCAL_COLUMNS + Math.floor(x / LOCAL_CELL)) || EMPTY_CELL;
 }
 
 function obstacleExtent(world, building, frame, clearance) {
@@ -87,7 +91,8 @@ function obstacleExtent(world, building, frame, clearance) {
       y = Math.max(y, Math.abs(drum.y - building.y) + drum.radius + clearance);
     }
   }
-  return { x, y };
+  // Some artwork (notably the village station) has an offset footprint.
+  return { x: x + Math.abs(frame.x - building.x), y: y + Math.abs(frame.y - building.y) };
 }
 
 export function nearbyGroundBuildings(world, unit) {
@@ -114,20 +119,32 @@ export function pointBlocksGround(world, x, y, clearance = 7) {
 
 export function segmentBlocksGround(world, x0, y0, x1, y1, clearance = 7) {
   if (world.river && crossesWater(x0, y0, x1, y1, clearance)) return true;
-  // Short marches and path smoothing often cross a cell boundary. Test
-  // their padded local footprints instead of every settlement on the map.
-  const left = Math.floor(Math.min(x0, x1) / LOCAL_CELL), right = Math.floor(Math.max(x0, x1) / LOCAL_CELL);
-  const top = Math.floor(Math.min(y0, y1) / LOCAL_CELL), bottom = Math.floor(Math.max(y0, y1) / LOCAL_CELL);
-  if (clearance > PADDED_CLEARANCE || (right - left + 1) * (bottom - top + 1) > 25) {
+  // Each footprint is indexed in every cell its padded bounds touch. Walk
+  // the cells along the segment, even for long diagonals across the map.
+  // The final tests still use the full segment and exact unit clearance.
+  if (clearance > PADDED_CLEARANCE || !Number.isFinite(x0 + y0 + x1 + y1)
+    || Math.min(x0, x1, y0, y1) < 0 || Math.max(x0, x1) > WORLD.w || Math.max(y0, y1) > WORLD.h) {
     return segmentHitsObstacles(world, world, x0, y0, x1, y1, clearance);
   }
-  for (let row = top; row <= bottom; row++) {
-    for (let col = left; col <= right; col++) {
-      const cell = localCell(world, col * LOCAL_CELL, row * LOCAL_CELL);
-      if (segmentHitsObstacles(world, cell, x0, y0, x1, y1, clearance)) return true;
+  const cells = localCells(world);
+  let col = Math.floor(x0 / LOCAL_CELL), row = Math.floor(y0 / LOCAL_CELL);
+  const endCol = Math.floor(x1 / LOCAL_CELL), endRow = Math.floor(y1 / LOCAL_CELL);
+  const sx = x1 > x0 ? 1 : -1, sy = y1 > y0 ? 1 : -1;
+  const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+  let toX = sx > 0 ? (col + 1) * LOCAL_CELL - x0 : x0 - col * LOCAL_CELL;
+  let toY = sy > 0 ? (row + 1) * LOCAL_CELL - y0 : y0 - row * LOCAL_CELL;
+  for (;;) {
+    const cell = cells.get(row * LOCAL_COLUMNS + col);
+    if (cell && segmentHitsObstacles(world, cell, x0, y0, x1, y1, clearance)) return true;
+    if (row === endRow && col === endCol) return false;
+    if (row === endRow || (col !== endCol && toX * dy < toY * dx)) {
+      col += sx;
+      toX += LOCAL_CELL;
+    } else {
+      row += sy;
+      toY += LOCAL_CELL;
     }
   }
-  return false;
 }
 
 function segmentHitsObstacles(world, candidates, x0, y0, x1, y1, clearance) {
