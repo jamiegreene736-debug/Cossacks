@@ -383,11 +383,13 @@ export function findSelectableUnitsOfType(world, entity) {
     || !canPlayerSelectEntity(world, entity)) return [];
   // Worker variants intentionally share the villager gameplay type; military types remain distinct.
   return world.units.filter(unit => unit.alive && unit.side === controlledSide
-    && unit.type === entity.type);
+    && unit.type === entity.type && (unit.type === 'villager'
+      || (unit.unitType || unit.type) === (entity.unitType || entity.type)));
 }
 
 // Visible body width, centre height and vertical radius in world pixels.
-const LARGE_TARGETS = { phantom_ship:[46,41,48], kraken:[49,34,48],
+const LARGE_TARGETS = { royal_lancer:[24,26,32], lion_bombard:[32,18,21], foot_guard:[10,21,24],
+  phantom_ship:[46,41,48], kraken:[49,34,48],
   siege_crab:[42,19,25], undead_cavalry:[32,26,36] };
 
 export function inspectionTargetAt(world,x,y) {
@@ -401,7 +403,7 @@ export function inspectionTargetAt(world,x,y) {
       if (!unit.alive || unit.trainRide?.aboard || isBroomWitch(unit)) continue;
       const dx = x-unit.x, dy = y-unit.y;
       const across = dx*cos-dy*sin, down = dx*sin+dy*cos+unitElevation(unit);
-      const size = LARGE_TARGETS[unit.type];
+      const size = LARGE_TARGETS[unit.unitType || unit.type];
       const distance = size
         ? (across/size[0])**2 + ((down+size[1])/size[2])**2
         : (across/(unit.radius+7))**2 + ((down+16)/25)**2;

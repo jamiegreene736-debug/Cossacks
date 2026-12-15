@@ -669,3 +669,31 @@ button, select { font: inherit; }
   font: 13px/1.45 Arial, sans-serif;
   background: #383325;
 }
+
+#command-grid:has(.regiment-card) {
+  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  gap: 4px;
+}
+.regiment-card {
+  display: grid; grid-template-columns: 32px 1fr; column-gap: 5px; align-items: center;
+  padding: 3px 5px; color: #f0e4c8; background: linear-gradient(#393827, #29291d);
+  border: 1px solid #5b5540; border-radius: 3px;
+}
+.regiment-card .command-icon { grid-row: 1 / 4; }
+.regiment-card b { font-size: 11px; line-height: 12px; }
+.regiment-card small { color: #d3be97; font: 9px/11px Arial, sans-serif; }
+.regiment-batch { display: flex; gap: 3px; margin-top: 2px; }
+.regiment-batch button {
+  flex: 1; padding: 1px 0; cursor: pointer; font: bold 11px/14px Arial, sans-serif;
+  color: #ffecbe; border-radius: 2px; border: 1px solid #86714b; background: #221f18;
+}
+.regiment-batch button:hover, .regiment-batch button:focus-visible { background: #9c6433; color: white; }
+.regiment-card.royal-recruit { border-color: #997343; background: linear-gradient(#593533, #302326); }
+.royal-recruit .command-icon { background: radial-gradient(#526379, #172431); border-color: #b28850; }
+.royal-recruit canvas { width: 30px; height: 30px; }
+.royal-recruit b { color: #ffe2a6; }
+#command-grid:has(.regiment-card) .queue-summary { grid-column: span 1; text-align: center; }
+@media (max-height: 720px) {
+  .regiment-card { padding: 1px 3px; }
+  .regiment-batch { margin-top: 0; }
+}

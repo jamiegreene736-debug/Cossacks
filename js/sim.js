@@ -144,9 +144,9 @@ function makeUnit(side, nationKey, type, x, y, team = null) {
   const definition = UNIT_TYPES[type];
   const unit = {
     id: nextId++, side, team,
-    // Worker kinds share the mature villager job/navigation surface while the
-    // durable unitType preserves their own balance, renderer and save identity.
-    type: definition.worker ? 'villager' : type,
+    // Share movement, charge, audio and artillery rules by role. unitType
+    // keeps the exact regiment for stats, saves, rendering and selection.
+    type: definition.worker ? 'villager' : definition.combatRole || type,
     unitType: type,
     nation: nationKey,
     x, y, px: x, py: y,
@@ -535,7 +535,7 @@ function fireBlocked(world, u, t, d) {
 }
 
 function fireMusket(world, u, t, d, accMul = 1) {
-  if (hasAttackPoses(u)) u.performanceImpactAt = world.time;
+  if (hasAttackPoses(u) || u.unitType === 'foot_guard') u.performanceImpactAt = world.time;
   if (u.projectileKind) {
     fireSpecialBolt(world, u, t, d, accMul);
     return;
@@ -693,6 +693,7 @@ function impactTowerShot(world, projectile) {
 function fireCannon(world, u, t, d) {
   u.reload = u.reloadTime * (0.85 + Math.random() * 0.3);
   u.fireT = 0.25;
+  if (u.unitType === 'lion_bombard') u.performanceImpactAt = world.time;
   const nx = (t.x - u.x) / d, ny = (t.y - u.y) / d;
   const scatterR = Math.random() * (10 + d * 0.075);
   const scatterA = Math.random() * Math.PI * 2;
@@ -1166,6 +1167,7 @@ function updateUnit(world, u, dt, routes) {
 }
 
 function meleeStrike(world, u, t) {
+  if (u.unitType === 'royal_lancer' || u.unitType === 'foot_guard') u.guardMeleeAt = world.time;
   if (hasAttackPoses(u)) u.performanceImpactAt = world.time;
   u.meleeCd = u.meleeRate * (0.85 + Math.random() * 0.3);
   u.fireT = 0.12;

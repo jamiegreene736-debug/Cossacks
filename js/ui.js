@@ -1,3 +1,4 @@
+import { royalPortrait } from './gfx/royal-guard.js';
 import { PIRATE_PORT } from './gfx/pirate-village.js';
 // DOM HUD and contextual command cards.
 
@@ -540,6 +541,7 @@ function renderInspection(world, { entity, group, members }) {
   note.textContent = building ? def.description : group
     ? 'Count includes nearby troops of the same type and side. Click open ground to close.'
     : 'Double-click this unit to count its type in the group. Click open ground to close.';
+  if (!building && def.combatRole && !group) note.textContent = def.description;
   if (pirateSite) {
     const recruits = getTrainableUnitTypes('pirates', entity.type);
     if (recruits.length) note.textContent = 'Trains ' + recruits.map(type => UNIT_TYPES[type].label).join(', ') + '.';
@@ -710,7 +712,12 @@ function renderSelection(world, selection) {
         });
       }
     }
+    const regiments = trainable.some(type => UNIT_TYPES[type].combatRole);
     for (const unitType of trainable) {
+      if (regiments) {
+        addRegiment(grid, unitType);
+        continue;
+      }
       const counts = UNIT_TYPES[unitType].worker ? [1, 5] : [1, 5, 20];
       for (const count of counts) addCommand(grid, {
         action: 'train', type: unitType, count,
@@ -780,7 +787,10 @@ function renderSelection(world, selection) {
   lastEconomyCards = null;
   grid.replaceChildren();
   const byType = {};
-  for (const unit of units) byType[unit.type] = (byType[unit.type] || 0) + 1;
+  for (const unit of units) {
+    const key = unit.unitType || unit.type;
+    byType[key] = (byType[key] || 0) + 1;
+  }
   const wallDefenders = units.filter(unit => unit.wallMount).length;
   title.textContent = `${units.length.toLocaleString()} Soldiers`;
   info.textContent = Object.entries(byType).map(([type, count]) => `${count} ${UNIT_TYPES[type].label}`).join(' · ');
@@ -838,6 +848,37 @@ function addEconomyMetric(grid, row, options = {}) {
   copy.append(label, output, meta);
   card.append(icon, copy);
   grid.appendChild(card);
+}
+
+// Keep one row of batch controls with each British recruit, including at
+// the castle where 21 separate buttons would bury the specialist units.
+function addRegiment(grid, type) {
+  const def = UNIT_TYPES[type];
+  const card = document.createElement('div');
+  card.className = 'regiment-card' + (def.combatRole ? ' royal-recruit' : '');
+  const icon = document.createElement('span');
+  icon.className = 'command-icon';
+  if (def.combatRole) icon.append(royalPortrait(type));
+  else icon.textContent = unitIcon(type);
+  const name = document.createElement('b');
+  name.textContent = def.short;
+  const price = document.createElement('small');
+  price.textContent = formatCost(def.cost);
+  const batch = document.createElement('div');
+  batch.className = 'regiment-batch';
+  for (const count of [1, 5, 20]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    Object.assign(button.dataset, { action: 'train', type, count });
+    button.textContent = '×' + count;
+    const label = def.short + ' ×' + count + ' · ' + multiplyCost(def.cost, count);
+    button.setAttribute('aria-label', label);
+    button.title = label + ' · ' + def.pop * count + ' population';
+    batch.appendChild(button);
+  }
+  card.title = (def.description || def.label) + ' · ' + def.trainTime + 's each';
+  card.append(icon, name, price, batch);
+  grid.append(card);
 }
 
 function addCommand(grid, command) {
@@ -978,7 +1019,7 @@ export function setResourceHover(world, hover) {
   tooltip.classList.toggle('repair', Boolean(repair));
   if (world && attack) {
     const targetDef = hover.target.entityKind === 'building'
-      ? BUILDING_TYPES[hover.target.type] : UNIT_TYPES[hover.target.type];
+      ? BUILDING_TYPES[hover.target.type] : UNIT_TYPES[hover.target.unitType || hover.target.type];
     const villager = UNIT_TYPES.villager;
     const title = document.createElement('strong');
     title.textContent = `Attack Enemy ${targetDef?.short || targetDef?.label || 'Target'}`;
