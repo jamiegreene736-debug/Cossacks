@@ -147,6 +147,7 @@ does not alter unit combat stats or give the CPU free resources.
 ```sh
 npm run check  # syntax checks
 npm test       # economy, construction, production, victory, and mass-unit tests
+node scripts/benchmark-armies.mjs  # six armies, 3,180 starting units, simulation timings
 ```
 
 ## Code layout

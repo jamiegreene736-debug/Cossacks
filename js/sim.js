@@ -8,7 +8,7 @@ import { productionFront } from './production-rally.js';
 //  - Collision separation only runs for units that moved this tick
 
 import {
-  WORLD, NATIONS, UNIT_TYPES, BUILDING_TYPES, defaultStartPositionForSlot,
+  WORLD, UNIT_MAP_MARGIN, NATIONS, UNIT_TYPES, BUILDING_TYPES, defaultStartPositionForSlot,
   normalizeCpuDifficulty, PIKE_VS_CAV, CAV_CHARGE_BONUS, SQUARE_VS_CAV,
 } from './config.js';
 import { crossesWater } from './river.js';
@@ -54,11 +54,12 @@ const PARTICLE_CAP = 900;
 const blockingFortifications = [];
 
 class FlatGrid {
-  constructor(cell, w, h) {
+  constructor(cell, w, h, trackSides = false) {
     this.cell = cell;
     this.gw = Math.ceil(w / cell);
     this.gh = Math.ceil(h / cell);
     this.heads = new Uint32Array(this.gw * this.gh);
+    this.singleSide = trackSides ? new Int32Array(this.heads.length) : null;
     this.next = new Uint32Array(4096);
     this.occupied = new Uint32Array(4096);
     this.occupiedCount = 0;
@@ -79,13 +80,18 @@ class FlatGrid {
       let cx = (u.x / cell) | 0; if (cx < 0) cx = 0; else if (cx >= gw) cx = gw - 1;
       let cy = (u.y / cell) | 0; if (cy < 0) cy = 0; else if (cy >= gh) cy = gh - 1;
       const ci = cy * gw + cx;
-      if (!heads[ci]) this.occupied[this.occupiedCount++] = ci;
+      if (!heads[ci]) {
+        this.occupied[this.occupiedCount++] = ci;
+        if (this.singleSide) this.singleSide[ci] = u.side;
+      } else if (this.singleSide && this.singleSide[ci] !== u.side) {
+        this.singleSide[ci] = -1;
+      }
       this.next[i] = heads[ci];
       heads[ci] = i + 1;
     }
   }
 
-  forEach(x, y, r, cb) {
+  forEach(x, y, r, cb, excludeSide = null) {
     const { cell, gw, gh, heads, next } = this;
     let x0 = ((x - r) / cell) | 0, x1 = ((x + r) / cell) | 0;
     let y0 = ((y - r) / cell) | 0, y1 = ((y + r) / cell) | 0;
@@ -95,6 +101,8 @@ class FlatGrid {
       const rowBase = cy * gw;
       for (let cx = x0; cx <= x1; cx++) {
         const ci = rowBase + cx;
+        // A dense friendly formation can occupy hundreds of nearby cells.
+        if (excludeSide !== null && this.singleSide?.[ci] === excludeSide) continue;
         for (let link = heads[ci]; link; link = next[link - 1]) cb(link - 1);
       }
     }
@@ -210,8 +218,8 @@ function keepOnLand(u, x, y) {
 }
 
 function clampPos(u) {
-  if (u.x < 30) u.x = 30; else if (u.x > WORLD.w - 30) u.x = WORLD.w - 30;
-  if (u.y < 30) u.y = 30; else if (u.y > WORLD.h - 30) u.y = WORLD.h - 30;
+  u.x = Math.max(UNIT_MAP_MARGIN, Math.min(WORLD.w - UNIT_MAP_MARGIN, u.x));
+  u.y = Math.max(UNIT_MAP_MARGIN, Math.min(WORLD.h - UNIT_MAP_MARGIN, u.y));
 }
 
 function normalizeAllyNations(opts, playerNation) {
@@ -284,7 +292,7 @@ export function createWorld(opts) {
     river: opts?.river !== false,
     navigationVersion: 0,
     sepGrid: new FlatGrid(20, WORLD.w, WORLD.h),
-    tgtGrid: new FlatGrid(64, WORLD.w, WORLD.h),
+    tgtGrid: new FlatGrid(64, WORLD.w, WORLD.h, true),
     mode: sides.length > 4 ? 'allied' : sides.length >= 4 ? '2v2' : '1v1',
     worldCountry: normalizeWorldCountry(opts?.worldCountry),
     sides,
@@ -899,12 +907,13 @@ function updateUnit(world, u, dt, routes) {
         const dx = v.x - u.x, dy = v.y - u.y;
         const d = Math.sqrt(dx * dx + dy * dy);
         if (d < bestD && d <= u.acquire) { bestD = d; best = v; }
-      });
-      // Buildings are few, so checking them only after the spatial unit scan
-      // remains cheap and lets idle soldiers finish an exposed settlement.
+      }, u.side);
+      // Reject distant buildings before checking alliances or exact distance.
       if (!best) {
         for (const building of world.buildings) {
-          if (!building.alive || BUILDING_TYPES[building.type]?.peacefulCivic
+          if (Math.abs(building.x - u.x) > u.acquire + building.radius
+              || Math.abs(building.y - u.y) > u.acquire + building.radius
+              || !building.alive || BUILDING_TYPES[building.type]?.peacefulCivic
               || areAlliedSides(world, building.side, u.side)) continue;
           const d = Math.hypot(building.x - u.x, building.y - u.y) - building.radius;
           if (d < bestD && d <= u.acquire) { bestD = d; best = building; }
@@ -1267,7 +1276,7 @@ export function step(world, dt) {
     }
   }
 
-  stepEconomy(world, dt);
+  stepEconomy(world, dt, world.tgtGrid);
   stepBuildingFires(world, dt);
 
   blockingFortifications.length = 0;

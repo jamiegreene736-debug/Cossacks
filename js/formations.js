@@ -2,7 +2,7 @@
 // The battlefield runs west (player) to east (enemy), so formations face
 // along an arbitrary vector: "across" spans the front, "depth" goes to the rear.
 
-import { WORLD } from './config.js';
+import { WORLD, UNIT_MAP_MARGIN } from './config.js';
 import { MILITARY_WALK_FRAME_COUNT } from './military-animation.js';
 import { structureObstacleFrame } from './obstacles.js';
 import { clearUnitPath, pointBlocksGround } from './navigation.js';
@@ -68,6 +68,11 @@ export function getFormationSlots(units, formation) {
     const maxPerRow = Math.max(6, Math.floor(900 / spacing.across) + 1);
     perRow = Math.min(Math.ceil(n / ranks), maxPerRow);
   }
+  // Keep very long columns short enough to turn even across the shorter
+  // map dimension, including their width when facing diagonally.
+  const maxDepth = Math.min(WORLD.w, WORLD.h) - 2 * UNIT_MAP_MARGIN;
+  while (perRow < n && Math.hypot((Math.ceil(n / perRow) - 1) * spacing.depth,
+    (perRow - 1) * spacing.across) > maxDepth && perRow < Math.ceil(Math.sqrt(n))) perRow++;
   const rows = Math.ceil(n / perRow);
   for (let i = 0; i < n; i++) {
     const row = (i / perRow) | 0;
@@ -111,6 +116,19 @@ export function applyMoveOrder(units, dx, dy, formation, options = {}) {
   const rx = -fy, ry = fx; // "across" axis, perpendicular to facing
 
   const slots = getFormationSlots(units, formation);
+  // Shift the whole formation inward at the map edge. Individual clamping
+  // would pile troops on top of each other, and an unreachable destination
+  // makes them keep trying to walk off the map on every tick.
+  let minX = 0, maxX = 0, minY = 0, maxY = 0;
+  for (const slot of slots) {
+    const x = rx * slot.a - fx * slot.b, y = ry * slot.a - fy * slot.b;
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  }
+  dx = clamp(dx, UNIT_MAP_MARGIN - minX, WORLD.w - UNIT_MAP_MARGIN - maxX);
+  dy = clamp(dy, UNIT_MAP_MARGIN - minY, WORLD.h - UNIT_MAP_MARGIN - maxY);
   // Pair units to slots without crossing paths: sort both by (across, depth).
   const sortedSlots = slots.slice().sort((p, q) => (p.a - q.a) || (p.b - q.b));
   const sortedUnits = units.slice().sort((p, q) => {
