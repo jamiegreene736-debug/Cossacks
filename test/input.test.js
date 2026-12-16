@@ -10,7 +10,7 @@ import {
   getVillagerAttackTargetAt, getVillagerRepairTargetAt, initInput, isOpenGroundMoveTarget,
   isSecondaryPointerEvent, issuePrimaryUnitCommand, issueVillagerAttack,
   issueVillagerGroundMove, selectEntitiesById, setBuildingRallyAt,
-  setControlledSide, setProductionBuildingPrimaryRallyAt, setTownCenterPrimaryRallyAt,
+  setControlledSide,
 } from '../js/input.js';
 import { createBuilding, planWallRun, validatePlacement } from '../js/economy.js';
 import { deckHeight, fortificationAxis, resolveWallStairAttachment, wallSlot, wallStairPoint } from '../js/fortifications.js';
@@ -460,7 +460,7 @@ test('production buildings retain the clicked resource or friendly building as t
   assert.equal(townCenter.rallyY, open.y);
 });
 
-test('a primary click gives a selected Town Center a resource or worksite rally', () => {
+test('a rally order gives a selected Town Center a resource or worksite rally', () => {
   const world = makeWorld();
   const townCenter = world.buildings.find(building => building.side === 0);
   const berries = world.resources.find(resource => resource.resourceType === 'food');
@@ -468,24 +468,21 @@ test('a primary click gives a selected Town Center a resource or worksite rally'
   const unfinishedWall = createBuilding(0, 'wall', wallSite.x, wallSite.y, false, { orientation: 'horizontal' });
   world.buildings.push(unfinishedWall);
 
-  const foodRally = setTownCenterPrimaryRallyAt(
+  const foodRally = setBuildingRallyAt(
     world, [townCenter], berries.x, berries.y,
   );
   assert.equal(foodRally.target, berries);
   assert.equal(townCenter.rallyTargetId, berries.id);
 
-  const buildRally = setTownCenterPrimaryRallyAt(
+  const buildRally = setBuildingRallyAt(
     world, [townCenter], unfinishedWall.x, unfinishedWall.y,
   );
   assert.equal(buildRally.target, unfinishedWall);
   assert.equal(townCenter.rallyTargetId, unfinishedWall.id);
 
-  const open = findOpenPoint(world);
-  assert.equal(setTownCenterPrimaryRallyAt(world, [townCenter], open.x, open.y), null);
-  assert.equal(setTownCenterPrimaryRallyAt(world, [unfinishedWall], berries.x, berries.y), null);
 });
 
-test('a primary click gives military production buildings a ground waypoint', () => {
+test('a rally order gives military production buildings a ground waypoint', () => {
   const world = makeWorld();
   const open = findOpenPoint(world);
   const buildings = [
@@ -496,18 +493,13 @@ test('a primary click gives military production buildings a ground waypoint', ()
   world.buildings.push(...buildings);
 
   for (const building of buildings) {
-    const rally = setProductionBuildingPrimaryRallyAt(world, [building], open.x, open.y);
+    const rally = setBuildingRallyAt(world, [building], open.x, open.y);
     assert.equal(rally.target, null);
-    assert.equal(rally.buildings[0], building);
     assert.equal(building.rallyTargetId, null);
     assert.equal(building.rallyX, open.x);
     assert.equal(building.rallyY, open.y);
   }
 
-  const townCenter = world.buildings.find(building => building.side === 0
-    && building.type === 'town_center');
-  assert.equal(setProductionBuildingPrimaryRallyAt(world, [townCenter], open.x, open.y), null);
-  assert.equal(setProductionBuildingPrimaryRallyAt(world, buildings, open.x, open.y), null);
 });
 
 test('a villager ground click clears work and creates a routed destination flag', () => {
@@ -936,6 +928,40 @@ test('a ground order through the open gate mouth differs from an order onto its 
   assert.ok(!guard.wallOrder);
   gate.gateOpen = false;
   assert.equal(isOpenGroundMoveTarget(world, gate.x, gate.y), false);
+});
+
+test('left-click selects a soldier without moving a building rally point', () => {
+  const oldWindow = globalThis.window, oldDocument = globalThis.document;
+  const canvas = new FakeElement('CANVAS'), minimap = new FakeElement();
+  globalThis.window = new FakeElement('WINDOW');
+  globalThis.document = new FakeElement('DOCUMENT');
+  document.getElementById = () => minimap;
+  const previous = {...camera};
+  try {
+    const world = makeWorld();
+    Object.assign(camera, { x:3000, y:1850, zoom:1, rotation:0 });
+    const click = {clientX:120,clientY:100};
+    const {x,y} = screenToWorld(click.clientX,click.clientY);
+    const commands = [];
+    initInput(canvas,minimap,()=>world,{onPlayerCommand: c => commands.push(c)});
+    setControlledSide(0);
+    const soldier = spawnUnit(world,0,'musk',x,y);
+    const building = createBuilding(0,'barracks',x-300,y,true);
+    world.buildings.push(building);
+    selectEntitiesById(world,[building.id]);
+    canvas.dispatchEvent(mouseEvent('mousedown',2,{clientX:350,clientY:200}));
+    assert.ok(Number.isFinite(building.rallyX));
+    const waypoint = [building.rallyX,building.rallyY];
+    selectEntitiesById(world,[building.id]);
+    canvas.dispatchEvent(mouseEvent('mousedown',0,click));
+    window.dispatchEvent(mouseEvent('mouseup',0,click));
+    assert.equal(getSelection()[0]?.id,soldier.id);
+    assert.deepEqual([building.rallyX,building.rallyY],waypoint);
+  } finally {
+    Object.assign(camera,previous);
+    globalThis.window=oldWindow;
+    globalThis.document=oldDocument;
+  }
 });
 
 test('Option-clicking enemies or clicking allies inspects without issuing orders', () => {

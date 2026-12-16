@@ -135,7 +135,7 @@ does not alter unit combat stats or give the CPU free resources.
 - **Select villagers, then hover and left-click a damaged friendly building** — use the hammer cursor to assign repairs, suppress any fire, and rebuild it to full integrity
 - **Select villagers, then hover and left-click an enemy soldier or building** — men draw civilian muskets; women wheel out their compact cannon, whose direct hit instantly defeats a soldier
 - **Right-click / Mac two-finger click / Control-click** — alternate move, construct, attack, wall-mount, or rally command
-- **Town Center selected + primary click on a resource or worksite** — send newly trained villagers there to gather, work, or build
+- **Town Center selected + right-click on a resource or worksite** — send newly trained villagers there to gather, work, or build
 - **Build card, then click terrain** — place a foundation
 - **Stone Wall, then press-drag-release** — preview and place the longest connected 4 m rubble run your stone and open terrain allow
 - **Short Stone Wall** — snap a 2 m filler beside gates, corners or uneven curtain ends

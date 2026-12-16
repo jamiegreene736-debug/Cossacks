@@ -37,7 +37,6 @@ let currentFormation = 'line';
 let controlledSide = 0;
 let placement = null;
 let wallDrag = null;
-let primaryBuildingRallyArmed = false;
 let selectAfterBuild = false;
 const groups = {};
 const keys = new Set();
@@ -118,13 +117,6 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
         const inspect = inspectionTargetAt(world, point.x, point.y);
         if (inspect) {
           drag = { x0:event.clientX, y0:event.clientY, x1:event.clientX, y1:event.clientY, inspect, inspectOnly:event.altKey };
-          return;
-        }
-        const rally = primaryBuildingRallyArmed
-          ? setProductionBuildingPrimaryRallyAt(world, getSelection(), point.x, point.y) : null;
-        if (rally) {
-          primaryBuildingRallyArmed = false;
-          announceBuildingRally(world, rally.buildings, point, rally);
           return;
         }
         if (!selectAfterBuild && gatherAt(event.clientX, event.clientY)) {
@@ -456,11 +448,6 @@ function setSelection(entities, inspected = null, interactive = true) {
   for (const entity of selection) entity.selected = false;
   selection = entities.filter(entity => entity.side === controlledSide && canPlayerSelectEntity(world, entity));
   for (const entity of selection) entity.selected = true;
-  primaryBuildingRallyArmed = selection.length === 1
-    && selection[0].side === controlledSide
-    && selection[0].entityKind === 'building'
-    && selection[0].complete
-    && Boolean(BUILDING_TYPES[selection[0].type]?.trains);
   if (interactive && selection.length) callbacks.onOrder?.('select', selection);
   callbacks.onSelection?.(selection);
   updateResourceHover(mouseX, mouseY);
@@ -600,7 +587,7 @@ function issueOrder(screenX, screenY) {
   }
 }
 
-export function setBuildingRallyAt(world, selected, x, y, requireTarget = false) {
+export function setBuildingRallyAt(world, selected, x, y) {
   const buildings = selected.filter(entity => entity?.alive && entity.entityKind === 'building');
   if (!world || buildings.length === 0) return null;
   const side = buildings[0].side;
@@ -609,7 +596,6 @@ export function setBuildingRallyAt(world, selected, x, y, requireTarget = false)
   const ownEntity = findEntityAt(world, x, y, side);
   const target = surface?.building || (resource?.entityKind === 'resource' || resource?.side === side
     ? resource : ownEntity?.entityKind === 'building' ? ownEntity : null);
-  if (requireTarget && !target) return null;
   const point = surface || { x, y };
   let changed = false;
   for (const building of buildings) {
@@ -618,30 +604,12 @@ export function setBuildingRallyAt(world, selected, x, y, requireTarget = false)
   return changed ? { target, surface } : null;
 }
 
-export function setTownCenterPrimaryRallyAt(world, selected, x, y) {
-  const buildings = selected.filter(entity => entity?.alive && entity.entityKind === 'building'
-    && entity.type === 'town_center');
-  if (!world || buildings.length === 0) return null;
-  const rally = setBuildingRallyAt(world, buildings, x, y, true);
-  return rally ? { ...rally, buildings } : null;
-}
-
-export function setProductionBuildingPrimaryRallyAt(world, selected, x, y) {
-  const buildings = selected.filter(entity => entity?.alive && entity.entityKind === 'building'
-    && entity.complete && BUILDING_TYPES[entity.type]?.trains);
-  if (!world || buildings.length !== 1) return null;
-  if (buildings[0].type === 'town_center') return setTownCenterPrimaryRallyAt(world, buildings, x, y);
-  const rally = setBuildingRallyAt(world, buildings, x, y);
-  return rally ? { ...rally, buildings } : null;
-}
-
 function announceBuildingRally(world, selectedBuildings, point, rally) {
   const rallyTarget = rally.target;
   const targetX = rally.surface?.x ?? rallyTarget?.x ?? point.x;
   const targetY = rally.surface?.y ?? rallyTarget?.y ?? point.y;
   world.flags.push({ x: targetX, y: targetY, elevation: rally.surface?.elevation || 0, life: 1.2, max: 1.2, rally: true });
   const townCenterSelected = selectedBuildings.some(building => building.type === 'town_center');
-  if (townCenterSelected) primaryBuildingRallyArmed = false;
   const targetDef = rallyTarget?.entityKind === 'building' ? BUILDING_TYPES[rallyTarget.type] : null;
   const autoWorks = townCenterSelected && rallyTarget && (
     rallyTarget.entityKind === 'resource'

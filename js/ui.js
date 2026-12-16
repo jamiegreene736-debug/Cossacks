@@ -806,10 +806,10 @@ function renderSelection(world, selection) {
 function rallyDescription(world, building) {
   if (!Number.isFinite(building.rallyX) || !Number.isFinite(building.rallyY)) {
     return building.type === 'town_center'
-      ? 'Click a resource, workplace, or construction to rally new villagers · two-finger or Control-click ground for a waypoint.'
+      ? 'Right-click a resource, worksite or ground to rally villagers · Mac two-finger click or Control-click.'
       : world.sides[building.side].nation === 'ottoman'
-        ? 'Recruits assemble outside the village. Click ground to set a custom rally point.'
-        : 'Recruits form up nearby. Click ground to choose their rally point.';
+        ? 'Recruits assemble outside the village. Right-click ground to set a custom rally point.'
+        : 'Recruits form up nearby. Right-click ground to choose their rally point.';
   }
   const target = getRallyTarget(world, building);
   if (!target) return 'Rally: ground waypoint';
