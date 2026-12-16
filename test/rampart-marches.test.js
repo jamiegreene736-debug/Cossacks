@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { issuePrimaryUnitCommand, setProductionBuildingPrimaryRallyAt } from '../js/input.js';
+import { issuePrimaryUnitCommand, setBuildingRallyAt } from '../js/input.js';
 import { pointBlocksGround } from '../js/navigation.js';
 import { UNIT_TYPES } from '../js/config.js';
 import { camera } from '../js/render.js';
@@ -242,7 +242,7 @@ test('production clicks on the elevated walk rally mixed recruits via the stairs
     for (const angle of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
       camera.rotation = angle;
       for (const building of [town, castle]) {
-        const hit = setProductionBuildingPrimaryRallyAt(world, [building],
+        const hit = setBuildingRallyAt(world, [building],
           slot.x - Math.sin(angle) * slot.elevation, slot.y - Math.cos(angle) * slot.elevation);
         assert.equal(hit.target.id, last.id);
         assert.ok(building.rallyOnWall);

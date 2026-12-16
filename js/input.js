@@ -37,7 +37,6 @@ let currentFormation = 'line';
 let controlledSide = 0;
 let placement = null;
 let wallDrag = null;
-let primaryBuildingRallyArmed = false;
 let selectAfterBuild = false;
 const groups = {};
 const keys = new Set();
@@ -100,7 +99,7 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
         cancelPlacement();
       }
       else if (event.button === 0 && placement.type === 'wall') beginWallDrag(event.clientX, event.clientY);
-      else if (event.button === 0) placeAt(event.clientX, event.clientY, event.shiftKey);
+      else if (event.button === 0) placeAt(event.clientX, event.clientY, event);
       return;
     }
     if (secondaryClick) {
@@ -118,13 +117,6 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
         const inspect = inspectionTargetAt(world, point.x, point.y);
         if (inspect) {
           drag = { x0:event.clientX, y0:event.clientY, x1:event.clientX, y1:event.clientY, inspect, inspectOnly:event.altKey };
-          return;
-        }
-        const rally = primaryBuildingRallyArmed
-          ? setProductionBuildingPrimaryRallyAt(world, getSelection(), point.x, point.y) : null;
-        if (rally) {
-          primaryBuildingRallyArmed = false;
-          announceBuildingRally(world, rally.buildings, point, rally);
           return;
         }
         if (!selectAfterBuild && gatherAt(event.clientX, event.clientY)) {
@@ -195,7 +187,7 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
   window.addEventListener('mouseup', event => {
     if (event.button === 0 && wallDrag) {
       const target = document.elementFromPoint?.(event.clientX, event.clientY) ?? event.target;
-      if (target === canvas || target === window) finishWallDrag(event.clientX, event.clientY);
+      if (target === canvas || target === window) finishWallDrag(event.clientX, event.clientY, event);
       else cancelPlacement();
     }
     if (event.button === 0 && drag) { finishSelect(event.shiftKey); drag = null; }
@@ -203,7 +195,7 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
     if (event.button === 0) mmDown = false;
   });
 
-  const cancelInterruptedDrag = () => { if (wallDrag) cancelPlacement(); };
+  const cancelInterruptedDrag = () => { if (wallDrag || placement?.commandRepeat) cancelPlacement(); };
   window.addEventListener('blur', cancelInterruptedDrag);
   window.addEventListener('pointercancel', cancelInterruptedDrag);
 
@@ -305,7 +297,10 @@ export function initInput(canvas, minimap, worldGetter, cbs) {
     }
   });
 
-  window.addEventListener('keyup', event => keys.delete(event.key.toLowerCase()));
+  window.addEventListener('keyup', event => {
+    keys.delete(event.key.toLowerCase());
+    if (event.key === 'Meta' && placement?.commandRepeat && !wallDrag) cancelPlacement();
+  });
   window.addEventListener('blur', () => keys.clear());
 }
 
@@ -453,11 +448,6 @@ function setSelection(entities, inspected = null, interactive = true) {
   for (const entity of selection) entity.selected = false;
   selection = entities.filter(entity => entity.side === controlledSide && canPlayerSelectEntity(world, entity));
   for (const entity of selection) entity.selected = true;
-  primaryBuildingRallyArmed = selection.length === 1
-    && selection[0].side === controlledSide
-    && selection[0].entityKind === 'building'
-    && selection[0].complete
-    && Boolean(BUILDING_TYPES[selection[0].type]?.trains);
   if (interactive && selection.length) callbacks.onOrder?.('select', selection);
   callbacks.onSelection?.(selection);
   updateResourceHover(mouseX, mouseY);
@@ -597,7 +587,7 @@ function issueOrder(screenX, screenY) {
   }
 }
 
-export function setBuildingRallyAt(world, selected, x, y, requireTarget = false) {
+export function setBuildingRallyAt(world, selected, x, y) {
   const buildings = selected.filter(entity => entity?.alive && entity.entityKind === 'building');
   if (!world || buildings.length === 0) return null;
   const side = buildings[0].side;
@@ -606,7 +596,6 @@ export function setBuildingRallyAt(world, selected, x, y, requireTarget = false)
   const ownEntity = findEntityAt(world, x, y, side);
   const target = surface?.building || (resource?.entityKind === 'resource' || resource?.side === side
     ? resource : ownEntity?.entityKind === 'building' ? ownEntity : null);
-  if (requireTarget && !target) return null;
   const point = surface || { x, y };
   let changed = false;
   for (const building of buildings) {
@@ -615,30 +604,12 @@ export function setBuildingRallyAt(world, selected, x, y, requireTarget = false)
   return changed ? { target, surface } : null;
 }
 
-export function setTownCenterPrimaryRallyAt(world, selected, x, y) {
-  const buildings = selected.filter(entity => entity?.alive && entity.entityKind === 'building'
-    && entity.type === 'town_center');
-  if (!world || buildings.length === 0) return null;
-  const rally = setBuildingRallyAt(world, buildings, x, y, true);
-  return rally ? { ...rally, buildings } : null;
-}
-
-export function setProductionBuildingPrimaryRallyAt(world, selected, x, y) {
-  const buildings = selected.filter(entity => entity?.alive && entity.entityKind === 'building'
-    && entity.complete && BUILDING_TYPES[entity.type]?.trains);
-  if (!world || buildings.length !== 1) return null;
-  if (buildings[0].type === 'town_center') return setTownCenterPrimaryRallyAt(world, buildings, x, y);
-  const rally = setBuildingRallyAt(world, buildings, x, y);
-  return rally ? { ...rally, buildings } : null;
-}
-
 function announceBuildingRally(world, selectedBuildings, point, rally) {
   const rallyTarget = rally.target;
   const targetX = rally.surface?.x ?? rallyTarget?.x ?? point.x;
   const targetY = rally.surface?.y ?? rallyTarget?.y ?? point.y;
   world.flags.push({ x: targetX, y: targetY, elevation: rally.surface?.elevation || 0, life: 1.2, max: 1.2, rally: true });
   const townCenterSelected = selectedBuildings.some(building => building.type === 'town_center');
-  if (townCenterSelected) primaryBuildingRallyArmed = false;
   const targetDef = rallyTarget?.entityKind === 'building' ? BUILDING_TYPES[rallyTarget.type] : null;
   const autoWorks = townCenterSelected && rallyTarget && (
     rallyTarget.entityKind === 'resource'
@@ -1159,7 +1130,7 @@ function updateWallDrag(screenX, screenY) {
   }
 }
 
-function finishWallDrag(screenX, screenY) {
+function finishWallDrag(screenX, screenY, event) {
   if (!placement || !wallDrag) return;
   updateWallDrag(screenX, screenY);
   const dragState = wallDrag;
@@ -1193,10 +1164,16 @@ function finishWallDrag(screenX, screenY) {
     pathPoints: dragState.points,
   });
   selectAfterBuild = workers.length > 0;
-  cancelPlacement();
+  finishPlacement(event);
 }
 
-function placeAt(screenX, screenY, keepPlacing) {
+function finishPlacement(event) {
+  if (!event.metaKey && !event.shiftKey) return cancelPlacement();
+  placement.commandRepeat = event.metaKey;
+  updatePlacement(event.clientX, event.clientY);
+}
+
+function placeAt(screenX, screenY, event) {
   if (!placement) return;
   updatePlacement(screenX, screenY);
   if (!placement.valid) {
@@ -1242,7 +1219,7 @@ function placeAt(screenX, screenY, keepPlacing) {
     },
   });
   selectAfterBuild = workers.length > 0;
-  if (!keepPlacing) cancelPlacement();
+  finishPlacement(event);
 }
 
 export function rotatePlacement(deltaRadians) {

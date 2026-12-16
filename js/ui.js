@@ -806,10 +806,10 @@ function renderSelection(world, selection) {
 function rallyDescription(world, building) {
   if (!Number.isFinite(building.rallyX) || !Number.isFinite(building.rallyY)) {
     return building.type === 'town_center'
-      ? 'Click a resource, workplace, or construction to rally new villagers · two-finger or Control-click ground for a waypoint.'
+      ? 'Right-click a resource, worksite or ground to rally villagers · Mac two-finger click or Control-click.'
       : world.sides[building.side].nation === 'ottoman'
-        ? 'Recruits assemble outside the village. Click ground to set a custom rally point.'
-        : 'Recruits form up nearby. Click ground to choose their rally point.';
+        ? 'Recruits assemble outside the village. Right-click ground to set a custom rally point.'
+        : 'Recruits form up nearby. Right-click ground to choose their rally point.';
   }
   const target = getRallyTarget(world, building);
   if (!target) return 'Rally: ground waypoint';
@@ -1002,7 +1002,7 @@ export function setPlacement(active, label = '', type = '', orientation = '', ro
         : type === 'wall_short'
           ? `${label}: click near a wall end to snap a 2 m filler · red trees will be cleared · R turns · HUD or Esc cancels`
           : 'Stone Gate · click a completed wall to refit it, or snap to a wall end · R turns · Esc cancels'
-      : `${label}: click terrain to build · slider or Q/E turns · HUD or Esc cancels`;
+      : `${label}: click to build · hold ⌘ or Shift to repeat · Q/E turns · Esc cancels`;
   }
   for (const button of $('command-grid').querySelectorAll('button[data-action="build"]')) {
     const selected = active && button.dataset.type === type;
