@@ -76,9 +76,13 @@ test('building placement supports one-action click-away, secondary-click, and Es
     let validationOptions = null;
     let wallPlanCalls = 0;
     let placedWallRun = null;
+    let houses = 0;
+    let allowBuild = false;
     input.initInput(canvas, minimap, () => ({ state: 'running' }), {
+      onPlaceBuilding: () => { houses++; return { ok: true }; },
       onPlacement: placement => placements.push(placement),
       onValidatePlacement: (_type, _x, _y, options) => {
+        if (allowBuild) return { ok: true };
         validationOptions = options;
         return { ok: false, message: 'Blocked terrain' };
       },
@@ -134,6 +138,17 @@ test('building placement supports one-action click-away, secondary-click, and Es
     assert.equal(input.getPlacementPreview(), null);
     input.cancelPlacement();
     assert.equal(placements.filter(placement => placement === null).length, 4);
+
+    allowBuild = true;
+    input.beginPlacement('house');
+    for (const clientX of [200, 400]) {
+      canvas.dispatchEvent(mouseEvent('mousedown', 0, { clientX, metaKey: true }));
+      assert.equal(input.getPlacementPreview()?.type, 'house');
+    }
+    assert.equal(houses, 2);
+    fakeWindow.dispatchEvent(Object.assign(new Event('keyup'), { key: 'Meta' }));
+    assert.equal(input.getPlacementPreview(), null);
+    allowBuild = false;
 
     for (const gesture of ['return to start', 'blur', 'pointercancel', 'secondary click', 'escape']) {
       placedWallRun = null;

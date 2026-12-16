@@ -1002,7 +1002,7 @@ export function setPlacement(active, label = '', type = '', orientation = '', ro
         : type === 'wall_short'
           ? `${label}: click near a wall end to snap a 2 m filler · red trees will be cleared · R turns · HUD or Esc cancels`
           : 'Stone Gate · click a completed wall to refit it, or snap to a wall end · R turns · Esc cancels'
-      : `${label}: click terrain to build · slider or Q/E turns · HUD or Esc cancels`;
+      : `${label}: click to build · hold ⌘ or Shift to repeat · Q/E turns · Esc cancels`;
   }
   for (const button of $('command-grid').querySelectorAll('button[data-action="build"]')) {
     const selected = active && button.dataset.type === type;
